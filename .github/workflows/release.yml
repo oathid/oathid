@@ -1,12 +1,15 @@
-# Release of oathid/oathid (records 0012 and 0018). CI calls this workflow
-# after all jobs pass on a push to main. The workflow:
+# Release of oathid/oathid (records 0012, 0018 and 0022). CI calls this
+# workflow after all jobs pass on a push to main. The workflow:
 #   1. Gives the next version from the Conventional Commits since the last tag
 #      (scripts/release/next-version.sh). No releasable commit: no release.
-#   2. Pushes the tag vX.Y.Z. A tag that GITHUB_TOKEN pushes starts no other
-#      workflow, thus this run does all the release work.
+#   2. Moves the unreleased entries of CHANGELOG.md to the new version, commits
+#      "docs(changelog): release x.y.z", tags that commit and pushes the commit
+#      and the tag vX.Y.Z in one atomic push. A push with GITHUB_TOKEN starts
+#      no other workflow, thus this run does all the release work.
 #   3. Runs GoReleaser: the binaries for Linux and macOS (amd64 and arm64),
 #      the image ghcr.io/oathid/oathid, the checksums, the SBOM files (Syft)
-#      and the GitHub release with the changelog.
+#      and the GitHub release, with the section of the version in
+#      CHANGELOG.md as its text.
 #   4. Signs the checksums and the image with Cosign, only if the secrets
 #      COSIGN_PRIVATE_KEY and COSIGN_PASSWORD exist. Keyless signatures are
 #      not used.
@@ -48,15 +51,21 @@ jobs:
             echo "Next version: $version"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Push the tag
+      - name: Release the changelog, tag and push (record 0022)
         if: steps.version.outputs.version != ''
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          number=${VERSION#v}
+          scripts/release/changelog.sh release "$number" "$(date -u +%F)"
+          scripts/release/changelog.sh notes "$number" > "$RUNNER_TEMP/release-notes.md"
+          git add CHANGELOG.md
+          git commit -s -m "docs(changelog): release $number"
           git tag -a "$VERSION" -m "OathID $VERSION"
-          git push origin "refs/tags/$VERSION"
+          # One atomic push: if main moved, nothing is pushed and the release stops.
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.version.outputs.version != ''
         with:
@@ -87,7 +96,7 @@ jobs:
         with:
           distribution: goreleaser
           version: v2.20.6
-          args: release --clean ${{ steps.sign.outputs.skip }}
+          args: release --clean --release-notes ${{ runner.temp }}/release-notes.md ${{ steps.sign.outputs.skip }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}

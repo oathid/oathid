@@ -30,3 +30,5 @@ pre-push:
       run: scripts/hooks/go-checks.sh
     - name: OpenAPI lint
       run: scripts/hooks/openapi-lint.sh
+    - name: changelog entries (record 0022)
+      run: scripts/release/changelog.sh check origin/main HEAD

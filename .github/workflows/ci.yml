@@ -32,6 +32,13 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: scripts/hooks/check-commit-range.sh "$BASE_SHA" "$HEAD_SHA"
+      - name: Changelog entries (record 0022)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: scripts/release/changelog.sh check "$BASE_SHA" "$HEAD_SHA"
+      - name: Tests of the changelog script
+        run: scripts/release/changelog_test.sh
       - name: No JavaScript files
         run: scripts/hooks/no-js-files.sh
       - name: No design documents
