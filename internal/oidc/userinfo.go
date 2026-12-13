@@ -156,7 +156,17 @@ func (p *Provider) endSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	// OIDC RP-Initiated Logout: the parameters are in the query (GET) or in a form
+	// body (POST).
 	query := r.URL.Query()
+	if r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		if err := r.ParseForm(); err != nil {
+			httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "the form body is not valid"))
+			return
+		}
+		query = r.PostForm
+	}
 	if e := singleValues(query); e != nil {
 		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "%s", e.Description))
 		return

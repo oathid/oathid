@@ -94,6 +94,7 @@ func (p *Provider) Routes(r chi.Router) {
 	r.Post(pathUserinfo, p.userinfo)
 	r.Post(pathRevoke, p.revoke)
 	r.Get(pathEndSession, p.endSession)
+	r.Post(pathEndSession, p.endSession)
 	// The CORS middleware answers the preflight requests. These routes let the
 	// preflight requests get to it.
 	for _, path := range []string{pathDiscovery, pathASMetadata, pathJWKS, pathToken, pathUserinfo, pathRevoke} {

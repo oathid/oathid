@@ -794,3 +794,29 @@ func TestThirdPartyClientGetsNoCode(t *testing.T) {
 		t.Fatalf("token: %d %v", st, body)
 	}
 }
+
+// TestEndSessionPost makes sure that the end session endpoint accepts POST with a
+// form body, as OIDC RP-Initiated Logout requires.
+func TestEndSessionPost(t *testing.T) {
+	e := newEnv(t)
+	_, sess, cookie := e.signIn("post@example.com", "Po")
+	tok := e.codeTokens(cookie, "openid")
+	form := url.Values{
+		"id_token_hint": {tok["id_token"].(string)}, "post_logout_redirect_uri": {spaPostLogout}, "state": {"bye"},
+	}
+	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/oauth2/end_session", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: session.CookieBase, Value: cookie})
+	resp, err := e.http.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != spaPostLogout+"?state=bye" {
+		t.Fatalf("end_session POST: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	got, _ := e.s.Q().GetSession(e.ctx, e.ten.ID, sess.ID)
+	if got.RevokedAt == nil {
+		t.Fatal("the session is not revoked")
+	}
+}

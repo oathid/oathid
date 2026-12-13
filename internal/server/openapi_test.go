@@ -132,7 +132,7 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 	for _, op := range []string{
 		"GET /.well-known/openid-configuration", "GET /.well-known/oauth-authorization-server", "GET /oauth2/jwks",
 		"GET /oauth2/authorize", "POST /oauth2/token", "GET /oauth2/userinfo", "POST /oauth2/userinfo",
-		"POST /oauth2/revoke", "GET /oauth2/end_session",
+		"POST /oauth2/revoke", "GET /oauth2/end_session", "POST /oauth2/end_session",
 	} {
 		if !oauth[op] {
 			t.Errorf("the server does not serve the OAuth endpoint %s", op)
