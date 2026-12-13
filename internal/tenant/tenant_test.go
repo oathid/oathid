@@ -69,7 +69,7 @@ func TestResolverAndCORS(t *testing.T) {
 			t.Errorf("origin %s: allow-origin %q", origin, w.Header().Get("Access-Control-Allow-Origin"))
 		}
 	}
-	if tenant.CookieName(got, "oathid_session") != "oathid_session" || tenant.CookieName(acme, "oathid_session") != "__Host-oathid_session" {
+	if tenant.CookieName(got, "oathid_session") != "oathid_session" || tenant.CookieName(acme, "oathid_session") != "__Host-oathid_session_acme" {
 		t.Error("cookie names")
 	}
 }

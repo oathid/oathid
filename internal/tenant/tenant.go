@@ -224,8 +224,12 @@ func (r *Resolver) CORS(next http.Handler) http.Handler {
 func Secure(t *store.Tenant) bool { return strings.HasPrefix(t.Issuer, "https://") }
 
 // CookieName returns the name of a cookie for the tenant: "__Host-" and the base name
-// with an https issuer, else the base name.
+// with an https issuer, else the base name. A tenant with the "/t/{slug}" prefix
+// shares its host with other tenants, thus its cookie names also have the slug.
 func CookieName(t *store.Tenant, base string) string {
+	if issuerHasPrefix(t.Issuer) {
+		base += "_" + t.Slug
+	}
 	if Secure(t) {
 		return "__Host-" + base
 	}
