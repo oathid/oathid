@@ -8,13 +8,13 @@
 
 ## Meaning
 
-In browser mode, each submit must send the `csrf_token` of the flow in the `X-OathId-CSRF` header.
+In browser mode, each submit must send the `csrf_token` of the flow in the `X-OathID-CSRF` header.
 
 ## Causes
 
-- The header `X-OathId-CSRF` is missing.
+- The header `X-OathID-CSRF` is missing.
 - The value is not the `csrf_token` of this flow.
 
 ## What to do
 
-- Read the flow, and send its `csrf_token` in the `X-OathId-CSRF` header.
+- Read the flow, and send its `csrf_token` in the `X-OathID-CSRF` header.

@@ -12,7 +12,7 @@ info:
     the tenant from the host, and then from the `/t/{slug}` prefix.
 
     Browser mode uses the cookie `__Host-oathid_flow` and the CSRF header
-    `X-OathId-CSRF`. Native mode uses the header `X-OathId-Flow-Token`. If the issuer
+    `X-OathID-CSRF`. Native mode uses the header `X-OathID-Flow-Token`. If the issuer
     URL uses `http` (local development only), the cookie names have no `__Host-`
     prefix and no `Secure` attribute.
 
@@ -299,11 +299,11 @@ components:
       type: apiKey
       in: cookie
       name: __Host-oathid_flow
-      description: Browser mode. Each submit must also send the header `X-OathId-CSRF`.
+      description: Browser mode. Each submit must also send the header `X-OathID-CSRF`.
     flowToken:
       type: apiKey
       in: header
-      name: X-OathId-Flow-Token
+      name: X-OathID-Flow-Token
       description: Native mode. The `flow_token` from the start response.
     sessionCookie:
       type: apiKey
@@ -324,7 +324,7 @@ components:
         pattern: '^flw_[0-9A-Za-z]+$'
       example: flw_01JF6R
     CsrfHeader:
-      name: X-OathId-CSRF
+      name: X-OathID-CSRF
       in: header
       required: false
       description: Browser mode only, and then it is required. The `csrf_token` of the flow.
@@ -501,7 +501,7 @@ components:
           format: date-time
         csrf_token:
           type: string
-          description: Browser mode only. Send it in the `X-OathId-CSRF` header of each submit.
+          description: Browser mode only. Send it in the `X-OathID-CSRF` header of each submit.
         flow_token:
           type: string
           description: Native mode only, and only in the response of `startFlow`.

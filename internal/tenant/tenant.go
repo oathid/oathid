@@ -209,7 +209,7 @@ func (r *Resolver) CORS(next http.Handler) http.Handler {
 			h.Add("Vary", "Origin")
 			if req.Method == http.MethodOptions && req.Header.Get("Access-Control-Request-Method") != "" {
 				h.Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-				h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-OathId-CSRF, X-OathId-Flow-Token, traceparent, If-None-Match, DPoP")
+				h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-OathID-CSRF, X-OathID-Flow-Token, traceparent, If-None-Match, DPoP")
 				h.Set("Access-Control-Max-Age", "600")
 				w.WriteHeader(http.StatusNoContent)
 				return
