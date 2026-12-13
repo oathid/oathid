@@ -1,0 +1,480 @@
+package store
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// Tenant is one tenant: an issuer with its own data, keys and configuration.
+type Tenant struct {
+	ID        string
+	Slug      string
+	Name      string
+	Domain    *string
+	Issuer    string
+	UIURL     string
+	Settings  TenantSettings
+	Version   int
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// TenantSettings holds the settings of a tenant. Zero values mean the defaults.
+type TenantSettings struct {
+	AccessTokenTTLSeconds  int           `json:"access_token_ttl_seconds,omitempty"`
+	RefreshTokenTTLSeconds int           `json:"refresh_token_ttl_seconds,omitempty"`
+	SessionTTLSeconds      int           `json:"session_ttl_seconds,omitempty"`
+	FlowTTLSeconds         int           `json:"flow_ttl_seconds,omitempty"`
+	CodeTTLSeconds         int           `json:"code_ttl_seconds,omitempty"`
+	EmailFrom              string        `json:"email_from,omitempty"`
+	WebAuthn               WebAuthnConf  `json:"webauthn"`
+	Hooks                  HookSettings  `json:"hooks"`
+}
+
+// WebAuthnConf is the WebAuthn relying party of a tenant.
+type WebAuthnConf struct {
+	RPID    string   `json:"rp_id,omitempty"`
+	RPName  string   `json:"rp_name,omitempty"`
+	Origins []string `json:"origins,omitempty"`
+}
+
+// HookSettings holds the hooks of a tenant.
+type HookSettings struct {
+	BeforeRegistration *HookConfig `json:"before_registration,omitempty"`
+	AfterRegistration  *HookConfig `json:"after_registration,omitempty"`
+	BeforeToken        *HookConfig `json:"before_token,omitempty"`
+}
+
+// HookConfig is the configuration of one hook.
+type HookConfig struct {
+	URL           string `json:"url"`
+	TimeoutMS     int    `json:"timeout_ms,omitempty"`
+	FailurePolicy string `json:"failure_policy,omitempty"`
+	Secret        string `json:"secret,omitempty"`
+}
+
+// The default lifetimes.
+const (
+	DefaultAccessTokenTTL  = 15 * time.Minute
+	DefaultRefreshTokenTTL = 30 * 24 * time.Hour
+	DefaultSessionTTL      = 30 * 24 * time.Hour
+	DefaultFlowTTL         = 15 * time.Minute
+	DefaultCodeTTL         = 10 * time.Minute
+)
+
+func secondsOr(v int, d time.Duration) time.Duration {
+	if v <= 0 {
+		return d
+	}
+	return time.Duration(v) * time.Second
+}
+
+// AccessTokenTTL returns the lifetime of access tokens.
+func (s TenantSettings) AccessTokenTTL() time.Duration {
+	return secondsOr(s.AccessTokenTTLSeconds, DefaultAccessTokenTTL)
+}
+
+// RefreshTokenTTL returns the lifetime of refresh tokens from the sign-in.
+func (s TenantSettings) RefreshTokenTTL() time.Duration {
+	return secondsOr(s.RefreshTokenTTLSeconds, DefaultRefreshTokenTTL)
+}
+
+// SessionTTL returns the lifetime of sessions.
+func (s TenantSettings) SessionTTL() time.Duration {
+	return secondsOr(s.SessionTTLSeconds, DefaultSessionTTL)
+}
+
+// FlowTTL returns the lifetime of flows.
+func (s TenantSettings) FlowTTL() time.Duration { return secondsOr(s.FlowTTLSeconds, DefaultFlowTTL) }
+
+// CodeTTL returns the lifetime of email codes.
+func (s TenantSettings) CodeTTL() time.Duration { return secondsOr(s.CodeTTLSeconds, DefaultCodeTTL) }
+
+// Client is an OAuth client of a tenant.
+type Client struct {
+	TenantID                string
+	ID                      string
+	Name                    string
+	FirstParty              bool
+	RedirectURIs            []string
+	PostLogoutRedirectURIs  []string
+	AllowedOrigins          []string
+	GrantTypes              []string
+	Scopes                  []string
+	TokenEndpointAuthMethod string
+	SecretHash              *string
+	JWKS                    json.RawMessage
+	IDTokenAlg              string
+	ThemeID                 *string
+	Version                 int
+	CreatedAt               time.Time
+	UpdatedAt               time.Time
+}
+
+// Public tells if the client is a public client.
+func (c *Client) Public() bool { return c.TokenEndpointAuthMethod == "none" }
+
+// HasGrant tells if the client may use the grant type.
+func (c *Client) HasGrant(g string) bool {
+	for _, v := range c.GrantTypes {
+		if v == g {
+			return true
+		}
+	}
+	return false
+}
+
+// IdentitySchema is a JSON Schema for the traits of identities.
+type IdentitySchema struct {
+	TenantID  string
+	ID        string
+	Name      string
+	Schema    json.RawMessage
+	CreatedAt time.Time
+}
+
+// FlowDefinition is the configuration of one flow type of a tenant.
+type FlowDefinition struct {
+	TenantID   string
+	Type       string
+	Definition FlowDefinitionDoc
+	Version    int
+	UpdatedAt  time.Time
+}
+
+// FlowDefinitionDoc is the stored document of a flow definition.
+type FlowDefinitionDoc struct {
+	Enabled             bool     `json:"enabled"`
+	Methods             []string `json:"methods"`
+	RegistrationEnabled bool     `json:"registration_enabled"`
+	PasskeyEnrollment   string   `json:"passkey_enrollment,omitempty"`
+	SchemaID            string   `json:"schema_id,omitempty"`
+}
+
+// DefaultFlowDefinition returns the default definition of a flow type.
+func DefaultFlowDefinition(flowType string) FlowDefinitionDoc {
+	d := FlowDefinitionDoc{Enabled: true, Methods: []string{"passkey", "email_code"}, SchemaID: DefaultSchemaID}
+	switch flowType {
+	case "sign_in":
+		d.RegistrationEnabled = true
+		d.PasskeyEnrollment = "offer"
+	case "registration":
+		d.RegistrationEnabled = true
+		d.PasskeyEnrollment = "offer"
+	case "verification":
+		d.Methods = []string{"email_code"}
+	}
+	return d
+}
+
+// Theme is a theme document of a tenant or of a client.
+type Theme struct {
+	TenantID  string
+	ID        string
+	Name      string
+	ClientID  *string
+	Document  json.RawMessage
+	Version   int
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// RiskPolicy is the risk policy of a tenant.
+type RiskPolicy struct {
+	TenantID  string
+	Policy    RiskPolicyDoc
+	Version   int
+	UpdatedAt time.Time
+}
+
+// VelocityRule is one velocity rule of the risk policy.
+type VelocityRule struct {
+	WindowSeconds  int `json:"window_seconds"`
+	DelayThreshold int `json:"delay_threshold"`
+	BlockThreshold int `json:"block_threshold"`
+}
+
+// CodeGuessingRule locks an identity after incorrect codes.
+type CodeGuessingRule struct {
+	MaxFailures int `json:"max_failures"`
+	LockSeconds int `json:"lock_seconds"`
+}
+
+// RiskPolicyDoc is the stored document of a risk policy.
+type RiskPolicyDoc struct {
+	IPVelocity         VelocityRule     `json:"ip_velocity"`
+	IdentifierVelocity VelocityRule     `json:"identifier_velocity"`
+	IPIdentifiers      VelocityRule     `json:"ip_identifiers"`
+	CodeGuessing       CodeGuessingRule `json:"code_guessing"`
+	DelayMS            int              `json:"delay_ms"`
+}
+
+// DefaultRiskPolicy returns the default risk policy.
+func DefaultRiskPolicy() RiskPolicyDoc {
+	return RiskPolicyDoc{
+		IPVelocity:         VelocityRule{WindowSeconds: 300, DelayThreshold: 30, BlockThreshold: 60},
+		IdentifierVelocity: VelocityRule{WindowSeconds: 900, DelayThreshold: 6, BlockThreshold: 12},
+		IPIdentifiers:      VelocityRule{WindowSeconds: 600, DelayThreshold: 5, BlockThreshold: 10},
+		CodeGuessing:       CodeGuessingRule{MaxFailures: 5, LockSeconds: 900},
+		DelayMS:            1500,
+	}
+}
+
+// DefaultSchemaID is the ID of the default identity schema of each tenant.
+const DefaultSchemaID = "sch_default"
+
+// DefaultSchema is the default identity schema: an email address and a name.
+const DefaultSchema = `{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "email": {"type": "string", "format": "email", "maxLength": 320, "x-oathid": {"identifier": "email", "verifiable": true}},
+    "name": {"type": "string", "maxLength": 200}
+  },
+  "required": ["email"],
+  "additionalProperties": false
+}`
+
+// Identity is a person of a tenant.
+type Identity struct {
+	TenantID    string
+	ID          string
+	SchemaID    string
+	State       string
+	Traits      json.RawMessage
+	LockedUntil *time.Time
+	LockCause   *string
+	Version     int
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	Identifiers []Identifier
+}
+
+// Locked tells if the risk engine locked the identity at the time.
+func (i *Identity) Locked(now time.Time) bool {
+	return i.LockedUntil != nil && i.LockedUntil.After(now)
+}
+
+// Identifier is a normalized email address or phone number of an identity.
+type Identifier struct {
+	TenantID   string
+	Type       string
+	Value      string
+	IdentityID string
+	Verified   bool
+	VerifiedAt *time.Time
+	CreatedAt  time.Time
+}
+
+// Credential is a passkey (or, after 0.1, a different credential) of an identity.
+type Credential struct {
+	TenantID   string
+	ID         string
+	IdentityID string
+	Type       string
+	Name       *string
+	WebAuthnID []byte
+	Data       json.RawMessage
+	CreatedAt  time.Time
+	LastUsedAt *time.Time
+}
+
+// Session is a session of an identity.
+type Session struct {
+	TenantID        string
+	ID              string
+	IdentityID      string
+	TokenHash       []byte
+	AMR             []string
+	ACR             string
+	AuthenticatedAt time.Time
+	ExpiresAt       time.Time
+	RevokedAt       *time.Time
+	RevokeCause     *string
+	IPAddress       *string
+	UserAgent       *string
+	CreatedAt       time.Time
+}
+
+// Active tells if the session is not revoked and not expired at the time.
+func (s *Session) Active(now time.Time) bool {
+	return s.RevokedAt == nil && s.ExpiresAt.After(now)
+}
+
+// Flow is the stored state of a flow.
+type Flow struct {
+	TenantID      string
+	ID            string
+	Type          string
+	Mode          string
+	State         string
+	ClientID      string
+	Step          *string
+	ReturnTo      *string
+	CSRFToken     *string
+	BrowserHash   []byte
+	FlowTokenHash []byte
+	Data          json.RawMessage
+	Result        json.RawMessage
+	Version       int
+	ExpiresAt     time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// AuthRequest is an OAuth authorization request.
+type AuthRequest struct {
+	TenantID            string
+	ID                  string
+	ClientID            string
+	RedirectURI         string
+	Scopes              []string
+	State               string
+	Nonce               string
+	ResponseType        string
+	ResponseMode        string
+	CodeChallenge       string
+	CodeChallengeMethod string
+	Subject             *string
+	SessionID           *string
+	AuthTime            *time.Time
+	AMR                 []string
+	ACR                 string
+	Done                bool
+	CodeHash            []byte
+	CreatedAt           time.Time
+	ExpiresAt           time.Time
+}
+
+// RefreshToken is a stored refresh token. The store keeps only its hash.
+type RefreshToken struct {
+	TenantID   string
+	ID         string
+	TokenHash  []byte
+	SessionID  *string
+	IdentityID string
+	ClientID   string
+	Scopes     []string
+	Audience   []string
+	AuthTime   time.Time
+	AMR        []string
+	ACR        string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	UsedAt     *time.Time
+	RevokedAt  *time.Time
+}
+
+// SigningKey is a signing key of a tenant. The private key is encrypted with the
+// master key.
+type SigningKey struct {
+	TenantID      string
+	KID           string
+	Alg           string
+	State         string
+	PrivateKeyEnc []byte
+	PublicJWK     json.RawMessage
+	CreatedAt     time.Time
+	ActivatedAt   *time.Time
+	RetiredAt     *time.Time
+}
+
+// The states of signing keys.
+const (
+	KeyNext     = "next"
+	KeyCurrent  = "current"
+	KeyPrevious = "previous"
+	KeyRetired  = "retired"
+)
+
+// Webhook is a webhook endpoint of a tenant.
+type Webhook struct {
+	TenantID    string
+	ID          string
+	URL         string
+	EventTypes  []string
+	Enabled     bool
+	Description string
+	SecretEnc   []byte
+	Version     int
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// OutboxEntry is an event, an email or a hook call that a worker will deliver.
+type OutboxEntry struct {
+	TenantID      string
+	ID            string
+	Kind          string
+	WebhookID     *string
+	Payload       json.RawMessage
+	Attempts      int
+	NextAttemptAt time.Time
+	DeliveredAt   *time.Time
+	FailedAt      *time.Time
+	LastError     *string
+	CreatedAt     time.Time
+}
+
+// The kinds of outbox entries.
+const (
+	OutboxWebhook = "webhook"
+	OutboxEmail   = "email"
+	OutboxHook    = "hook"
+)
+
+// AuditEvent is one audit event. It holds no traits.
+type AuditEvent struct {
+	TenantID   string
+	ID         string
+	Time       time.Time
+	Action     string
+	ActorType  string
+	ActorID    *string
+	TargetType string
+	TargetID   *string
+	CauseCodes []string
+	Details    json.RawMessage
+	IPAddress  *string
+	TraceID    *string
+}
+
+// APIKey is an admin API key. The store keeps only its hash.
+type APIKey struct {
+	ID         string
+	Name       string
+	Role       string
+	TenantIDs  []string
+	KeyHash    []byte
+	CreatedAt  time.Time
+	LastUsedAt *time.Time
+	RevokedAt  *time.Time
+}
+
+// IdempotentResponse is a stored response for an Idempotency-Key.
+type IdempotentResponse struct {
+	Scope       string
+	Key         string
+	RequestHash []byte
+	Status      int
+	Headers     json.RawMessage
+	Body        []byte
+	CreatedAt   time.Time
+}
+
+// Page is the cursor and limit of a list.
+type Page struct {
+	Limit  int
+	Cursor string
+}
+
+// Norm returns the page with the default and the maximum limit.
+func (p Page) Norm() Page {
+	if p.Limit <= 0 {
+		p.Limit = 50
+	}
+	if p.Limit > 200 {
+		p.Limit = 200
+	}
+	return p
+}

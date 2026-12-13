@@ -1,0 +1,135 @@
+// Package events writes events and messages to the outbox in the same transaction
+// as the change. The worker delivers them: webhooks with Standard Webhooks
+// signatures, and emails through SMTP or to the console.
+package events
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/oathid/oathid/internal/httpx"
+	"github.com/oathid/oathid/internal/id"
+	"github.com/oathid/oathid/internal/store"
+)
+
+// The event types of release 0.1.
+const (
+	IdentityCreated   = "oathid.identity.created"
+	IdentityUpdated   = "oathid.identity.updated"
+	IdentityDeleted   = "oathid.identity.deleted"
+	CredentialAdded   = "oathid.credential.added"
+	CredentialRemoved = "oathid.credential.removed"
+	SessionCreated    = "oathid.session.created"
+	SessionRevoked    = "oathid.session.revoked"
+	FlowCompleted     = "oathid.flow.completed"
+	FlowFailed        = "oathid.flow.failed"
+	RiskDecision      = "oathid.risk.decision"
+	WebhookTest       = "oathid.webhook.test"
+)
+
+// Types is the list of the event types that a webhook can select.
+var Types = []string{
+	IdentityCreated, IdentityUpdated, IdentityDeleted, CredentialAdded, CredentialRemoved,
+	SessionCreated, SessionRevoked, FlowCompleted, FlowFailed, RiskDecision,
+}
+
+// CloudEvent is a CloudEvents 1.0 event in the JSON format.
+type CloudEvent struct {
+	SpecVersion     string          `json:"specversion"`
+	ID              string          `json:"id"`
+	Source          string          `json:"source"`
+	Type            string          `json:"type"`
+	Time            time.Time       `json:"time"`
+	Subject         string          `json:"subject,omitempty"`
+	DataContentType string          `json:"datacontenttype"`
+	TraceParent     string          `json:"traceparent,omitempty"`
+	Data            json.RawMessage `json:"data"`
+}
+
+// NewEvent makes a CloudEvent.
+func NewEvent(ctx context.Context, tenantID, typ, subject string, data any) (*CloudEvent, error) {
+	b, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
+	}
+	ev := &CloudEvent{
+		SpecVersion:     "1.0",
+		ID:              id.New(id.Event),
+		Source:          "oathid://tenants/" + tenantID,
+		Type:            typ,
+		Time:            time.Now().UTC().Truncate(time.Millisecond),
+		Subject:         subject,
+		DataContentType: "application/json",
+		Data:            b,
+	}
+	if tid := httpx.TraceID(ctx); tid != "" {
+		ev.TraceParent = "00-" + tid + "-0000000000000001-01"
+	}
+	return ev, nil
+}
+
+// webhookPayload is the payload of an outbox entry of the kind "webhook".
+type webhookPayload struct {
+	Event *CloudEvent `json:"event"`
+}
+
+// Emit writes the event to the outbox, one entry for each enabled webhook that
+// selects the event type. Call it in the transaction of the change.
+func Emit(ctx context.Context, q *store.Q, tenantID, typ, subject string, data any) error {
+	hooks, err := q.WebhooksForEvent(ctx, tenantID, typ)
+	if err != nil || len(hooks) == 0 {
+		return err
+	}
+	ev, err := NewEvent(ctx, tenantID, typ, subject, data)
+	if err != nil {
+		return err
+	}
+	for _, h := range hooks {
+		if err := enqueueWebhook(ctx, q, tenantID, h.ID, ev); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// EmitTo writes the event to the outbox for one webhook only.
+func EmitTo(ctx context.Context, q *store.Q, tenantID, webhookID, typ, subject string, data any) (*CloudEvent, error) {
+	ev, err := NewEvent(ctx, tenantID, typ, subject, data)
+	if err != nil {
+		return nil, err
+	}
+	return ev, enqueueWebhook(ctx, q, tenantID, webhookID, ev)
+}
+
+func enqueueWebhook(ctx context.Context, q *store.Q, tenantID, webhookID string, ev *CloudEvent) error {
+	payload, err := json.Marshal(webhookPayload{Event: ev})
+	if err != nil {
+		return err
+	}
+	wid := webhookID
+	return q.InsertOutbox(ctx, &store.OutboxEntry{
+		TenantID: tenantID, ID: id.New(id.Outbox), Kind: store.OutboxWebhook, WebhookID: &wid, Payload: payload,
+	})
+}
+
+// Email is the payload of an outbox entry of the kind "email".
+type Email struct {
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Subject string `json:"subject"`
+	Text    string `json:"text"`
+	// Code is the one-time code in the email. The console sender shows it in dev.
+	Code string `json:"code,omitempty"`
+}
+
+// SendEmail writes an email to the outbox. Call it in the transaction of the change.
+func SendEmail(ctx context.Context, q *store.Q, tenantID string, m Email) error {
+	payload, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return q.InsertOutbox(ctx, &store.OutboxEntry{
+		TenantID: tenantID, ID: id.New(id.Outbox), Kind: store.OutboxEmail, Payload: payload,
+	})
+}

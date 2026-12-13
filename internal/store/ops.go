@@ -1,0 +1,411 @@
+package store
+
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// ---- Audit events
+
+// InsertAuditEvent inserts an audit event.
+func (q *Q) InsertAuditEvent(ctx context.Context, e *AuditEvent) error {
+	details := []byte(e.Details)
+	if len(details) == 0 {
+		details = []byte("{}")
+	}
+	return mapErr(q.db.QueryRow(ctx, `INSERT INTO audit_events (tenant_id, id, action, actor_type, actor_id, target_type,
+		target_id, cause_codes, details, ip_address, trace_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING time`,
+		e.TenantID, e.ID, e.Action, e.ActorType, e.ActorID, e.TargetType, e.TargetID, nz(e.CauseCodes), details,
+		e.IPAddress, e.TraceID).Scan(&e.Time))
+}
+
+// AuditFilter filters a list of audit events.
+type AuditFilter struct {
+	Actor  string
+	Target string
+	Action string
+	Since  *time.Time
+	Until  *time.Time
+}
+
+// ListAuditEvents lists the audit events of a tenant, the newest first. The cursor
+// is the ID of the last event of the previous page.
+func (q *Q) ListAuditEvents(ctx context.Context, tenantID string, f AuditFilter, p Page) ([]*AuditEvent, string, error) {
+	p = p.Norm()
+	cursor := p.Cursor
+	if cursor == "" {
+		cursor = "￿"
+	}
+	rows, err := q.db.Query(ctx, `SELECT tenant_id, id, time, action, actor_type, actor_id, target_type, target_id,
+		cause_codes, details, ip_address, trace_id FROM audit_events WHERE tenant_id = $1 AND id < $2
+		AND ($3 = '' OR actor_id = $3) AND ($4 = '' OR target_id = $4) AND ($5 = '' OR action = $5)
+		AND ($6::timestamptz IS NULL OR time >= $6) AND ($7::timestamptz IS NULL OR time < $7)
+		ORDER BY id DESC LIMIT $8`, tenantID, cursor, f.Actor, f.Target, f.Action, f.Since, f.Until, p.Limit+1)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	var out []*AuditEvent
+	for rows.Next() {
+		var e AuditEvent
+		if err := rows.Scan(&e.TenantID, &e.ID, &e.Time, &e.Action, &e.ActorType, &e.ActorID, &e.TargetType, &e.TargetID,
+			&e.CauseCodes, &e.Details, &e.IPAddress, &e.TraceID); err != nil {
+			return nil, "", err
+		}
+		out = append(out, &e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(out) > p.Limit {
+		out = out[:p.Limit]
+		next = out[len(out)-1].ID
+	}
+	return out, next, nil
+}
+
+// ---- Webhooks
+
+const webhookCols = `tenant_id, id, url, event_types, enabled, description, secret_enc, version, created_at, updated_at`
+
+func scanWebhook(row pgx.Row) (*Webhook, error) {
+	var w Webhook
+	if err := row.Scan(&w.TenantID, &w.ID, &w.URL, &w.EventTypes, &w.Enabled, &w.Description, &w.SecretEnc, &w.Version,
+		&w.CreatedAt, &w.UpdatedAt); err != nil {
+		return nil, mapErr(err)
+	}
+	return &w, nil
+}
+
+// CreateWebhook inserts a webhook.
+func (q *Q) CreateWebhook(ctx context.Context, w *Webhook) error {
+	got, err := scanWebhook(q.db.QueryRow(ctx, `INSERT INTO webhooks (tenant_id, id, url, event_types, enabled, description,
+		secret_enc) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING `+webhookCols, w.TenantID, w.ID, w.URL, nz(w.EventTypes),
+		w.Enabled, w.Description, w.SecretEnc))
+	if err != nil {
+		return err
+	}
+	*w = *got
+	return nil
+}
+
+// GetWebhook reads a webhook.
+func (q *Q) GetWebhook(ctx context.Context, tenantID, id string) (*Webhook, error) {
+	return scanWebhook(q.db.QueryRow(ctx, `SELECT `+webhookCols+` FROM webhooks WHERE tenant_id = $1 AND id = $2`, tenantID, id))
+}
+
+// ListWebhooks lists the webhooks of a tenant.
+func (q *Q) ListWebhooks(ctx context.Context, tenantID string, p Page) ([]*Webhook, string, error) {
+	p = p.Norm()
+	rows, err := q.db.Query(ctx, `SELECT `+webhookCols+` FROM webhooks WHERE tenant_id = $1 AND id > $2 ORDER BY id LIMIT $3`,
+		tenantID, p.Cursor, p.Limit+1)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	var out []*Webhook
+	for rows.Next() {
+		w, err := scanWebhook(rows)
+		if err != nil {
+			return nil, "", err
+		}
+		out = append(out, w)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(out) > p.Limit {
+		out = out[:p.Limit]
+		next = out[len(out)-1].ID
+	}
+	return out, next, nil
+}
+
+// WebhooksForEvent lists the enabled webhooks of a tenant for an event type.
+func (q *Q) WebhooksForEvent(ctx context.Context, tenantID, eventType string) ([]*Webhook, error) {
+	rows, err := q.db.Query(ctx, `SELECT `+webhookCols+` FROM webhooks WHERE tenant_id = $1 AND enabled
+		AND $2 = ANY (event_types)`, tenantID, eventType)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Webhook
+	for rows.Next() {
+		w, err := scanWebhook(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+// UpdateWebhook writes a webhook if its version is the expected version.
+func (q *Q) UpdateWebhook(ctx context.Context, w *Webhook, expectedVersion int) error {
+	got, err := scanWebhook(q.db.QueryRow(ctx, `UPDATE webhooks SET url = $3, event_types = $4, enabled = $5, description = $6,
+		version = version + 1, updated_at = now() WHERE tenant_id = $1 AND id = $2 AND version = $7 RETURNING `+webhookCols,
+		w.TenantID, w.ID, w.URL, nz(w.EventTypes), w.Enabled, w.Description, expectedVersion))
+	if err == ErrNotFound {
+		if _, err2 := q.GetWebhook(ctx, w.TenantID, w.ID); err2 == nil {
+			return ErrVersion
+		}
+	}
+	if err != nil {
+		return err
+	}
+	*w = *got
+	return nil
+}
+
+// DeleteWebhook removes a webhook.
+func (q *Q) DeleteWebhook(ctx context.Context, tenantID, id string) error {
+	return one(q.db.Exec(ctx, `DELETE FROM webhooks WHERE tenant_id = $1 AND id = $2`, tenantID, id))
+}
+
+// ---- Outbox
+
+// InsertOutbox inserts an outbox entry.
+func (q *Q) InsertOutbox(ctx context.Context, e *OutboxEntry) error {
+	return mapErr(q.db.QueryRow(ctx, `INSERT INTO outbox (tenant_id, id, kind, webhook_id, payload) VALUES ($1,$2,$3,$4,$5)
+		RETURNING next_attempt_at, created_at`, e.TenantID, e.ID, e.Kind, e.WebhookID, []byte(e.Payload)).
+		Scan(&e.NextAttemptAt, &e.CreatedAt))
+}
+
+// ClaimOutbox locks up to limit pending entries of a tenant for delivery. The caller
+// must run it in a transaction and finish each entry in the same transaction.
+func (q *Q) ClaimOutbox(ctx context.Context, tenantID string, now time.Time, limit int) ([]*OutboxEntry, error) {
+	rows, err := q.db.Query(ctx, `SELECT tenant_id, id, kind, webhook_id, payload, attempts, next_attempt_at, created_at
+		FROM outbox WHERE tenant_id = $1 AND delivered_at IS NULL AND failed_at IS NULL AND next_attempt_at <= $2
+		ORDER BY next_attempt_at LIMIT $3 FOR UPDATE SKIP LOCKED`, tenantID, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*OutboxEntry
+	for rows.Next() {
+		var e OutboxEntry
+		if err := rows.Scan(&e.TenantID, &e.ID, &e.Kind, &e.WebhookID, &e.Payload, &e.Attempts, &e.NextAttemptAt, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, &e)
+	}
+	return out, rows.Err()
+}
+
+// TenantsWithPendingOutbox lists the IDs of tenants that have outbox entries to
+// deliver.
+func (q *Q) TenantsWithPendingOutbox(ctx context.Context, now time.Time) ([]string, error) {
+	rows, err := q.db.Query(ctx, `SELECT t.id FROM tenants t WHERE EXISTS (SELECT 1 FROM outbox o WHERE o.tenant_id = t.id
+		AND o.delivered_at IS NULL AND o.failed_at IS NULL AND o.next_attempt_at <= $1)`, now)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// MarkOutboxDelivered marks an entry as delivered.
+func (q *Q) MarkOutboxDelivered(ctx context.Context, tenantID, id string, at time.Time) error {
+	return one(q.db.Exec(ctx, `UPDATE outbox SET delivered_at = $3, attempts = attempts + 1 WHERE tenant_id = $1 AND id = $2`,
+		tenantID, id, at))
+}
+
+// MarkOutboxRetry records a failed attempt and the time of the next attempt. If
+// failed is true, the entry gets no more attempts.
+func (q *Q) MarkOutboxRetry(ctx context.Context, tenantID, id, lastError string, next time.Time, failed bool) error {
+	return one(q.db.Exec(ctx, `UPDATE outbox SET attempts = attempts + 1, last_error = $3, next_attempt_at = $4,
+		failed_at = CASE WHEN $5 THEN now() ELSE NULL END WHERE tenant_id = $1 AND id = $2`, tenantID, id, lastError, next, failed))
+}
+
+// ---- API keys
+
+const apiKeyCols = `id, name, role, tenant_ids, key_hash, created_at, last_used_at, revoked_at`
+
+func scanAPIKey(row pgx.Row) (*APIKey, error) {
+	var k APIKey
+	if err := row.Scan(&k.ID, &k.Name, &k.Role, &k.TenantIDs, &k.KeyHash, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt); err != nil {
+		return nil, mapErr(err)
+	}
+	return &k, nil
+}
+
+// CreateAPIKey inserts an API key.
+func (q *Q) CreateAPIKey(ctx context.Context, k *APIKey) error {
+	got, err := scanAPIKey(q.db.QueryRow(ctx, `INSERT INTO api_keys (id, name, role, tenant_ids, key_hash) VALUES ($1,$2,$3,$4,$5)
+		RETURNING `+apiKeyCols, k.ID, k.Name, k.Role, nz(k.TenantIDs), k.KeyHash))
+	if err != nil {
+		return err
+	}
+	*k = *got
+	return nil
+}
+
+// GetAPIKeyByHash reads an API key by the hash of the key.
+func (q *Q) GetAPIKeyByHash(ctx context.Context, hash []byte) (*APIKey, error) {
+	return scanAPIKey(q.db.QueryRow(ctx, `SELECT `+apiKeyCols+` FROM api_keys WHERE key_hash = $1`, hash))
+}
+
+// ListAPIKeys lists API keys.
+func (q *Q) ListAPIKeys(ctx context.Context, p Page) ([]*APIKey, string, error) {
+	p = p.Norm()
+	rows, err := q.db.Query(ctx, `SELECT `+apiKeyCols+` FROM api_keys WHERE id > $1 ORDER BY id LIMIT $2`, p.Cursor, p.Limit+1)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	var out []*APIKey
+	for rows.Next() {
+		k, err := scanAPIKey(rows)
+		if err != nil {
+			return nil, "", err
+		}
+		out = append(out, k)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(out) > p.Limit {
+		out = out[:p.Limit]
+		next = out[len(out)-1].ID
+	}
+	return out, next, nil
+}
+
+// CountAPIKeys counts the API keys that are not revoked.
+func (q *Q) CountAPIKeys(ctx context.Context) (int, error) {
+	var n int
+	err := q.db.QueryRow(ctx, `SELECT count(*) FROM api_keys WHERE revoked_at IS NULL`).Scan(&n)
+	return n, err
+}
+
+// RevokeAPIKey revokes an API key.
+func (q *Q) RevokeAPIKey(ctx context.Context, id string, at time.Time) error {
+	return one(q.db.Exec(ctx, `UPDATE api_keys SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL`, id, at))
+}
+
+// TouchAPIKey records the last use of an API key.
+func (q *Q) TouchAPIKey(ctx context.Context, id string, at time.Time) error {
+	_, err := q.db.Exec(ctx, `UPDATE api_keys SET last_used_at = $2 WHERE id = $1`, id, at)
+	return err
+}
+
+// ---- Idempotency keys
+
+// GetIdempotent reads a stored response that is less than 24 hours old.
+func (q *Q) GetIdempotent(ctx context.Context, scope, key string) (*IdempotentResponse, error) {
+	var r IdempotentResponse
+	err := q.db.QueryRow(ctx, `SELECT scope, key, request_hash, status, headers, body, created_at FROM idempotency_keys
+		WHERE scope = $1 AND key = $2 AND created_at > now() - interval '24 hours'`, scope, key).
+		Scan(&r.Scope, &r.Key, &r.RequestHash, &r.Status, &r.Headers, &r.Body, &r.CreatedAt)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &r, nil
+}
+
+// PutIdempotent stores a response for an idempotency key.
+func (q *Q) PutIdempotent(ctx context.Context, r *IdempotentResponse) error {
+	headers := []byte(r.Headers)
+	if len(headers) == 0 {
+		headers = []byte("{}")
+	}
+	_, err := q.db.Exec(ctx, `INSERT INTO idempotency_keys (scope, key, request_hash, status, headers, body)
+		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (scope, key) DO UPDATE SET request_hash = EXCLUDED.request_hash,
+		status = EXCLUDED.status, headers = EXCLUDED.headers, body = EXCLUDED.body, created_at = now()
+		WHERE idempotency_keys.created_at < now() - interval '24 hours'`,
+		r.Scope, r.Key, r.RequestHash, r.Status, headers, r.Body)
+	return err
+}
+
+// ---- Risk signals
+
+// InsertRiskSignal records one signal for the velocity rules.
+func (q *Q) InsertRiskSignal(ctx context.Context, tenantID, kind, key, value string, at time.Time) error {
+	_, err := q.db.Exec(ctx, `INSERT INTO risk_signals (tenant_id, kind, key, value, at) VALUES ($1,$2,$3,$4,$5)`,
+		tenantID, kind, key, value, at)
+	return err
+}
+
+// CountRiskSignals counts the signals of a kind and a key after the time.
+func (q *Q) CountRiskSignals(ctx context.Context, tenantID, kind, key string, since time.Time) (int, error) {
+	var n int
+	err := q.db.QueryRow(ctx, `SELECT count(*) FROM risk_signals WHERE tenant_id = $1 AND kind = $2 AND key = $3 AND at > $4`,
+		tenantID, kind, key, since).Scan(&n)
+	return n, err
+}
+
+// CountDistinctRiskValues counts the different values of a kind and a key after the
+// time.
+func (q *Q) CountDistinctRiskValues(ctx context.Context, tenantID, kind, key string, since time.Time) (int, error) {
+	var n int
+	err := q.db.QueryRow(ctx, `SELECT count(DISTINCT value) FROM risk_signals WHERE tenant_id = $1 AND kind = $2 AND key = $3
+		AND at > $4`, tenantID, kind, key, since).Scan(&n)
+	return n, err
+}
+
+// DeleteRiskSignals removes the signals of a kind and a key.
+func (q *Q) DeleteRiskSignals(ctx context.Context, tenantID, kind, key string) error {
+	_, err := q.db.Exec(ctx, `DELETE FROM risk_signals WHERE tenant_id = $1 AND kind = $2 AND key = $3`, tenantID, kind, key)
+	return err
+}
+
+// ---- Cleanup
+
+// ListTenantIDs lists the IDs of all tenants.
+func (q *Q) ListTenantIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, `SELECT id FROM tenants ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// DeleteExpired removes the expired flows, auth requests, refresh tokens and risk
+// signals of a tenant. The worker calls it.
+func (q *Q) DeleteExpired(ctx context.Context, tenantID string, now time.Time) error {
+	stmts := []string{
+		`DELETE FROM flows WHERE tenant_id = $1 AND expires_at < $2 - interval '1 day'`,
+		`DELETE FROM auth_requests WHERE tenant_id = $1 AND expires_at < $2`,
+		`DELETE FROM risk_signals WHERE tenant_id = $1 AND at < $2 - interval '1 day'`,
+		`DELETE FROM refresh_tokens WHERE tenant_id = $1 AND expires_at < $2 - interval '1 day'`,
+		`DELETE FROM outbox WHERE tenant_id = $1 AND (delivered_at < $2 - interval '7 days' OR failed_at < $2 - interval '7 days')`,
+	}
+	for _, s := range stmts {
+		if _, err := q.db.Exec(ctx, s, tenantID, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteExpiredIdempotency removes stored responses that are more than 24 hours old.
+func (q *Q) DeleteExpiredIdempotency(ctx context.Context, now time.Time) error {
+	_, err := q.db.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < $1 - interval '24 hours'`, now)
+	return err
+}
+
+// ListOutbox lists the outbox entries of a tenant and a kind, the newest first. Tests
+// and the dev tools use it.
+func (q *Q) ListOutbox(ctx context.Context, tenantID, kind string, limit int) ([]*OutboxEntry, error) {
+	rows, err := q.db.Query(ctx, `SELECT tenant_id, id, kind, webhook_id, payload, attempts, next_attempt_at, delivered_at,
+		failed_at, last_error, created_at FROM outbox WHERE tenant_id = $1 AND kind = $2 ORDER BY created_at DESC, id DESC
+		LIMIT $3`, tenantID, kind, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*OutboxEntry
+	for rows.Next() {
+		var e OutboxEntry
+		if err := rows.Scan(&e.TenantID, &e.ID, &e.Kind, &e.WebhookID, &e.Payload, &e.Attempts, &e.NextAttemptAt,
+			&e.DeliveredAt, &e.FailedAt, &e.LastError, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, &e)
+	}
+	return out, rows.Err()
+}
