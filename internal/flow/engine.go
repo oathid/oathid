@@ -4,12 +4,25 @@ package flow
 
 import (
 	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
-	_ "github.com/go-webauthn/webauthn/webauthn" // Passkeys use go-webauthn.
+	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/oathid/oathid/internal/audit"
+	"github.com/oathid/oathid/internal/events"
 	"github.com/oathid/oathid/internal/hooks"
+	"github.com/oathid/oathid/internal/httpx"
+	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/risk"
 	"github.com/oathid/oathid/internal/session"
@@ -19,12 +32,12 @@ import (
 
 // NativeAuth holds the OAuth values of a native flow.
 type NativeAuth struct {
-	CodeChallenge       string
-	CodeChallengeMethod string
-	Scope               string
-	State               string
-	Nonce               string
-	RedirectURI         string
+	CodeChallenge       string `json:"code_challenge"`
+	CodeChallengeMethod string `json:"code_challenge_method"`
+	Scope               string `json:"scope"`
+	State               string `json:"state,omitempty"`
+	Nonce               string `json:"nonce,omitempty"`
+	RedirectURI         string `json:"redirect_uri,omitempty"`
 }
 
 // CodeIssuer issues an authorization code at the end of a native flow. The oidc
@@ -47,20 +60,480 @@ type Deps struct {
 type Engine struct {
 	d     Deps
 	codes CodeIssuer
+
+	mu sync.Mutex
+	wa map[string]cachedWebAuthn
 }
 
 // New makes an engine.
-func New(d Deps) *Engine { return &Engine{d: d} }
+func New(d Deps) *Engine { return &Engine{d: d, wa: map[string]cachedWebAuthn{}} }
 
 // SetCodeIssuer sets the issuer of authorization codes for native flows.
 func (e *Engine) SetCodeIssuer(c CodeIssuer) { e.codes = c }
 
+// The flow types, modes, states and steps.
+const (
+	typeSignIn       = "sign_in"
+	typeRegistration = "registration"
+	typeVerification = "verification"
+
+	modeBrowser = "browser"
+	modeNative  = "native"
+
+	stateActive    = "active"
+	stateCompleted = "completed"
+	stateFailed    = "failed"
+	stateExpired   = "expired"
+
+	stepIdentifier    = "identifier"
+	stepCode          = "code"
+	stepPasskeyEnroll = "passkey_enroll"
+
+	methodPasskey   = "passkey"
+	methodEmailCode = "email_code"
+
+	flowCookieBase = "oathid_flow"
+	csrfHeader     = "X-OathId-CSRF"
+	tokenHeader    = "X-OathId-Flow-Token"
+
+	// maxFlowBody is the maximum size of a Flow API request body.
+	maxFlowBody = 64 << 10
+)
+
+// flowData is the private state of a flow in the "data" column. The API never
+// returns it.
+type flowData struct {
+	Def       store.FlowDefinitionDoc `json:"def"`
+	Authorize bool                    `json:"authorize,omitempty"`
+	Native    *NativeAuth             `json:"native,omitempty"`
+
+	Identifier   string `json:"identifier,omitempty"`
+	IdentityID   string `json:"identity_id,omitempty"`
+	Name         string `json:"name,omitempty"`
+	Registration bool   `json:"registration,omitempty"`
+	// NoCode tells that no code was sent and that no code is correct.
+	NoCode      bool       `json:"no_code,omitempty"`
+	CodeHash    []byte     `json:"code_hash,omitempty"`
+	CodeExpires *time.Time `json:"code_expires_at,omitempty"`
+	CodeSentAt  *time.Time `json:"code_sent_at,omitempty"`
+	Resends     int        `json:"resends,omitempty"`
+	Attempts    int        `json:"attempts,omitempty"`
+
+	PasskeyGet           *webauthn.SessionData `json:"passkey_get,omitempty"`
+	PasskeyGetOptions    json.RawMessage       `json:"passkey_get_options,omitempty"`
+	PasskeyCreate        *webauthn.SessionData `json:"passkey_create,omitempty"`
+	PasskeyCreateOptions json.RawMessage       `json:"passkey_create_options,omitempty"`
+
+	SessionID  string   `json:"session_id,omitempty"`
+	Methods    []string `json:"methods,omitempty"`
+	Registered bool     `json:"registered,omitempty"`
+}
+
+func (d *flowData) has(method string) bool {
+	for _, m := range d.Def.Methods {
+		if m == method {
+			return true
+		}
+	}
+	return false
+}
+
+func decodeData(f *store.Flow) (*flowData, error) {
+	d := &flowData{}
+	if len(f.Data) > 0 {
+		if err := json.Unmarshal(f.Data, d); err != nil {
+			return nil, err
+		}
+	}
+	return d, nil
+}
+
 // Routes mounts the Flow API on r. r is the "/v1" route.
-func (e *Engine) Routes(r chi.Router) {}
+func (e *Engine) Routes(r chi.Router) {
+	r.Post("/flows", e.handleStart)
+	r.Get("/flows/{flow_id}", e.handleGet)
+	r.Delete("/flows/{flow_id}", e.handleCancel)
+	r.Post("/flows/{flow_id}/submit", e.handleSubmit)
+	r.Get("/session", e.handleGetSession)
+	r.Delete("/session", e.handleDeleteSession)
+	r.Get("/theme", e.handleTheme)
+}
 
 // StartAuthorizeFlow starts a browser sign_in flow for the authorize endpoint. It sets
 // the flow cookie on w. At the end of the flow, the result is a redirect to
 // returnTo. It returns the flow ID.
 func (e *Engine) StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, returnTo string) (string, error) {
-	return "", nil
+	ctx := r.Context()
+	def, err := e.d.Store.Q().GetFlowDefinition(ctx, t.ID, typeSignIn)
+	if err != nil {
+		return "", err
+	}
+	if !def.Definition.Enabled {
+		return "", httpx.E(httpx.ErrFlowDisabled, "")
+	}
+	rt := returnTo
+	d := &flowData{Def: def.Definition, Authorize: true}
+	f, _, err := e.create(w, r, t, c, typeSignIn, modeBrowser, &rt, d)
+	if err != nil {
+		return "", err
+	}
+	return f.ID, nil
+}
+
+// startRequest is the body of POST /v1/flows.
+type startRequest struct {
+	Type                string  `json:"type"`
+	Mode                string  `json:"mode"`
+	ClientID            string  `json:"client_id"`
+	ReturnTo            *string `json:"return_to"`
+	CodeChallenge       string  `json:"code_challenge"`
+	CodeChallengeMethod string  `json:"code_challenge_method"`
+	Scope               string  `json:"scope"`
+	State               string  `json:"state"`
+	Nonce               string  `json:"nonce"`
+	RedirectURI         string  `json:"redirect_uri"`
+}
+
+// pkceChallenge is the syntax of a S256 code challenge (RFC 7636).
+var pkceChallenge = regexp.MustCompile(`^[A-Za-z0-9\-._~]{43,128}$`)
+
+// flowIDPattern is the syntax of a flow ID.
+var flowIDPattern = regexp.MustCompile(`^flw_[0-9A-Za-z]+$`)
+
+func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	t := tenant.FromContext(ctx)
+	if t == nil {
+		httpx.NotFound(w, r)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxFlowBody)
+	var req startRequest
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	switch req.Type {
+	case typeSignIn, typeRegistration, typeVerification:
+	default:
+		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/type", Code: "invalid", Detail: "use sign_in, registration or verification"}))
+		return
+	}
+	if req.Mode == "" {
+		req.Mode = modeBrowser
+	}
+	if req.Mode != modeBrowser && req.Mode != modeNative {
+		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/mode", Code: "invalid", Detail: "use browser or native"}))
+		return
+	}
+	if req.ClientID == "" || len(req.ClientID) > 200 {
+		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/client_id", Code: "required"}))
+		return
+	}
+	if len(req.State) > 1024 || len(req.Nonce) > 1024 || len(req.Scope) > 1024 || len(req.RedirectURI) > 2048 {
+		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "a value is too long"))
+		return
+	}
+	q := e.d.Store.Q()
+	c, err := q.GetClient(ctx, t.ID, req.ClientID)
+	if errors.Is(err, store.ErrNotFound) {
+		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidClient, ""))
+		return
+	}
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	def, err := q.GetFlowDefinition(ctx, t.ID, req.Type)
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	if !def.Definition.Enabled {
+		httpx.WriteProblem(w, r, httpx.E(httpx.ErrFlowDisabled, ""))
+		return
+	}
+	d := &flowData{Def: def.Definition}
+	var returnTo *string
+	if req.Mode == modeBrowser {
+		if req.ReturnTo != nil && *req.ReturnTo != "" {
+			if !returnToAllowed(c, *req.ReturnTo) {
+				httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidReturnTo, ""))
+				return
+			}
+			rt := *req.ReturnTo
+			returnTo = &rt
+		}
+	} else {
+		if !c.FirstParty {
+			httpx.WriteProblem(w, r, httpx.E(httpx.ErrFirstPartyRequired, ""))
+			return
+		}
+		if req.CodeChallengeMethod == "" {
+			req.CodeChallengeMethod = "S256"
+		}
+		if req.CodeChallengeMethod != "S256" || !pkceChallenge.MatchString(req.CodeChallenge) {
+			httpx.WriteProblem(w, r, httpx.E(httpx.ErrPKCERequired, ""))
+			return
+		}
+		if req.Scope == "" {
+			req.Scope = "openid"
+		}
+		d.Native = &NativeAuth{
+			CodeChallenge: req.CodeChallenge, CodeChallengeMethod: req.CodeChallengeMethod, Scope: req.Scope,
+			State: req.State, Nonce: req.Nonce, RedirectURI: req.RedirectURI,
+		}
+	}
+	f, flowToken, err := e.create(w, r, t, c, req.Type, req.Mode, returnTo, d)
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	resp := render(f, d, nil)
+	resp.FlowToken = flowToken
+	httpx.WriteJSON(w, http.StatusCreated, resp)
+}
+
+// returnToAllowed tells if the origin of raw is an allowed origin of the client or
+// the origin of a redirect URI of the client.
+func returnToAllowed(c *store.Client, raw string) bool {
+	if len(raw) > 2048 {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !u.IsAbs() || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	origin := strings.ToLower(u.Scheme + "://" + u.Host)
+	for _, o := range c.AllowedOrigins {
+		if strings.ToLower(strings.TrimRight(o, "/")) == origin {
+			return true
+		}
+	}
+	for _, ru := range c.RedirectURIs {
+		if o := tenant.OriginOf(ru); o != "" && strings.ToLower(o) == origin {
+			return true
+		}
+	}
+	return false
+}
+
+// create inserts a new flow at the identifier step. In browser mode, it sets the
+// flow cookie on w. In native mode, it returns the flow token.
+func (e *Engine) create(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, typ, mode string, returnTo *string, d *flowData) (*store.Flow, string, error) {
+	ctx := r.Context()
+	now := time.Now().UTC()
+	step := stepIdentifier
+	f := &store.Flow{
+		TenantID: t.ID, ID: id.New(id.Flow), Type: typ, Mode: mode, State: stateActive, ClientID: c.ID,
+		Step: &step, ReturnTo: returnTo, ExpiresAt: now.Add(t.Settings.FlowTTL()),
+	}
+	var browserSecret, flowToken string
+	if mode == modeBrowser {
+		browserSecret = browserSecretFrom(r, t)
+		f.BrowserHash = id.Hash(browserSecret)
+		csrf := id.Secret(24)
+		f.CSRFToken = &csrf
+	} else {
+		flowToken = id.Secret(32)
+		f.FlowTokenHash = id.Hash(flowToken)
+	}
+	if typ == typeSignIn && d.has(methodPasskey) {
+		if err := e.beginLogin(t, d); err != nil {
+			slog.WarnContext(ctx, "passkey options not available", "tenant", t.ID, "err", err)
+		}
+	}
+	data, err := json.Marshal(d)
+	if err != nil {
+		return nil, "", err
+	}
+	f.Data = data
+	if err := e.d.Store.Q().CreateFlow(ctx, f); err != nil {
+		return nil, "", err
+	}
+	if mode == modeBrowser {
+		http.SetCookie(w, &http.Cookie{
+			Name: tenant.CookieName(t, flowCookieBase), Value: browserSecret, Path: "/",
+			HttpOnly: true, Secure: tenant.Secure(t), SameSite: http.SameSiteLaxMode,
+		})
+	}
+	return f, flowToken, nil
+}
+
+// browserSecretFrom returns the browser secret of the flow cookie of the request, or a
+// new secret.
+func browserSecretFrom(r *http.Request, t *store.Tenant) string {
+	if ck, err := r.Cookie(tenant.CookieName(t, flowCookieBase)); err == nil && len(ck.Value) >= 32 && len(ck.Value) <= 128 {
+		return ck.Value
+	}
+	return id.Secret(32)
+}
+
+// checkBinding makes sure that the request is from the browser or the app that
+// started the flow. If csrf is true, a browser request must also send the CSRF
+// token of the flow.
+func checkBinding(r *http.Request, t *store.Tenant, f *store.Flow, csrf bool) error {
+	switch f.Mode {
+	case modeBrowser:
+		ck, err := r.Cookie(tenant.CookieName(t, flowCookieBase))
+		if err != nil || ck.Value == "" || len(f.BrowserHash) == 0 ||
+			subtle.ConstantTimeCompare(id.Hash(ck.Value), f.BrowserHash) != 1 {
+			return httpx.E(httpx.ErrForbidden, "the request is not bound to the flow")
+		}
+		if csrf {
+			got := r.Header.Get(csrfHeader)
+			if got == "" || f.CSRFToken == nil || !id.Equal(got, *f.CSRFToken) {
+				return httpx.E(httpx.ErrCSRFInvalid, "")
+			}
+		}
+	case modeNative:
+		tok := r.Header.Get(tokenHeader)
+		if tok == "" || len(f.FlowTokenHash) == 0 || subtle.ConstantTimeCompare(id.Hash(tok), f.FlowTokenHash) != 1 {
+			return httpx.E(httpx.ErrForbidden, "the request is not bound to the flow")
+		}
+	default:
+		return httpx.E(httpx.ErrForbidden, "")
+	}
+	return nil
+}
+
+// load reads the flow of the request and makes sure that the request belongs to the flow.
+func (e *Engine) load(r *http.Request, t *store.Tenant, csrf bool) (*store.Flow, error) {
+	flowID := chi.URLParam(r, "flow_id")
+	if !flowIDPattern.MatchString(flowID) || len(flowID) > 64 {
+		return nil, httpx.E(httpx.ErrNotFound, "")
+	}
+	f, err := e.d.Store.Q().GetFlow(r.Context(), t.ID, flowID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, httpx.E(httpx.ErrNotFound, "")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := checkBinding(r, t, f, csrf); err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+// expire sets the state of an active flow to expired.
+func (e *Engine) expire(ctx context.Context, t *store.Tenant, flowID string) error {
+	return e.d.Store.Tx(ctx, func(q *store.Q) error {
+		f, err := q.GetFlowForUpdate(ctx, t.ID, flowID)
+		if err != nil {
+			return err
+		}
+		if f.State != stateActive {
+			return nil
+		}
+		f.State, f.Step = stateExpired, nil
+		return q.UpdateFlow(ctx, f)
+	})
+}
+
+func (e *Engine) handleGet(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	t := tenant.FromContext(ctx)
+	if t == nil {
+		httpx.NotFound(w, r)
+		return
+	}
+	f, err := e.load(r, t, false)
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	if time.Now().After(f.ExpiresAt) {
+		if err := e.expire(ctx, t, f.ID); err != nil {
+			httpx.WriteProblem(w, r, err)
+			return
+		}
+		httpx.WriteProblem(w, r, httpx.E(httpx.ErrFlowExpired, ""))
+		return
+	}
+	d, err := decodeData(f)
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, render(f, d, nil))
+}
+
+func (e *Engine) handleCancel(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	t := tenant.FromContext(ctx)
+	if t == nil {
+		httpx.NotFound(w, r)
+		return
+	}
+	f, err := e.load(r, t, true)
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	err = e.d.Store.Tx(ctx, func(q *store.Q) error {
+		f, err := q.GetFlowForUpdate(ctx, t.ID, f.ID)
+		if err != nil {
+			return err
+		}
+		if f.State != stateActive {
+			return nil
+		}
+		d, err := decodeData(f)
+		if err != nil {
+			return err
+		}
+		if err := failFlow(ctx, q, t, f, d, "flow_cancelled"); err != nil {
+			return err
+		}
+		return q.UpdateFlow(ctx, f)
+	})
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// failFlow sets the state of the flow to failed and writes the audit event and the
+// oathid.flow.failed event. The caller writes the flow.
+func failFlow(ctx context.Context, q *store.Q, t *store.Tenant, f *store.Flow, d *flowData, failure string) error {
+	f.State, f.Step, f.Result = stateFailed, nil, nil
+	d.CodeHash, d.PasskeyGet, d.PasskeyCreate = nil, nil, nil
+	data, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	f.Data = data
+	if err := audit.Write(ctx, q, t.ID, audit.Entry{
+		Action: "flow.failed", TargetType: "flow", TargetID: f.ID,
+		Details: map[string]any{"flow_type": f.Type, "mode": f.Mode, "failure": failure, "identity_id": nilIfEmpty(d.IdentityID)},
+	}); err != nil {
+		return err
+	}
+	return events.Emit(ctx, q, t.ID, events.FlowFailed, d.IdentityID, flowEventData(f, d, failure))
+}
+
+// flowEventData returns the data of an oathid.flow.* event.
+func flowEventData(f *store.Flow, d *flowData, failure string) map[string]any {
+	methods := d.Methods
+	if methods == nil {
+		methods = []string{}
+	}
+	m := map[string]any{
+		"flow_id": f.ID, "flow_type": f.Type, "mode": f.Mode, "client_id": nilIfEmpty(f.ClientID),
+		"identity_id": nilIfEmpty(d.IdentityID), "registered": d.Registered, "methods": methods,
+	}
+	if failure != "" {
+		m["failure"] = failure
+	}
+	return m
+}
+
+func nilIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
