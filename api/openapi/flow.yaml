@@ -1,0 +1,874 @@
+openapi: 3.1.0
+info:
+  title: OathID Flow API
+  version: 0.1.0
+  summary: The headless API for sign-in UIs and flow SDKs.
+  description: |
+    The Flow API runs the sign-in, registration and verification flows of a tenant.
+    Each response gives the current step of the flow as UI nodes. A UI shows the
+    nodes and sends the values of the step back with a submit.
+
+    All paths are relative to the issuer URL of the tenant. The public listener finds
+    the tenant from the host, and then from the `/t/{slug}` prefix.
+
+    Browser mode uses the cookie `__Host-oathid_flow` and the CSRF header
+    `X-OathID-CSRF`. Native mode uses the header `X-OathID-Flow-Token`. If the issuer
+    URL uses `http` (local development only), the cookie names have no `__Host-`
+    prefix and no `Secure` attribute.
+
+    The OAuth and OIDC endpoints (`/oauth2/*`, `/.well-known/*`) obey their standards.
+    Their discovery document is at `/.well-known/openid-configuration`.
+  license:
+    name: Apache 2.0
+    identifier: Apache-2.0
+servers:
+  - url: '{issuer}'
+    variables:
+      issuer:
+        default: http://localhost:8000
+        description: The issuer URL of the tenant.
+tags:
+  - name: flows
+    description: Start, read, submit and cancel flows.
+  - name: session
+    description: The session of the current browser or app.
+  - name: theme
+    description: The theme document of a client.
+  - name: operations
+    description: Health endpoints.
+paths:
+  /v1/flows:
+    post:
+      tags: [flows]
+      operationId: startFlow
+      summary: Start a flow
+      description: |
+        Starts a flow of the given type. In browser mode, the response sets the cookie
+        `__Host-oathid_flow`. In native mode, only a client with the first-party flag
+        can start a flow, the request must contain a PKCE `code_challenge` with the
+        method `S256`, and the response contains a `flow_token`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartFlowRequest'
+      responses:
+        '201':
+          description: The flow started.
+          headers:
+            Set-Cookie:
+              description: Browser mode only. The cookie `__Host-oathid_flow`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Flow'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        default:
+          $ref: '#/components/responses/ProblemDefault'
+  /v1/flows/{flow_id}:
+    parameters:
+      - $ref: '#/components/parameters/FlowId'
+    get:
+      tags: [flows]
+      operationId: getFlow
+      summary: Read the current state of a flow
+      security:
+        - flowCookie: []
+        - flowToken: []
+      responses:
+        '200':
+          description: The flow.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Flow'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        default:
+          $ref: '#/components/responses/ProblemDefault'
+    delete:
+      tags: [flows]
+      operationId: cancelFlow
+      summary: Cancel a flow
+      security:
+        - flowCookie: []
+        - flowToken: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfHeader'
+      responses:
+        '204':
+          description: The flow is cancelled. Its state is `failed`.
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        default:
+          $ref: '#/components/responses/ProblemDefault'
+  /v1/flows/{flow_id}/submit:
+    parameters:
+      - $ref: '#/components/parameters/FlowId'
+    post:
+      tags: [flows]
+      operationId: submitFlow
+      summary: Send the values of the current step
+      description: |
+        Sends the values of the current step. If the values are not correct, the
+        response is `400` with the flow, and the nodes have the messages. The risk
+        engine evaluates each submit. Its action is `allow`, `delay` or `block`. A
+        `delay` makes the response slower. A `block` gives `429`.
+      security:
+        - flowCookie: []
+        - flowToken: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitRequest'
+      responses:
+        '200':
+          description: The step is done. The flow has the next step, or a `result`.
+          headers:
+            Set-Cookie:
+              description: Browser mode only. The session cookie `__Host-oathid_session` when the flow makes a session.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Flow'
+        '400':
+          description: The values are not correct. The nodes have the messages.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Flow'
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          description: Problem `step_mismatch`. The `step` is not the current step. Read the flow again.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        default:
+          $ref: '#/components/responses/ProblemDefault'
+  /v1/session:
+    get:
+      tags: [session]
+      operationId: getSession
+      summary: Read the current session and its identity
+      description: |
+        A browser sends the cookie `__Host-oathid_session`. An app sends an access
+        token of the session in the `Authorization` header.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      responses:
+        '200':
+          description: The current session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        default:
+          $ref: '#/components/responses/ProblemDefault'
+    delete:
+      tags: [session]
+      operationId: deleteSession
+      summary: Sign out from the current session
+      description: Revokes the session and all its refresh tokens, and removes the session cookie.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      responses:
+        '204':
+          description: The session is revoked.
+        '401':
+          $ref: '#/components/responses/Problem401'
+        default:
+          $ref: '#/components/responses/ProblemDefault'
+  /v1/theme:
+    get:
+      tags: [theme]
+      operationId: getTheme
+      summary: Read the theme of a client, with cache headers
+      description: |
+        Returns the theme of the client. If the client has no theme, the response is
+        the default theme of the tenant. If the tenant has no theme, the response is
+        the built-in theme.
+      security: []
+      parameters:
+        - name: client_id
+          in: query
+          required: false
+          schema:
+            type: string
+          example: cli_sample
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The theme.
+          headers:
+            ETag:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+              example: public, max-age=300
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThemeDocument'
+        '304':
+          description: The theme did not change.
+        '404':
+          $ref: '#/components/responses/Problem404'
+        default:
+          $ref: '#/components/responses/ProblemDefault'
+  /health/live:
+    get:
+      tags: [operations]
+      operationId: getLive
+      summary: Liveness
+      security: []
+      responses:
+        '4XX':
+          $ref: '#/components/responses/ProblemDefault'
+        '200':
+          description: The process runs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /health/ready:
+    get:
+      tags: [operations]
+      operationId: getReady
+      summary: Readiness
+      security: []
+      responses:
+        '4XX':
+          $ref: '#/components/responses/ProblemDefault'
+        '200':
+          description: The process has a connection to PostgreSQL and has its keys.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          description: The process is not ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+components:
+  securitySchemes:
+    flowCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-oathid_flow
+      description: Browser mode. Each submit must also send the header `X-OathID-CSRF`.
+    flowToken:
+      type: apiKey
+      in: header
+      name: X-OathID-Flow-Token
+      description: Native mode. The `flow_token` from the start response.
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-oathid_session
+    bearerToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: An access token that the session issued.
+  parameters:
+    FlowId:
+      name: flow_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^flw_[0-9A-Za-z]+$'
+      example: flw_01JF6R
+    CsrfHeader:
+      name: X-OathID-CSRF
+      in: header
+      required: false
+      description: Browser mode only, and then it is required. The `csrf_token` of the flow.
+      schema:
+        type: string
+  responses:
+    Problem400:
+      description: The request is not correct.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem401:
+      description: Problem `unauthenticated`. No valid session.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem403:
+      description: The request is not permitted, for example problem `csrf_invalid` or `first_party_required`.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem404:
+      description: Problem `not_found`.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem410:
+      description: Problem `flow_expired`. Start a new flow.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem429:
+      description: |
+        Problem `rate_limited`: the risk engine or a rate limit stopped the request.
+        Problem `email_code_locked`: too many incorrect codes for the identifier. The
+        email-code method is locked for it, and a passkey sign-in stays possible.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ProblemDefault:
+      description: An error.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Problem:
+      type: object
+      description: Problem Details (RFC 9457) with the members `code` and `trace_id`.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://docs.oathid.dev/errors/flow_expired
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+          description: A stable code. Each code has a doc page at its `type` URL.
+          example: flow_expired
+        trace_id:
+          type: string
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldError'
+    FieldError:
+      type: object
+      required: [pointer, code]
+      properties:
+        pointer:
+          type: string
+          description: A JSON Pointer (RFC 6901) to the field.
+          example: /return_to
+        code:
+          type: string
+        detail:
+          type: string
+    FlowType:
+      type: string
+      enum: [sign_in, registration, verification]
+    FlowMode:
+      type: string
+      enum: [browser, native]
+    StartFlowRequest:
+      type: object
+      required: [type, client_id]
+      properties:
+        type:
+          $ref: '#/components/schemas/FlowType'
+        mode:
+          $ref: '#/components/schemas/FlowMode'
+          default: browser
+        client_id:
+          type: string
+          example: cli_sample
+        return_to:
+          type: string
+          format: uri
+          description: Browser mode. The URL for the `redirect_to` of the result. Its origin must be an allowed origin or a redirect URI of the client.
+        locale:
+          type: string
+          maxLength: 35
+          description: |
+            Optional. The preferred locale of the person (BCP 47), for example `fr-CA`.
+            The server selects the locale of the flow in this sequence: the OIDC
+            parameter `ui_locales` (flows from the authorize endpoint), this field, the
+            `Accept-Language` header, the default locale of the tenant.
+          example: fr-CA
+        code_challenge:
+          type: string
+          description: Native mode only, and then it is required. The PKCE challenge.
+        code_challenge_method:
+          type: string
+          enum: [S256]
+          default: S256
+        scope:
+          type: string
+          description: Native mode. The scopes of the authorization code, separated by spaces.
+          default: openid
+        state:
+          type: string
+          description: Native mode. The `state` value of the `authorization_code` result.
+        nonce:
+          type: string
+          description: Native mode. The `nonce` claim of the ID token.
+        redirect_uri:
+          type: string
+          description: Native mode. If the app sends it, the token request must send the same value.
+    Flow:
+      type: object
+      required: [id, type, mode, state, locale, expires_at, step, result]
+      properties:
+        id:
+          type: string
+          example: flw_01JF6R
+        type:
+          $ref: '#/components/schemas/FlowType'
+        mode:
+          $ref: '#/components/schemas/FlowMode'
+        state:
+          type: string
+          enum: [active, completed, failed, expired]
+        client_id:
+          type: string
+        return_to:
+          type: [string, 'null']
+        locale:
+          type: string
+          description: |
+            The locale of the flow (BCP 47). The UI uses it for `lang`, `dir` and the
+            translation files. The emails of the flow use it, with English as the
+            fallback.
+          example: fr-CA
+        issued_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        csrf_token:
+          type: string
+          description: Browser mode only. Send it in the `X-OathID-CSRF` header of each submit.
+        flow_token:
+          type: string
+          description: Native mode only, and only in the response of `startFlow`.
+        step:
+          anyOf:
+            - $ref: '#/components/schemas/Step'
+            - type: 'null'
+        result:
+          anyOf:
+            - $ref: '#/components/schemas/Result'
+            - type: 'null'
+      example:
+        id: flw_01JF6R
+        type: sign_in
+        mode: browser
+        state: active
+        client_id: cli_sample
+        return_to: null
+        locale: en
+        expires_at: '2026-12-13T19:35:00Z'
+        csrf_token: c2VjcmV0
+        step:
+          name: identifier
+          nodes:
+            - type: input
+              name: identifier
+              input_type: email
+              required: true
+              label: { key: field.identifier, text: Email address }
+              attributes: { autocomplete: username webauthn }
+              messages: []
+            - type: passkey
+              name: passkey
+              ceremony: get
+              mediation: conditional
+              options: { challenge: '...', rpId: localhost }
+              messages: []
+            - type: button
+              name: method
+              value: email_code
+              label: { key: button.email_code, text: Email me a code }
+              messages: []
+          messages: []
+        result: null
+    Step:
+      type: object
+      description: |
+        The current step. The step names of release 0.1:
+
+        - `identifier`: values `identifier` and `method` (`email_code`), or `passkey`.
+        - `code`: values `code` (with `action` = `submit` or without `action`), or
+          `action` with the value `resend`. The first button of the step is the
+          primary button (`action` = `submit`).
+        - `passkey_enroll`: values `passkey`, or `action` with the value `skip`.
+      required: [name, nodes, messages]
+      properties:
+        name:
+          type: string
+          example: identifier
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Node'
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+    Node:
+      oneOf:
+        - $ref: '#/components/schemas/InputNode'
+        - $ref: '#/components/schemas/ButtonNode'
+        - $ref: '#/components/schemas/PasskeyNode'
+        - $ref: '#/components/schemas/TextNode'
+      discriminator:
+        propertyName: type
+        mapping:
+          input: '#/components/schemas/InputNode'
+          button: '#/components/schemas/ButtonNode'
+          passkey: '#/components/schemas/PasskeyNode'
+          text: '#/components/schemas/TextNode'
+    InputNode:
+      type: object
+      required: [type, name, input_type, required, label, messages]
+      properties:
+        type:
+          type: string
+          const: input
+        name:
+          type: string
+        input_type:
+          type: string
+          enum: [text, email, tel, password, code, checkbox, hidden]
+        required:
+          type: boolean
+        value:
+          type: string
+          description: A value to show in the field, for example the identifier.
+        label:
+          $ref: '#/components/schemas/Label'
+        attributes:
+          type: object
+          additionalProperties:
+            type: string
+          description: HTML attributes for the field, for example `autocomplete`, `maxlength` or `pattern`.
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+    ButtonNode:
+      type: object
+      required: [type, name, value, label]
+      properties:
+        type:
+          type: string
+          const: button
+        name:
+          type: string
+        value:
+          type: string
+        label:
+          $ref: '#/components/schemas/Label'
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+    PasskeyNode:
+      type: object
+      required: [type, name, ceremony, mediation, options, messages]
+      properties:
+        type:
+          type: string
+          const: passkey
+        name:
+          type: string
+        ceremony:
+          type: string
+          enum: [get, create]
+          description: '`get` for `navigator.credentials.get()`, `create` for `navigator.credentials.create()`.'
+        mediation:
+          type: string
+          enum: [conditional, optional, required]
+        options:
+          type: object
+          description: |
+            The JSON form of `PublicKeyCredentialRequestOptions` (`get`) or
+            `PublicKeyCredentialCreationOptions` (`create`), as in WebAuthn Level 3.
+            Use `PublicKeyCredential.parseRequestOptionsFromJSON()` or
+            `parseCreationOptionsFromJSON()`.
+          additionalProperties: true
+        label:
+          $ref: '#/components/schemas/Label'
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+    TextNode:
+      type: object
+      required: [type, name, text]
+      properties:
+        type:
+          type: string
+          const: text
+        name:
+          type: string
+        text:
+          $ref: '#/components/schemas/Message'
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+    Label:
+      type: object
+      required: [key, text]
+      properties:
+        key:
+          type: string
+          example: field.identifier
+        text:
+          type: string
+          description: The default text in English.
+          example: Email address
+    Message:
+      type: object
+      required: [key, text, type]
+      properties:
+        key:
+          type: string
+          example: error.code_invalid
+        text:
+          type: string
+          description: The default text in English.
+        type:
+          type: string
+          enum: [info, error, success]
+        context:
+          type: object
+          description: Values for the placeholders of the text, for example `{"address":"a...@example.com"}`.
+          additionalProperties: true
+    SubmitRequest:
+      type: object
+      required: [step, values]
+      properties:
+        step:
+          type: string
+          description: The name of the current step.
+          example: identifier
+        values:
+          type: object
+          description: |
+            The values of the step, by node name. A `passkey` value is the JSON form
+            of the `PublicKeyCredential` (`PublicKeyCredential.toJSON()`).
+          additionalProperties: true
+          example:
+            identifier: ada@example.com
+            method: email_code
+    Result:
+      oneOf:
+        - $ref: '#/components/schemas/RedirectResult'
+        - $ref: '#/components/schemas/SessionResult'
+        - $ref: '#/components/schemas/AuthorizationCodeResult'
+      discriminator:
+        propertyName: type
+        mapping:
+          redirect: '#/components/schemas/RedirectResult'
+          session: '#/components/schemas/SessionResult'
+          authorization_code: '#/components/schemas/AuthorizationCodeResult'
+    RedirectResult:
+      type: object
+      description: Browser mode. Send the browser to `redirect_to`, for example the authorize endpoint. A `verification` flow also gives this result.
+      required: [type, redirect_to]
+      properties:
+        type:
+          type: string
+          const: redirect
+        redirect_to:
+          type: [string, 'null']
+          format: uri
+    SessionResult:
+      type: object
+      description: Browser mode. The response set the session cookie. `redirect_to` is the `return_to` value.
+      required: [type, session_id, redirect_to]
+      properties:
+        type:
+          type: string
+          const: session
+        session_id:
+          type: string
+          example: ses_01JF6U
+        redirect_to:
+          type: [string, 'null']
+          format: uri
+    AuthorizationCodeResult:
+      type: object
+      description: Native mode. Get tokens at `/oauth2/token` with the grant `authorization_code` and the PKCE verifier.
+      required: [type, code]
+      properties:
+        type:
+          type: string
+          const: authorization_code
+        code:
+          type: string
+        state:
+          type: [string, 'null']
+    Session:
+      type: object
+      required: [id, identity, authenticated_at, expires_at, amr, acr]
+      properties:
+        id:
+          type: string
+          example: ses_01JF6U
+        identity:
+          $ref: '#/components/schemas/SessionIdentity'
+        authenticated_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        amr:
+          type: array
+          items:
+            type: string
+          example: [hwk, user]
+        acr:
+          type: string
+          example: urn:oathid:aal2
+    SessionIdentity:
+      type: object
+      required: [id, traits, identifiers]
+      properties:
+        id:
+          type: string
+          example: idn_01JF6T
+        traits:
+          type: object
+          additionalProperties: true
+        identifiers:
+          type: array
+          items:
+            type: object
+            required: [type, value, verified]
+            properties:
+              type:
+                type: string
+                enum: [email, phone]
+              value:
+                type: string
+              verified:
+                type: boolean
+    ThemeDocument:
+      type: object
+      required: [id, tokens]
+      properties:
+        id:
+          type: string
+          description: The theme ID, or `default` for the built-in theme.
+        name:
+          type: string
+        tokens:
+          type: object
+          description: Design tokens. The UI applies each token as the CSS custom property `--oathid-{name}`.
+          additionalProperties:
+            type: string
+          example:
+            color-primary: '#0b5fff'
+            font-family: Inter, system-ui, sans-serif
+            radius: 8px
+        logo_url:
+          type: [string, 'null']
+          format: uri
+        legal_links:
+          type: array
+          items:
+            type: object
+            required: [key, url]
+            properties:
+              key:
+                type: string
+                example: link.privacy
+              text:
+                type: string
+              url:
+                type: string
+                format: uri
+        languages:
+          type: array
+          items:
+            type: string
+          example: [en]
+        texts:
+          type: object
+          description: Text overrides, by language and then by label or message key.
+          additionalProperties:
+            type: object
+            additionalProperties:
+              type: string
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, unavailable]
+        checks:
+          type: object
+          additionalProperties:
+            type: string

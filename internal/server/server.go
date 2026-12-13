@@ -1,0 +1,374 @@
+// Package server connects the modules of OathID and runs the listeners and the
+// worker.
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"github.com/oathid/oathid/internal/admin"
+	"github.com/oathid/oathid/internal/config"
+	"github.com/oathid/oathid/internal/events"
+	"github.com/oathid/oathid/internal/flow"
+	"github.com/oathid/oathid/internal/hooks"
+	"github.com/oathid/oathid/internal/httpx"
+	"github.com/oathid/oathid/internal/id"
+	"github.com/oathid/oathid/internal/keys"
+	"github.com/oathid/oathid/internal/oidc"
+	"github.com/oathid/oathid/internal/risk"
+	"github.com/oathid/oathid/internal/session"
+	"github.com/oathid/oathid/internal/store"
+	"github.com/oathid/oathid/internal/telemetry"
+	"github.com/oathid/oathid/internal/tenant"
+)
+
+// SetupLogging sets JSON logs on stderr with the level. The logs have the trace,
+// span and tenant IDs of the context, and the handler redacts personal data and
+// secrets (see telemetry.NewLogHandler).
+func SetupLogging(level string) {
+	var l slog.Level
+	switch strings.ToLower(level) {
+	case "debug":
+		l = slog.LevelDebug
+	case "warn":
+		l = slog.LevelWarn
+	case "error":
+		l = slog.LevelError
+	default:
+		l = slog.LevelInfo
+	}
+	slog.SetDefault(slog.New(telemetry.NewLogHandler(os.Stderr, l)))
+}
+
+// App holds the connected modules.
+type App struct {
+	Cfg      config.Config
+	Store    *store.Store
+	Keys     *keys.Manager
+	Tenants  *tenant.Resolver
+	Sessions *session.Manager
+	Risk     *risk.Engine
+	Hooks    *hooks.Client
+	Flows    *flow.Engine
+	OIDC     *oidc.Provider
+	Admin    *admin.API
+	Worker   *events.Worker
+	// Build is the build information of the oathid_build_info metric.
+	Build telemetry.BuildInfo
+	// metrics has the collectors that read the store.
+	metrics *prometheus.Registry
+}
+
+// BuildInfo identifies the binary: the values of main.version, main.commit and
+// main.date.
+type BuildInfo = telemetry.BuildInfo
+
+// New connects the modules. The store must be open and migrated.
+func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
+	fallback := ""
+	if cfg.SeedDev || cfg.Dev {
+		fallback = tenant.DevSlug
+	}
+	a := &App{Cfg: cfg, Store: s, Keys: km, Build: BuildInfo{Version: "dev", Commit: "none", Date: "unknown"}}
+	a.metrics = telemetry.NewRegistry(s, func() telemetry.BuildInfo { return a.Build })
+	a.Tenants = tenant.NewResolver(s, fallback)
+	a.Sessions = session.New(s)
+	a.Risk = risk.New(s)
+	a.Hooks = hooks.New(km.MasterKey())
+	a.Flows = flow.New(flow.Deps{
+		Store: s, Tenants: a.Tenants, Sessions: a.Sessions, Keys: km, Risk: a.Risk, Hooks: a.Hooks,
+	})
+	p, err := oidc.New(oidc.Deps{
+		Store: s, Tenants: a.Tenants, Sessions: a.Sessions, Keys: km, Risk: a.Risk, Hooks: a.Hooks, Flows: a.Flows,
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.OIDC = p
+	a.Flows.SetCodeIssuer(p)
+	a.Admin = admin.New(admin.Deps{
+		Store: s, Keys: km, Tenants: a.Tenants, Sessions: a.Sessions, Risk: a.Risk,
+	})
+	a.Worker = events.NewWorker(events.WorkerConfig{
+		Store: s, MasterKey: km.MasterKey(), SMTPURL: cfg.SMTPURL, Console: consoleEmail(cfg),
+	})
+	return a, nil
+}
+
+// PublicHandler returns the handler of the public listener.
+func (a *App) PublicHandler() http.Handler {
+	// A tenant with the "/t/{slug}" prefix: the resolver removes the prefix.
+	return withPrefixStrip(a.publicRouter(), a.Tenants)
+}
+
+func (a *App) publicRouter() chi.Router {
+	r := chi.NewRouter()
+	// The tenant and CORS middlewares run at the root, thus a CORS preflight request
+	// gets its answer also for a path that has no OPTIONS route. Trace runs before
+	// Recover, thus the problem of a panic has the trace ID.
+	r.Use(httpx.Trace, httpx.Recover, metricsMiddleware("public"), a.tenantUnlessHealth, a.Tenants.CORS)
+	r.NotFound(httpx.NotFound)
+	r.MethodNotAllowed(httpx.MethodNotAllowed)
+	a.healthRoutes(r)
+	r.Route("/v1", func(r chi.Router) { a.Flows.Routes(r) })
+	a.OIDC.Routes(r)
+	return r
+}
+
+// tenantUnlessHealth finds the tenant of each request, except the health endpoints.
+func (a *App) tenantUnlessHealth(next http.Handler) http.Handler {
+	withTenant := a.Tenants.Middleware(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/health/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		withTenant.ServeHTTP(w, r)
+	})
+}
+
+// AdminHandler returns the handler of the admin listener.
+func (a *App) AdminHandler() http.Handler { return a.adminRouter() }
+
+func (a *App) adminRouter() chi.Router {
+	r := chi.NewRouter()
+	r.Use(httpx.Trace, httpx.Recover, metricsMiddleware("admin"))
+	r.NotFound(httpx.NotFound)
+	r.MethodNotAllowed(httpx.MethodNotAllowed)
+	a.healthRoutes(r)
+	// The default registry has the counters and the Go and process collectors. The
+	// registry of the app has the collectors that read the store.
+	r.Handle("/metrics", promhttp.HandlerFor(prometheus.Gatherers{prometheus.DefaultGatherer, a.metrics}, promhttp.HandlerOpts{
+		// A failed collector does not stop the other metrics.
+		ErrorHandling: promhttp.ContinueOnError,
+	}))
+	r.Route("/admin/v1", func(r chi.Router) { a.Admin.Routes(r) })
+	return r
+}
+
+// withPrefixStrip resolves the tenant before chi routes the request, thus a path
+// with the "/t/{slug}" prefix routes as a path without it.
+func withPrefixStrip(next http.Handler, res *tenant.Resolver) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/t/") {
+			t, path, err := res.Resolve(r)
+			if err == nil && t != nil {
+				r.URL.Path = path
+				r.URL.RawPath = ""
+				r = r.WithContext(tenant.WithTenant(r.Context(), t))
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *App) healthRoutes(r chi.Router) {
+	r.Get("/health/live", func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+	})
+	r.Get("/health/ready", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		checks := map[string]string{"database": "ok", "keys": "ok"}
+		status := http.StatusOK
+		if err := a.Store.Ping(ctx); err != nil {
+			checks["database"] = "unavailable"
+			status = http.StatusServiceUnavailable
+		} else if ids, err := a.Store.Q().ListTenantIDs(ctx); err != nil {
+			checks["keys"] = "unavailable"
+			status = http.StatusServiceUnavailable
+		} else {
+			for _, tid := range ids {
+				if _, err := a.Keys.Current(ctx, tid); err != nil {
+					checks["keys"] = "unavailable"
+					status = http.StatusServiceUnavailable
+					break
+				}
+			}
+		}
+		body := map[string]any{"status": "ok", "checks": checks}
+		if status != http.StatusOK {
+			body["status"] = "unavailable"
+		}
+		httpx.WriteJSON(w, status, body)
+	})
+}
+
+func open(ctx context.Context, cfg config.Config) (*store.Store, *keys.Manager, error) {
+	s, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, nil, err
+	}
+	var lastErr error
+	for i := 0; i < 30; i++ {
+		if lastErr = s.Ping(ctx); lastErr == nil {
+			break
+		}
+		slog.InfoContext(ctx, "the database is not ready: wait", "err", lastErr)
+		select {
+		case <-ctx.Done():
+			s.Close()
+			return nil, nil, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+	if lastErr != nil {
+		s.Close()
+		return nil, nil, fmt.Errorf("no connection to the database: %w", lastErr)
+	}
+	mk, err := keys.LoadMasterKey(cfg.MasterKeyFile, cfg.Dev)
+	if err != nil {
+		s.Close()
+		return nil, nil, err
+	}
+	return s, keys.NewManager(s, mk), nil
+}
+
+// MigrateUp applies the migrations.
+func MigrateUp(ctx context.Context, cfg config.Config) error {
+	s, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	applied, err := s.Migrate(ctx)
+	for _, v := range applied {
+		slog.InfoContext(ctx, "migration applied", "version", v)
+	}
+	return err
+}
+
+// Bootstrap makes the first owner API key and returns it. It fails if an API key
+// exists.
+func Bootstrap(ctx context.Context, cfg config.Config, name string) (string, error) {
+	s, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return "", err
+	}
+	defer s.Close()
+	if _, err := s.Migrate(ctx); err != nil {
+		return "", err
+	}
+	key := "oak_" + id.Secret(32)
+	err = s.Tx(ctx, func(q *store.Q) error {
+		n, err := q.CountAPIKeys(ctx)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			return errors.New("an API key exists: use the Admin API to make more keys")
+		}
+		return q.CreateAPIKey(ctx, &store.APIKey{ID: id.New(id.APIKey), Name: name, Role: "owner", KeyHash: id.Hash(key)})
+	})
+	return key, err
+}
+
+// Run runs the process until ctx ends.
+func Run(ctx context.Context, cfg config.Config, build BuildInfo) error {
+	s, km, err := open(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	applied, err := s.Migrate(ctx)
+	if err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	for _, v := range applied {
+		slog.InfoContext(ctx, "migration applied", "version", v)
+	}
+	if cfg.SeedDev || cfg.Dev {
+		if err := tenant.SeedDev(ctx, s, km, cfg.DevAdminKey); err != nil {
+			return err
+		}
+		slog.InfoContext(ctx, "dev seed ready", "tenant", tenant.DevSlug, "issuer", tenant.DevIssuer, "client_id", tenant.DevClientID)
+	}
+	app, err := New(cfg, s, km)
+	if err != nil {
+		return err
+	}
+	app.Build = build
+	slog.InfoContext(ctx, "OathID starting", "version", build.Version, "commit", build.Commit, "role", cfg.Role)
+
+	errc := make(chan error, 3)
+	var servers []*http.Server
+	if cfg.RunsAPI() {
+		for _, l := range []struct {
+			name, addr string
+			h          http.Handler
+		}{{"public", cfg.PublicAddr, app.PublicHandler()}, {"admin", cfg.AdminAddr, app.AdminHandler()}} {
+			srv := &http.Server{Addr: l.addr, Handler: l.h, ReadHeaderTimeout: 10 * time.Second}
+			servers = append(servers, srv)
+			name := l.name
+			go func() {
+				slog.InfoContext(ctx, "listener started", "listener", name, "addr", srv.Addr)
+				if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					errc <- fmt.Errorf("%s listener: %w", name, err)
+				}
+			}()
+		}
+	}
+	if cfg.RunsWorker() {
+		go func() {
+			if err := app.Worker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				errc <- fmt.Errorf("worker: %w", err)
+			}
+		}()
+		go app.cleanup(ctx)
+	}
+	select {
+	case <-ctx.Done():
+	case err = <-errc:
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, srv := range servers {
+		_ = srv.Shutdown(shutdown)
+	}
+	slog.InfoContext(ctx, "OathID stopped")
+	return err
+}
+
+func (a *App) cleanup(ctx context.Context) {
+	t := time.NewTicker(5 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		now := time.Now().UTC()
+		q := a.Store.Q()
+		ids, err := q.ListTenantIDs(ctx)
+		if err != nil {
+			slog.WarnContext(ctx, "cleanup", "err", err)
+			continue
+		}
+		for _, tid := range ids {
+			if err := q.DeleteExpired(ctx, tid, now); err != nil {
+				slog.WarnContext(ctx, "cleanup", "tenant", tid, "err", err)
+			}
+		}
+		if err := q.DeleteExpiredIdempotency(ctx, now); err != nil {
+			slog.WarnContext(ctx, "cleanup", "err", err)
+		}
+	}
+}
+
+// consoleEmail tells if the worker prints emails, with their codes, on stdout. Only
+// the dev role without SMTP does this. The serve roles never print codes: without
+// SMTP, their emails stay in the outbox.
+func consoleEmail(cfg config.Config) bool {
+	return cfg.Dev && cfg.SMTPURL == ""
+}

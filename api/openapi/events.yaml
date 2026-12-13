@@ -1,0 +1,366 @@
+openapi: 3.1.0
+info:
+  title: OathID events
+  version: 0.1.0
+  summary: The events that OathID sends to webhook endpoints.
+  description: |
+    Each event is a CloudEvents 1.0 event in the JSON format. OathID sends each event
+    with an HTTP `POST` and the Standard Webhooks headers `webhook-id`,
+    `webhook-timestamp` and `webhook-signature`. The `webhook-id` is the event `id`.
+
+    OathID delivers each event one or more times. Workers retry with exponential
+    backoff. The order of events is not guaranteed. Thus each consumer removes
+    duplicates by the event `id`. A response with a `2xx` status is a successful
+    delivery.
+
+    Each event type is a webhook in this document. The webhooks of the Admin API
+    select the event types.
+  license:
+    name: Apache 2.0
+    identifier: Apache-2.0
+servers:
+  - url: '{endpoint}'
+    variables:
+      endpoint:
+        default: https://extensions.internal
+    description: The URL of the webhook endpoint. The tenant configuration gives it.
+security:
+  - webhookSignature: []
+webhooks:
+  oathid.identity.created:
+    post:
+      operationId: identityCreated
+      summary: An identity was created.
+      parameters: &headers
+        - $ref: '#/components/parameters/WebhookId'
+        - $ref: '#/components/parameters/WebhookTimestamp'
+        - $ref: '#/components/parameters/WebhookSignature'
+      requestBody:
+        required: true
+        content:
+          application/cloudevents+json:
+            schema:
+              $ref: '#/components/schemas/IdentityEvent'
+      responses: &ok
+        '200':
+          description: The event is delivered.
+  oathid.identity.updated:
+    post:
+      operationId: identityUpdated
+      summary: The traits or the state of an identity changed.
+      parameters: *headers
+      requestBody:
+        required: true
+        content:
+          application/cloudevents+json:
+            schema:
+              $ref: '#/components/schemas/IdentityEvent'
+      responses: *ok
+  oathid.identity.deleted:
+    post:
+      operationId: identityDeleted
+      summary: An identity was deleted.
+      parameters: *headers
+      requestBody:
+        required: true
+        content:
+          application/cloudevents+json:
+            schema:
+              $ref: '#/components/schemas/IdentityEvent'
+      responses: *ok
+  oathid.credential.added:
+    post:
+      operationId: credentialAdded
+      summary: A credential was added to an identity.
+      parameters: *headers
+      requestBody:
+        required: true
+        content:
+          application/cloudevents+json:
+            schema:
+              $ref: '#/components/schemas/CredentialEvent'
+      responses: *ok
+  oathid.credential.removed:
+    post:
+      operationId: credentialRemoved
+      summary: A credential was removed from an identity.
+      parameters: *headers
+      requestBody:
+        required: true
+        content:
+          application/cloudevents+json:
+            schema:
+              $ref: '#/components/schemas/CredentialEvent'
+      responses: *ok
+  oathid.session.created:
+    post:
+      operationId: sessionCreated
+      summary: A session started.
+      parameters: *headers
+      requestBody:
+        required: true
+        content:
+          application/cloudevents+json:
+            schema:
+              $ref: '#/components/schemas/SessionCreatedEvent'
+      responses: *ok
+  oathid.session.revoked:
+    post:
+      operationId: sessionRevoked
+      summary: A session was revoked.
+      parameters: *headers
+      requestBody:
+        required: true
+        content:
+          application/cloudevents+json:
+            schema:
+              $ref: '#/components/schemas/SessionRevokedEvent'
+      responses: *ok
+  oathid.flow.completed:
+    post:
+      operationId: flowCompleted
+      summary: A flow completed.
+      parameters: *headers
+      requestBody:
+        required: true
+        content:
+          application/cloudevents+json:
+            schema:
+              $ref: '#/components/schemas/FlowEvent'
+      responses: *ok
+  oathid.flow.failed:
+    post:
+      operationId: flowFailed
+      summary: A flow failed or was cancelled.
+      parameters: *headers
+      requestBody:
+        required: true
+        content:
+          application/cloudevents+json:
+            schema:
+              $ref: '#/components/schemas/FlowEvent'
+      responses: *ok
+  oathid.risk.decision:
+    post:
+      operationId: riskDecision
+      summary: The risk engine made a decision other than `allow`.
+      description: OathID sends this event for each `delay` and `block` action, and for each identity lock.
+      parameters: *headers
+      requestBody:
+        required: true
+        content:
+          application/cloudevents+json:
+            schema:
+              $ref: '#/components/schemas/RiskDecisionEvent'
+      responses: *ok
+components:
+  securitySchemes:
+    webhookSignature:
+      type: apiKey
+      in: header
+      name: webhook-signature
+      description: The Standard Webhooks signature. Do a check of it with the secret before you use the body.
+  parameters:
+    WebhookId:
+      name: webhook-id
+      in: header
+      required: true
+      description: The event `id`.
+      schema:
+        type: string
+    WebhookTimestamp:
+      name: webhook-timestamp
+      in: header
+      required: true
+      description: The time of the delivery attempt, in seconds from the Unix epoch.
+      schema:
+        type: string
+    WebhookSignature:
+      name: webhook-signature
+      in: header
+      required: true
+      description: '`v1,` and the Base64 HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}`.'
+      schema:
+        type: string
+  schemas:
+    CloudEvent:
+      type: object
+      required: [specversion, id, source, type, time, datacontenttype, data]
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          example: evt_01JF6S
+        source:
+          type: string
+          example: oathid://tenants/ten_01JF6P
+        type:
+          type: string
+          example: oathid.session.created
+        time:
+          type: string
+          format: date-time
+        subject:
+          type: string
+          description: The ID of the main resource, for example the identity ID.
+          example: idn_01JF6T
+        datacontenttype:
+          type: string
+          const: application/json
+        traceparent:
+          type: string
+          description: The W3C trace context of the change (CloudEvents extension).
+        data:
+          type: object
+    IdentityEvent:
+      allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [identity_id]
+              description: The event holds no traits. Read the identity with the Admin API.
+              properties:
+                identity_id:
+                  type: string
+                state:
+                  type: string
+                  enum: [active, disabled, deleted]
+                actor:
+                  $ref: '#/components/schemas/Actor'
+    CredentialEvent:
+      allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [identity_id, credential_id, credential_type]
+              properties:
+                identity_id:
+                  type: string
+                credential_id:
+                  type: string
+                  example: crd_01JF6V
+                credential_type:
+                  type: string
+                  enum: [passkey]
+                actor:
+                  $ref: '#/components/schemas/Actor'
+    SessionCreatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [session_id, identity_id, amr, acr]
+              properties:
+                session_id:
+                  type: string
+                  example: ses_01JF6U
+                identity_id:
+                  type: string
+                amr:
+                  type: array
+                  items:
+                    type: string
+                  example: [hwk, user]
+                acr:
+                  type: string
+                  example: urn:oathid:aal2
+                client_id:
+                  type: [string, 'null']
+    SessionRevokedEvent:
+      allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [session_id, identity_id, cause]
+              properties:
+                session_id:
+                  type: string
+                identity_id:
+                  type: string
+                cause:
+                  type: string
+                  enum: [sign_out, admin, refresh_token_reuse, identity_deleted]
+    FlowEvent:
+      allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [flow_id, flow_type, mode]
+              properties:
+                flow_id:
+                  type: string
+                  example: flw_01JF6R
+                flow_type:
+                  type: string
+                  enum: [sign_in, registration, verification]
+                mode:
+                  type: string
+                  enum: [browser, native]
+                client_id:
+                  type: [string, 'null']
+                identity_id:
+                  type: [string, 'null']
+                registered:
+                  type: boolean
+                  description: '`true` if the flow made a new identity.'
+                methods:
+                  type: array
+                  items:
+                    type: string
+                    enum: [passkey, email_code]
+                failure:
+                  type: [string, 'null']
+                  description: The code of the failure, for example `flow_cancelled` or `rate_limited`.
+    RiskDecisionEvent:
+      allOf:
+        - $ref: '#/components/schemas/CloudEvent'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [action, cause_codes, operation]
+              properties:
+                action:
+                  type: string
+                  enum: [allow, delay, block]
+                cause_codes:
+                  type: array
+                  items:
+                    type: string
+                    enum: [ip_velocity, identifier_velocity, ip_identifiers, code_guessing, identity_locked, refresh_token_reuse]
+                operation:
+                  type: string
+                  enum: [flow_submit, token_refresh]
+                flow_id:
+                  type: [string, 'null']
+                identity_id:
+                  type: [string, 'null']
+                session_id:
+                  type: [string, 'null']
+                ip_address:
+                  type: [string, 'null']
+                locked_until:
+                  type: [string, 'null']
+                  format: date-time
+                  description: Set when the decision locked the identity.
+    Actor:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [api_key, identity, client, system, anonymous]
+        id:
+          type: [string, 'null']

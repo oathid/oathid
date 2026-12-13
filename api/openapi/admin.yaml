@@ -1,0 +1,2081 @@
+openapi: 3.1.0
+info:
+  title: OathID Admin API
+  version: 0.1.0
+  summary: The API for the admin UI, automation and back-office tools.
+  description: |
+    The Admin API is on the admin listener, with the base path `/admin/v1`. Tenant
+    resources have the tenant in the path: `/admin/v1/tenants/{tenant_id}/...`.
+
+    Authentication: an API key with the prefix `oak_` in the header
+    `Authorization: Bearer oak_...`. OathID keeps only a hash of each key. The command
+    `oathid admin bootstrap` makes the first key.
+
+    Roles:
+
+    - `owner`: all operations, also on API keys and tenants.
+    - `tenant_admin`: all operations on the resources of the assigned tenants.
+    - `support_agent`: read identities, sessions and audit events. Unlock identities
+      and revoke sessions.
+    - `auditor`: read only.
+
+    Lists use cursors: `?limit=50&cursor={cursor}`. The maximum `limit` is 200.
+    Each `POST` accepts the `Idempotency-Key` header. Each configuration resource has
+    an `ETag`, and an update must send `If-Match`. Errors use Problem Details
+    (RFC 9457).
+  license:
+    name: Apache 2.0
+    identifier: Apache-2.0
+servers:
+  - url: '{admin}/admin/v1'
+    variables:
+      admin:
+        default: http://localhost:8081
+        description: The address of the admin listener.
+security:
+  - apiKey: []
+tags:
+  - name: tenants
+    description: Tenants and their settings.
+  - name: clients
+    description: OAuth clients of a tenant.
+  - name: identities
+    description: Identities, their credentials, sessions and locks.
+  - name: schemas
+    description: Identity schemas. A schema does not change after creation.
+  - name: flow-definitions
+    description: The configuration of each flow type.
+  - name: themes
+    description: Theme documents for the user-facing UIs.
+  - name: risk
+    description: The risk policy and the locks of the risk engine.
+  - name: keys
+    description: The signing keys of a tenant.
+  - name: webhooks
+    description: Webhook endpoints for events.
+  - name: audit
+    description: Audit events.
+  - name: api-keys
+    description: API keys of the Admin API.
+paths:
+  /tenants:
+    get:
+      tags: [tenants]
+      operationId: listTenants
+      summary: List tenants
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of tenants.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      tags: [tenants]
+      operationId: createTenant
+      summary: Create a tenant
+      description: Role `owner` only. OathID makes the signing keys and the default schema of the tenant.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantCreate'
+      responses:
+        '201':
+          description: The tenant.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [tenants]
+      operationId: getTenant
+      summary: Read a tenant
+      responses:
+        '200':
+          description: The tenant.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    patch:
+      tags: [tenants]
+      operationId: updateTenant
+      summary: Update a tenant
+      description: A JSON Merge Patch (RFC 7396). The request must send `If-Match`.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/TenantUpdate'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantUpdate'
+      responses:
+        '200':
+          description: The changed tenant.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags: [tenants]
+      operationId: deleteTenant
+      summary: Delete a tenant
+      description: Role `owner` only. Removes the tenant and all its data.
+      responses:
+        '204':
+          description: The tenant is deleted.
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/clients:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [clients]
+      operationId: listClients
+      summary: List clients
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of clients.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      tags: [clients]
+      operationId: createClient
+      summary: Create a client
+      description: For a confidential client with `client_secret_basic`, the response contains the `client_secret` one time only.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientCreate'
+      responses:
+        '201':
+          description: The client.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientWithSecret'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/clients/{client_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/ClientId'
+    get:
+      tags: [clients]
+      operationId: getClient
+      summary: Read a client
+      responses:
+        '200':
+          description: The client.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Client'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    patch:
+      tags: [clients]
+      operationId: updateClient
+      summary: Update a client
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/ClientUpdate'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientUpdate'
+      responses:
+        '200':
+          description: The changed client.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Client'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags: [clients]
+      operationId: deleteClient
+      summary: Delete a client
+      responses:
+        '204':
+          description: The client is deleted.
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/clients/{client_id}/rotate-secret:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/ClientId'
+    post:
+      tags: [clients]
+      operationId: rotateClientSecret
+      summary: Rotate the secret of a confidential client
+      description: The response contains the new `client_secret` one time only. The previous secret stops at once.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The client with the new secret.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientWithSecret'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/identities:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [identities]
+      operationId: listIdentities
+      summary: List identities
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: identifier
+          in: query
+          required: false
+          description: Only the identity with this identifier. OathID normalizes the value first.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A page of identities.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      tags: [identities]
+      operationId: createIdentity
+      summary: Create an identity
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IdentityCreate'
+      responses:
+        '201':
+          description: The identity.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Identity'
+        '409':
+          description: Problem `identifier_taken`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/identities/{identity_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/IdentityId'
+    get:
+      tags: [identities]
+      operationId: getIdentity
+      summary: Read an identity
+      responses:
+        '200':
+          description: The identity.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Identity'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    patch:
+      tags: [identities]
+      operationId: updateIdentity
+      summary: Update an identity
+      description: Changes the traits or the state. The new traits replace the traits. The identity schema validates the traits.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/IdentityUpdate'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IdentityUpdate'
+      responses:
+        '200':
+          description: The changed identity.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Identity'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags: [identities]
+      operationId: deleteIdentity
+      summary: Delete an identity
+      description: Removes the identity, its identifiers, credentials and sessions. Audit events keep only the identity ID.
+      responses:
+        '204':
+          description: The identity is deleted.
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/identities/{identity_id}/credentials:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/IdentityId'
+    get:
+      tags: [identities]
+      operationId: listCredentials
+      summary: List the credentials of an identity
+      responses:
+        '200':
+          description: The credentials. Secrets and public keys are not in the response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CredentialList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/identities/{identity_id}/credentials/{credential_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/IdentityId'
+      - name: credential_id
+        in: path
+        required: true
+        schema:
+          type: string
+        example: crd_01JF6V
+    delete:
+      tags: [identities]
+      operationId: deleteCredential
+      summary: Delete a credential
+      responses:
+        '204':
+          description: The credential is deleted.
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/identities/{identity_id}/sessions:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/IdentityId'
+    get:
+      tags: [identities]
+      operationId: listIdentitySessions
+      summary: List the sessions of an identity
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: active
+          in: query
+          required: false
+          description: If `true`, only sessions that are not revoked and not expired.
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: A page of sessions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags: [identities]
+      operationId: revokeIdentitySessions
+      summary: Revoke all sessions of an identity
+      description: Revokes each session and all its refresh tokens.
+      responses:
+        '204':
+          description: The sessions are revoked.
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/identities/{identity_id}/unlock:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/IdentityId'
+    post:
+      tags: [identities, risk]
+      operationId: unlockIdentity
+      summary: Remove a lock from the risk engine
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The identity, without a lock.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Identity'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/schemas:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [schemas]
+      operationId: listSchemas
+      summary: List identity schemas
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of schemas.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchemaList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      tags: [schemas]
+      operationId: createSchema
+      summary: Create an identity schema
+      description: A schema does not change after creation. To change the traits, make a new schema.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IdentitySchemaCreate'
+      responses:
+        '201':
+          description: The schema.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentitySchema'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/schemas/{schema_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - name: schema_id
+        in: path
+        required: true
+        schema:
+          type: string
+        example: sch_default
+    get:
+      tags: [schemas]
+      operationId: getSchema
+      summary: Read an identity schema
+      responses:
+        '200':
+          description: The schema.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentitySchema'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/flow-definitions/{flow_type}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - name: flow_type
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [sign_in, registration, verification]
+    get:
+      tags: [flow-definitions]
+      operationId: getFlowDefinition
+      summary: Read a flow definition
+      responses:
+        '200':
+          description: The flow definition.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlowDefinition'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    put:
+      tags: [flow-definitions]
+      operationId: updateFlowDefinition
+      summary: Update a flow definition
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FlowDefinitionUpdate'
+      responses:
+        '200':
+          description: The changed flow definition.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlowDefinition'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/themes:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [themes]
+      operationId: listThemes
+      summary: List themes
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of themes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThemeList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      tags: [themes]
+      operationId: createTheme
+      summary: Create a theme
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ThemeWrite'
+      responses:
+        '201':
+          description: The theme.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Theme'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/themes/{theme_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - name: theme_id
+        in: path
+        required: true
+        schema:
+          type: string
+        example: thm_01JF6W
+    get:
+      tags: [themes]
+      operationId: getTheme
+      summary: Read a theme
+      responses:
+        '200':
+          description: The theme.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Theme'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    patch:
+      tags: [themes]
+      operationId: updateTheme
+      summary: Update a theme
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/ThemeWrite'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ThemeWrite'
+      responses:
+        '200':
+          description: The changed theme.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Theme'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags: [themes]
+      operationId: deleteTheme
+      summary: Delete a theme
+      responses:
+        '204':
+          description: The theme is deleted.
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/risk-policy:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [risk]
+      operationId: getRiskPolicy
+      summary: Read the risk policy
+      responses:
+        '200':
+          description: The risk policy.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiskPolicy'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    put:
+      tags: [risk]
+      operationId: updateRiskPolicy
+      summary: Update the risk policy
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RiskPolicy'
+      responses:
+        '200':
+          description: The changed risk policy.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiskPolicy'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/keys:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [keys]
+      operationId: listKeys
+      summary: List the signing keys
+      responses:
+        '200':
+          description: The signing keys. Private keys are not in the response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SigningKeyList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/keys/rotate:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [keys]
+      operationId: rotateKeys
+      summary: Start a key rotation
+      description: |
+        The `next` key becomes `current`, the `current` key becomes `previous`, and
+        OathID makes a new `next` key. The JWKS endpoint publishes the `next`, the
+        `current` and the `previous` keys.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The signing keys after the rotation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SigningKeyList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/webhooks:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [webhooks]
+      operationId: listWebhooks
+      summary: List webhooks
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of webhooks.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      tags: [webhooks]
+      operationId: createWebhook
+      summary: Create a webhook
+      description: The response contains the signing `secret` one time only.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookCreate'
+      responses:
+        '201':
+          description: The webhook with its secret.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookWithSecret'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/webhooks/{webhook_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/WebhookId'
+    get:
+      tags: [webhooks]
+      operationId: getWebhook
+      summary: Read a webhook
+      responses:
+        '200':
+          description: The webhook.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Webhook'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    patch:
+      tags: [webhooks]
+      operationId: updateWebhook
+      summary: Update a webhook
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/WebhookUpdate'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookUpdate'
+      responses:
+        '200':
+          description: The changed webhook.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Webhook'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags: [webhooks]
+      operationId: deleteWebhook
+      summary: Delete a webhook
+      responses:
+        '204':
+          description: The webhook is deleted.
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/webhooks/{webhook_id}/test:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/WebhookId'
+    post:
+      tags: [webhooks]
+      operationId: testWebhook
+      summary: Send a test event
+      description: Puts the event `oathid.webhook.test` in the outbox for this webhook only.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: The test event is in the outbox.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [event_id]
+                properties:
+                  event_id:
+                    type: string
+                    example: evt_01JF6X
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/audit-events:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [audit]
+      operationId: listAuditEvents
+      summary: List audit events
+      description: The newest events come first.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: actor
+          in: query
+          required: false
+          description: The ID of the actor, for example `key_01JF6Y` or `idn_01JF6T`.
+          schema:
+            type: string
+        - name: target
+          in: query
+          required: false
+          description: The ID of the target resource.
+          schema:
+            type: string
+        - name: action
+          in: query
+          required: false
+          description: The action, for example `identity.created` or `risk.decision`.
+          schema:
+            type: string
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: until
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: A page of audit events.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api-keys:
+    get:
+      tags: [api-keys]
+      operationId: listApiKeys
+      summary: List API keys
+      description: Role `owner` only.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of API keys. The secret part is not in the response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKeyList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      tags: [api-keys]
+      operationId: createApiKey
+      summary: Create an API key
+      description: Role `owner` only. The response contains the `key` one time only.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiKeyCreate'
+      responses:
+        '201':
+          description: The API key with its secret.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKeyWithSecret'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api-keys/{key_id}:
+    parameters:
+      - name: key_id
+        in: path
+        required: true
+        schema:
+          type: string
+        example: key_01JF6Y
+    delete:
+      tags: [api-keys]
+      operationId: revokeApiKey
+      summary: Revoke an API key
+      description: Role `owner` only.
+      responses:
+        '204':
+          description: The API key is revoked.
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      description: An API key with the prefix `oak_`.
+  headers:
+    ETag:
+      description: The version of the resource. Send it in `If-Match` with an update.
+      schema:
+        type: string
+  parameters:
+    TenantId:
+      name: tenant_id
+      in: path
+      required: true
+      schema:
+        type: string
+      example: ten_01JF6P
+    ClientId:
+      name: client_id
+      in: path
+      required: true
+      schema:
+        type: string
+      example: cli_sample
+    IdentityId:
+      name: identity_id
+      in: path
+      required: true
+      schema:
+        type: string
+      example: idn_01JF6T
+    WebhookId:
+      name: webhook_id
+      in: path
+      required: true
+      schema:
+        type: string
+      example: whk_01JF6Z
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: For 24 hours, OathID returns the first response again for a repeated key.
+      schema:
+        type: string
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: The `ETag` of the resource. If the resource changed, the response is `412`.
+      schema:
+        type: string
+  responses:
+    Problem:
+      description: |
+        An error. The codes include `unauthenticated` (401), `forbidden` (403),
+        `not_found` (404), `identifier_taken` (409), `precondition_failed` (412),
+        `precondition_required` (428), `validation_failed` (400) and
+        `idempotency_key_reused` (422).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Problem:
+      type: object
+      description: Problem Details (RFC 9457) with the members `code` and `trace_id`.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://docs.oathid.dev/errors/identifier_taken
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+          example: identifier_taken
+        trace_id:
+          type: string
+        errors:
+          type: array
+          items:
+            type: object
+            required: [pointer, code]
+            properties:
+              pointer:
+                type: string
+                example: /traits/email
+              code:
+                type: string
+              detail:
+                type: string
+    NextCursor:
+      type: [string, 'null']
+      description: If `null`, the list has no more items.
+    TenantSettings:
+      type: object
+      properties:
+        access_token_ttl_seconds:
+          type: integer
+          minimum: 60
+          default: 900
+        refresh_token_ttl_seconds:
+          type: integer
+          minimum: 300
+          default: 2592000
+          description: The lifetime of a refresh token from the sign-in.
+        session_ttl_seconds:
+          type: integer
+          minimum: 300
+          default: 2592000
+        flow_ttl_seconds:
+          type: integer
+          minimum: 60
+          default: 900
+        code_ttl_seconds:
+          type: integer
+          minimum: 60
+          default: 600
+        email_from:
+          type: string
+          default: OathID <no-reply@localhost>
+        default_locale:
+          type: string
+          maxLength: 35
+          default: en
+          description: The locale (BCP 47) of a flow when the request gives no locale that OathID supports.
+        locales:
+          type: array
+          items:
+            type: string
+          default: [en, fr, de]
+          description: The locales (BCP 47) that the flows of the tenant can select. The default is each locale that has email templates.
+          example: [en, fr, de]
+        webauthn:
+          type: object
+          properties:
+            rp_id:
+              type: string
+              example: localhost
+            rp_name:
+              type: string
+              example: OathID
+            origins:
+              type: array
+              items:
+                type: string
+              example: [http://localhost:8000]
+        hooks:
+          $ref: '#/components/schemas/HookSettings'
+    HookSettings:
+      type: object
+      description: The hooks of the tenant. `api/openapi/hooks.yaml` gives the request and response bodies.
+      properties:
+        before_registration:
+          $ref: '#/components/schemas/HookConfig'
+        after_registration:
+          $ref: '#/components/schemas/HookConfig'
+        before_token:
+          $ref: '#/components/schemas/HookConfig'
+    HookConfig:
+      type: [object, 'null']
+      required: [url]
+      properties:
+        url:
+          type: string
+          format: uri
+        timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 10000
+          default: 2000
+        failure_policy:
+          type: string
+          enum: [fail_closed, fail_open]
+          default: fail_closed
+        secret:
+          type: string
+          writeOnly: true
+          description: |
+            The Standard Webhooks secret: `whsec_` and 16 to 64 bytes in standard
+            Base64. It is required when you add a hook. OathID never returns it.
+            A merge patch without `secret` keeps the stored secret.
+    Tenant:
+      type: object
+      required: [id, slug, name, issuer, ui_url, settings, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          example: ten_01JF6P
+        slug:
+          type: string
+          example: dev
+        name:
+          type: string
+        domain:
+          type: [string, 'null']
+          example: localhost:8000
+        issuer:
+          type: string
+          format: uri
+          example: http://localhost:8000
+        ui_url:
+          type: string
+          format: uri
+          example: http://localhost:8000
+        settings:
+          $ref: '#/components/schemas/TenantSettings'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    TenantCreate:
+      type: object
+      required: [slug, name]
+      properties:
+        slug:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9-]{1,62}$'
+        name:
+          type: string
+        domain:
+          type: [string, 'null']
+          description: The host (and optional port) of the tenant. If set and `issuer` is not set, the issuer is `https://{domain}`.
+        issuer:
+          type: string
+          format: uri
+          description: |
+            The issuer URL. It is required if `domain` is not set. A tenant without a
+            domain must have an issuer that ends with `/t/{slug}`.
+        ui_url:
+          type: string
+          format: uri
+          description: The URL of the user-facing UI. The default is the issuer URL.
+        settings:
+          $ref: '#/components/schemas/TenantSettings'
+    TenantUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+        domain:
+          type: [string, 'null']
+        issuer:
+          type: string
+          format: uri
+        ui_url:
+          type: string
+          format: uri
+        settings:
+          $ref: '#/components/schemas/TenantSettings'
+    TenantList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Tenant'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+    ClientFields:
+      type: object
+      properties:
+        name:
+          type: string
+        first_party:
+          type: boolean
+          default: false
+          description: |
+            Only a first-party client can start native flows. Release 0.1 has no
+            consent screen: the authorize endpoint gives codes to each client of the
+            tenant without a consent step.
+        redirect_uris:
+          type: array
+          items:
+            type: string
+        post_logout_redirect_uris:
+          type: array
+          items:
+            type: string
+        allowed_origins:
+          type: array
+          items:
+            type: string
+          description: The origins for CORS and for the `return_to` of browser flows.
+        grant_types:
+          type: array
+          items:
+            type: string
+            enum: [authorization_code, refresh_token, client_credentials]
+          default: [authorization_code, refresh_token]
+        scopes:
+          type: array
+          items:
+            type: string
+          default: [openid, profile, email, offline_access]
+        token_endpoint_auth_method:
+          type: string
+          enum: [none, client_secret_basic, private_key_jwt]
+          description: '`none` is for public clients with PKCE.'
+        jwks:
+          type: [object, 'null']
+          description: The public keys of the client for `private_key_jwt`, as a JWK Set.
+          additionalProperties: true
+        id_token_signed_response_alg:
+          type: string
+          enum: [RS256]
+          default: RS256
+        theme_id:
+          type: [string, 'null']
+    ClientCreate:
+      allOf:
+        - $ref: '#/components/schemas/ClientFields'
+        - type: object
+          required: [name, token_endpoint_auth_method]
+          properties:
+            id:
+              type: string
+              pattern: '^cli_[0-9A-Za-z_]+$'
+              description: An optional fixed client ID. If it is not given, OathID makes one.
+    ClientUpdate:
+      $ref: '#/components/schemas/ClientFields'
+    Client:
+      allOf:
+        - $ref: '#/components/schemas/ClientFields'
+        - type: object
+          required: [id, name, type, first_party, redirect_uris, grant_types, token_endpoint_auth_method, created_at, updated_at]
+          properties:
+            id:
+              type: string
+              example: cli_sample
+            type:
+              type: string
+              enum: [public, confidential]
+              readOnly: true
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+    ClientWithSecret:
+      allOf:
+        - $ref: '#/components/schemas/Client'
+        - type: object
+          properties:
+            client_secret:
+              type: string
+              description: Shown one time only.
+    ClientList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Client'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+    Identifier:
+      type: object
+      required: [type, value, verified]
+      properties:
+        type:
+          type: string
+          enum: [email, phone]
+        value:
+          type: string
+          description: Lowercase for an email address, E.164 for a phone number.
+        verified:
+          type: boolean
+        verified_at:
+          type: [string, 'null']
+          format: date-time
+    IdentityLock:
+      type: object
+      required: [cause, until]
+      properties:
+        cause:
+          type: string
+          description: The cause code of the lock.
+          example: code_guessing
+        until:
+          type: string
+          format: date-time
+    Identity:
+      type: object
+      required: [id, schema_id, state, traits, identifiers, lock, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          example: idn_01JF6T
+        schema_id:
+          type: string
+          example: sch_default
+        state:
+          type: string
+          enum: [active, disabled]
+        traits:
+          type: object
+          additionalProperties: true
+          example:
+            email: ada@example.com
+            name: Ada
+        identifiers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Identifier'
+        lock:
+          oneOf:
+            - $ref: '#/components/schemas/IdentityLock'
+            - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    IdentityCreate:
+      type: object
+      required: [traits]
+      properties:
+        schema_id:
+          type: string
+          default: sch_default
+        state:
+          type: string
+          enum: [active, disabled]
+          default: active
+        traits:
+          type: object
+          additionalProperties: true
+        verified:
+          type: boolean
+          default: false
+          description: If `true`, OathID marks the identifiers from the traits as verified.
+    IdentityUpdate:
+      type: object
+      properties:
+        state:
+          type: string
+          enum: [active, disabled]
+        traits:
+          type: object
+          additionalProperties: true
+    IdentityList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Identity'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+    Credential:
+      type: object
+      required: [id, type, created_at]
+      properties:
+        id:
+          type: string
+          example: crd_01JF6V
+        type:
+          type: string
+          enum: [passkey]
+        name:
+          type: [string, 'null']
+        aaguid:
+          type: [string, 'null']
+        transports:
+          type: array
+          items:
+            type: string
+        backed_up:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: [string, 'null']
+          format: date-time
+    CredentialList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Credential'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+    Session:
+      type: object
+      required: [id, identity_id, amr, acr, authenticated_at, expires_at]
+      properties:
+        id:
+          type: string
+          example: ses_01JF6U
+        identity_id:
+          type: string
+        amr:
+          type: array
+          items:
+            type: string
+        acr:
+          type: string
+        authenticated_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        revoked_at:
+          type: [string, 'null']
+          format: date-time
+        revoke_cause:
+          type: [string, 'null']
+          example: refresh_token_reuse
+        ip_address:
+          type: [string, 'null']
+        user_agent:
+          type: [string, 'null']
+        created_at:
+          type: string
+          format: date-time
+    SessionList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Session'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+    IdentitySchemaCreate:
+      type: object
+      required: [name, schema]
+      properties:
+        id:
+          type: string
+          pattern: '^sch_[0-9A-Za-z_]+$'
+        name:
+          type: string
+        schema:
+          type: object
+          description: |
+            A JSON Schema (draft 2020-12) for the traits. A string property with
+            `"x-oathid": {"identifier": "email"}` is an identifier.
+          additionalProperties: true
+    IdentitySchema:
+      allOf:
+        - $ref: '#/components/schemas/IdentitySchemaCreate'
+        - type: object
+          required: [id, created_at]
+          properties:
+            created_at:
+              type: string
+              format: date-time
+    SchemaList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/IdentitySchema'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+    FlowDefinitionUpdate:
+      type: object
+      required: [enabled, methods]
+      properties:
+        enabled:
+          type: boolean
+        methods:
+          type: array
+          description: The sign-in methods of the flow, in the sequence of the UI.
+          items:
+            type: string
+            enum: [passkey, email_code]
+        registration_enabled:
+          type: boolean
+          description: '`sign_in` only. If `true`, an unknown identifier starts a registration.'
+        passkey_enrollment:
+          type: string
+          enum: [offer, skip]
+          description: After a registration, `offer` adds the step `passkey_enroll`.
+        schema_id:
+          type: string
+    FlowDefinition:
+      allOf:
+        - $ref: '#/components/schemas/FlowDefinitionUpdate'
+        - type: object
+          required: [type, updated_at]
+          properties:
+            type:
+              type: string
+              enum: [sign_in, registration, verification]
+            updated_at:
+              type: string
+              format: date-time
+    ThemeWrite:
+      type: object
+      properties:
+        name:
+          type: string
+        client_id:
+          type: [string, 'null']
+          description: If `null`, the theme is the default theme of the tenant.
+        tokens:
+          type: object
+          additionalProperties:
+            type: string
+        logo_url:
+          type: [string, 'null']
+          format: uri
+        legal_links:
+          type: array
+          items:
+            type: object
+            required: [key, url]
+            properties:
+              key:
+                type: string
+              text:
+                type: string
+              url:
+                type: string
+                format: uri
+        languages:
+          type: array
+          items:
+            type: string
+        texts:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties:
+              type: string
+    Theme:
+      allOf:
+        - $ref: '#/components/schemas/ThemeWrite'
+        - type: object
+          required: [id, name, tokens, created_at, updated_at]
+          properties:
+            id:
+              type: string
+              example: thm_01JF6W
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+    ThemeList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Theme'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+    VelocityRule:
+      type: object
+      required: [window_seconds, delay_threshold, block_threshold]
+      properties:
+        window_seconds:
+          type: integer
+          minimum: 1
+        delay_threshold:
+          type: integer
+          minimum: 1
+          description: From this count in the window, the action is `delay`.
+        block_threshold:
+          type: integer
+          minimum: 1
+          description: From this count in the window, the action is `block`.
+    RiskPolicy:
+      type: object
+      required: [ip_velocity, identifier_velocity, ip_identifiers, code_guessing, delay_ms]
+      description: |
+        The risk policy of the tenant. Each rule that applies adds its cause code:
+        `ip_velocity`, `identifier_velocity`, `ip_identifiers` or `code_guessing`.
+        The strongest action wins: `block`, then `delay`, then `allow`.
+      properties:
+        ip_velocity:
+          description: Flow submits from one IP address.
+          allOf:
+            - $ref: '#/components/schemas/VelocityRule'
+          default: { window_seconds: 300, delay_threshold: 30, block_threshold: 60 }
+        identifier_velocity:
+          description: Flow submits for one identifier.
+          allOf:
+            - $ref: '#/components/schemas/VelocityRule'
+          default: { window_seconds: 900, delay_threshold: 6, block_threshold: 12 }
+        ip_identifiers:
+          description: Different identifiers from one IP address.
+          allOf:
+            - $ref: '#/components/schemas/VelocityRule'
+          default: { window_seconds: 600, delay_threshold: 5, block_threshold: 10 }
+        code_guessing:
+          type: object
+          required: [max_failures, lock_seconds]
+          description: After `max_failures` incorrect codes for one identity, the risk engine locks the identity.
+          properties:
+            max_failures:
+              type: integer
+              minimum: 1
+              default: 5
+            lock_seconds:
+              type: integer
+              minimum: 1
+              default: 900
+        delay_ms:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          default: 1500
+          description: The time that the action `delay` adds to a response.
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+    SigningKey:
+      type: object
+      required: [kid, alg, state, created_at, public_jwk]
+      properties:
+        kid:
+          type: string
+        alg:
+          type: string
+          enum: [RS256]
+        state:
+          type: string
+          enum: [next, current, previous, retired]
+        created_at:
+          type: string
+          format: date-time
+        activated_at:
+          type: [string, 'null']
+          format: date-time
+        public_jwk:
+          type: object
+          additionalProperties: true
+    SigningKeyList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/SigningKey'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+    EventType:
+      type: string
+      enum:
+        - oathid.identity.created
+        - oathid.identity.updated
+        - oathid.identity.deleted
+        - oathid.credential.added
+        - oathid.credential.removed
+        - oathid.session.created
+        - oathid.session.revoked
+        - oathid.flow.completed
+        - oathid.flow.failed
+        - oathid.risk.decision
+    WebhookCreate:
+      type: object
+      required: [url, event_types]
+      properties:
+        url:
+          type: string
+          format: uri
+        event_types:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/EventType'
+        enabled:
+          type: boolean
+          default: true
+        description:
+          type: string
+    WebhookUpdate:
+      type: object
+      properties:
+        url:
+          type: string
+          format: uri
+        event_types:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventType'
+        enabled:
+          type: boolean
+        description:
+          type: string
+    Webhook:
+      allOf:
+        - $ref: '#/components/schemas/WebhookCreate'
+        - type: object
+          required: [id, enabled, created_at, updated_at]
+          properties:
+            id:
+              type: string
+              example: whk_01JF6Z
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+    WebhookWithSecret:
+      allOf:
+        - $ref: '#/components/schemas/Webhook'
+        - type: object
+          required: [secret]
+          properties:
+            secret:
+              type: string
+              description: The Standard Webhooks secret, `whsec_` and Base64. Shown one time only.
+    WebhookList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Webhook'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+    AuditEvent:
+      type: object
+      required: [id, time, action, actor, target, cause_codes]
+      properties:
+        id:
+          type: string
+          example: aud_01JF70
+        time:
+          type: string
+          format: date-time
+        action:
+          type: string
+          example: identity.created
+        actor:
+          type: object
+          required: [type, id]
+          properties:
+            type:
+              type: string
+              enum: [api_key, identity, client, system, anonymous]
+            id:
+              type: [string, 'null']
+        target:
+          type: object
+          required: [type, id]
+          properties:
+            type:
+              type: string
+              example: identity
+            id:
+              type: [string, 'null']
+        cause_codes:
+          type: array
+          items:
+            type: string
+          example: [code_guessing]
+        details:
+          type: object
+          additionalProperties: true
+          description: Data of the action, without traits.
+        ip_address:
+          type: [string, 'null']
+        trace_id:
+          type: [string, 'null']
+    AuditEventList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEvent'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+    Role:
+      type: string
+      enum: [owner, tenant_admin, support_agent, auditor]
+    ApiKey:
+      type: object
+      required: [id, name, role, tenant_ids, created_at]
+      properties:
+        id:
+          type: string
+          example: key_01JF6Y
+        name:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        tenant_ids:
+          type: array
+          items:
+            type: string
+          description: The assigned tenants. Empty for `owner` and for access to all tenants.
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: [string, 'null']
+          format: date-time
+        revoked_at:
+          type: [string, 'null']
+          format: date-time
+    ApiKeyCreate:
+      type: object
+      required: [name, role]
+      properties:
+        name:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        tenant_ids:
+          type: array
+          items:
+            type: string
+    ApiKeyWithSecret:
+      allOf:
+        - $ref: '#/components/schemas/ApiKey'
+        - type: object
+          required: [key]
+          properties:
+            key:
+              type: string
+              description: The API key, `oak_` and a secret. Shown one time only.
+    ApiKeyList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApiKey'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'

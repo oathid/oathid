@@ -1,0 +1,393 @@
+package admin
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-jose/go-jose/v4"
+
+	"github.com/oathid/oathid/internal/audit"
+	"github.com/oathid/oathid/internal/httpx"
+	"github.com/oathid/oathid/internal/id"
+	"github.com/oathid/oathid/internal/store"
+)
+
+var clientIDRe = regexp.MustCompile(`^cli_[0-9A-Za-z_]+$`)
+
+var (
+	authMethods = map[string]bool{"none": true, "client_secret_basic": true, "private_key_jwt": true}
+	grantTypes  = map[string]bool{"authorization_code": true, "refresh_token": true, "client_credentials": true}
+)
+
+// clientDoc is the write form of a client.
+type clientDoc struct {
+	ID                      string          `json:"id,omitempty"`
+	Name                    string          `json:"name"`
+	FirstParty              bool            `json:"first_party"`
+	RedirectURIs            []string        `json:"redirect_uris"`
+	PostLogoutRedirectURIs  []string        `json:"post_logout_redirect_uris"`
+	AllowedOrigins          []string        `json:"allowed_origins"`
+	GrantTypes              []string        `json:"grant_types"`
+	Scopes                  []string        `json:"scopes"`
+	TokenEndpointAuthMethod string          `json:"token_endpoint_auth_method"`
+	JWKS                    json.RawMessage `json:"jwks"`
+	IDTokenAlg              string          `json:"id_token_signed_response_alg"`
+	ThemeID                 *string         `json:"theme_id"`
+}
+
+func clientDocOf(c *store.Client) clientDoc {
+	return clientDoc{
+		Name: c.Name, FirstParty: c.FirstParty, RedirectURIs: nz(c.RedirectURIs),
+		PostLogoutRedirectURIs: nz(c.PostLogoutRedirectURIs), AllowedOrigins: nz(c.AllowedOrigins),
+		GrantTypes: nz(c.GrantTypes), Scopes: nz(c.Scopes), TokenEndpointAuthMethod: c.TokenEndpointAuthMethod,
+		JWKS: c.JWKS, IDTokenAlg: c.IDTokenAlg, ThemeID: c.ThemeID,
+	}
+}
+
+func isNull(raw json.RawMessage) bool {
+	t := bytes.TrimSpace(raw)
+	return len(t) == 0 || string(t) == "null"
+}
+
+// validate does a check of the client document. q reads the theme.
+func (d *clientDoc) validate(ctx context.Context, q *store.Q, tenantID string, create bool) error {
+	var e fieldErrs
+	if create && d.ID != "" && (!clientIDRe.MatchString(d.ID) || len(d.ID) > 128) {
+		e.add("/id", "invalid", "the client ID must match ^cli_[0-9A-Za-z_]+$")
+	}
+	d.Name = strings.TrimSpace(d.Name)
+	if d.Name == "" {
+		e.add("/name", "required", "")
+	} else if len(d.Name) > 200 {
+		e.add("/name", "too_long", "")
+	}
+	switch {
+	case d.TokenEndpointAuthMethod == "":
+		e.add("/token_endpoint_auth_method", "required", "")
+	case !authMethods[d.TokenEndpointAuthMethod]:
+		e.add("/token_endpoint_auth_method", "invalid_enum", "the value must be none, client_secret_basic or private_key_jwt")
+	}
+	public := d.TokenEndpointAuthMethod == "none"
+	for i, u := range d.RedirectURIs {
+		if !absURL(u, false) {
+			e.add("/redirect_uris/"+itoa(i), "invalid_url", "a redirect URI must be an absolute URL without a fragment")
+		}
+	}
+	for i, u := range d.PostLogoutRedirectURIs {
+		if !absURL(u, false) {
+			e.add("/post_logout_redirect_uris/"+itoa(i), "invalid_url", "a redirect URI must be an absolute URL without a fragment")
+		}
+	}
+	for i, o := range d.AllowedOrigins {
+		if !isOrigin(o) {
+			e.add("/allowed_origins/"+itoa(i), "invalid_origin", "an origin has a scheme, a host and an optional port")
+		}
+	}
+	seen := map[string]bool{}
+	for i, g := range d.GrantTypes {
+		switch {
+		case !grantTypes[g]:
+			e.add("/grant_types/"+itoa(i), "invalid_enum", "the value must be authorization_code, refresh_token or client_credentials")
+		case seen[g]:
+			e.add("/grant_types/"+itoa(i), "duplicate", "")
+		case g == "client_credentials" && public:
+			e.add("/grant_types/"+itoa(i), "not_permitted", "a public client cannot use client_credentials")
+		}
+		seen[g] = true
+	}
+	// Release 0.1 has no consent screen: the authorize endpoint gives codes only to
+	// first-party clients. Thus a client with the authorization_code grant must be
+	// first-party.
+	if seen["authorization_code"] && !d.FirstParty {
+		e.add("/first_party", httpx.ErrConsentNotSupported.Name,
+			"release 0.1 has no consent screen: a client with the grant authorization_code must have first_party true")
+	}
+	for i, s := range d.Scopes {
+		if s == "" || len(s) > 200 || strings.ContainsAny(s, " \t\r\n\"\\") {
+			e.add("/scopes/"+itoa(i), "invalid", "a scope is a token without spaces")
+		}
+	}
+	if d.IDTokenAlg == "" {
+		d.IDTokenAlg = "RS256"
+	} else if d.IDTokenAlg != "RS256" {
+		e.add("/id_token_signed_response_alg", "invalid_enum", "the value must be RS256")
+	}
+	if isNull(d.JWKS) {
+		d.JWKS = nil
+		if d.TokenEndpointAuthMethod == "private_key_jwt" {
+			e.add("/jwks", "required", "private_key_jwt requires a JWK Set with at least one key")
+		}
+	} else {
+		var set jose.JSONWebKeySet
+		if err := json.Unmarshal(d.JWKS, &set); err != nil {
+			e.add("/jwks", "invalid", "the value is not a valid JWK Set")
+		} else if len(set.Keys) == 0 {
+			if d.TokenEndpointAuthMethod == "private_key_jwt" {
+				e.add("/jwks/keys", "required", "private_key_jwt requires a JWK Set with at least one key")
+			}
+		} else {
+			for i, k := range set.Keys {
+				if !k.IsPublic() {
+					e.add("/jwks/keys/"+itoa(i), "not_public", "the JWK Set must hold only public keys")
+				}
+			}
+		}
+	}
+	if d.ThemeID != nil {
+		if _, err := q.GetTheme(ctx, tenantID, *d.ThemeID); errors.Is(err, store.ErrNotFound) {
+			e.add("/theme_id", "not_found", "the theme does not exist")
+		} else if err != nil {
+			return err
+		}
+	}
+	return e.err()
+}
+
+// apply writes the document fields to the client.
+func (d *clientDoc) apply(c *store.Client) {
+	c.Name, c.FirstParty = d.Name, d.FirstParty
+	c.RedirectURIs, c.PostLogoutRedirectURIs, c.AllowedOrigins = nz(d.RedirectURIs), nz(d.PostLogoutRedirectURIs), nz(d.AllowedOrigins)
+	c.GrantTypes, c.Scopes = nz(d.GrantTypes), nz(d.Scopes)
+	c.TokenEndpointAuthMethod, c.JWKS, c.IDTokenAlg, c.ThemeID = d.TokenEndpointAuthMethod, d.JWKS, d.IDTokenAlg, d.ThemeID
+	if c.TokenEndpointAuthMethod != "client_secret_basic" {
+		// A secret stops when the client does not use it.
+		c.SecretHash = nil
+	}
+}
+
+type clientOut struct {
+	ID                      string          `json:"id"`
+	Name                    string          `json:"name"`
+	Type                    string          `json:"type"`
+	FirstParty              bool            `json:"first_party"`
+	RedirectURIs            []string        `json:"redirect_uris"`
+	PostLogoutRedirectURIs  []string        `json:"post_logout_redirect_uris"`
+	AllowedOrigins          []string        `json:"allowed_origins"`
+	GrantTypes              []string        `json:"grant_types"`
+	Scopes                  []string        `json:"scopes"`
+	TokenEndpointAuthMethod string          `json:"token_endpoint_auth_method"`
+	JWKS                    json.RawMessage `json:"jwks"`
+	IDTokenAlg              string          `json:"id_token_signed_response_alg"`
+	ThemeID                 *string         `json:"theme_id"`
+	CreatedAt               time.Time       `json:"created_at"`
+	UpdatedAt               time.Time       `json:"updated_at"`
+	ClientSecret            string          `json:"client_secret,omitempty"`
+}
+
+func clientView(c *store.Client) clientOut {
+	typ := "confidential"
+	if c.Public() {
+		typ = "public"
+	}
+	jwks := c.JWKS
+	if len(jwks) == 0 {
+		jwks = json.RawMessage("null")
+	}
+	return clientOut{
+		ID: c.ID, Name: c.Name, Type: typ, FirstParty: c.FirstParty, RedirectURIs: nz(c.RedirectURIs),
+		PostLogoutRedirectURIs: nz(c.PostLogoutRedirectURIs), AllowedOrigins: nz(c.AllowedOrigins),
+		GrantTypes: nz(c.GrantTypes), Scopes: nz(c.Scopes), TokenEndpointAuthMethod: c.TokenEndpointAuthMethod,
+		JWKS: jwks, IDTokenAlg: c.IDTokenAlg, ThemeID: c.ThemeID, CreatedAt: utc(c.CreatedAt), UpdatedAt: utc(c.UpdatedAt),
+	}
+}
+
+func newClientSecret() (secret, hash string) {
+	secret = "cs_" + id.Secret(32)
+	return secret, id.HashString(secret)
+}
+
+func (a *API) listClients(w http.ResponseWriter, r *http.Request) {
+	p, err := page(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	cs, next, err := a.d.Store.Q().ListClients(r.Context(), tenantFrom(r.Context()).ID, p)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out := make([]clientOut, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, clientView(c))
+	}
+	httpx.WriteJSON(w, http.StatusOK, listOf(out, next))
+}
+
+func (a *API) createClient(w http.ResponseWriter, r *http.Request) {
+	raw, err := readObject(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	d := clientDoc{
+		GrantTypes: []string{"authorization_code", "refresh_token"},
+		Scopes:     []string{"openid", "profile", "email", "offline_access"},
+		IDTokenAlg: "RS256",
+	}
+	if err := decodeInto(raw, &d); err != nil {
+		fail(w, r, err)
+		return
+	}
+	if d.GrantTypes == nil {
+		d.GrantTypes = []string{"authorization_code", "refresh_token"}
+	}
+	if d.Scopes == nil {
+		d.Scopes = []string{"openid", "profile", "email", "offline_access"}
+	}
+	ctx := r.Context()
+	tid := tenantFrom(ctx).ID
+	c := &store.Client{TenantID: tid, ID: d.ID}
+	var secret string
+	err = a.d.Store.Tx(ctx, func(q *store.Q) error {
+		if err := d.validate(ctx, q, tid, true); err != nil {
+			return err
+		}
+		if c.ID == "" {
+			c.ID = id.New(id.Client)
+		}
+		d.apply(c)
+		if c.TokenEndpointAuthMethod == "client_secret_basic" {
+			var hash string
+			secret, hash = newClientSecret()
+			c.SecretHash = &hash
+		}
+		if err := q.CreateClient(ctx, c); err != nil {
+			return err
+		}
+		return audit.Write(ctx, q, tid, audit.Entry{Action: "client.created", TargetType: "client", TargetID: c.ID})
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	a.invalidateTenants()
+	out := clientView(c)
+	out.ClientSecret = secret
+	writeTagged(w, http.StatusCreated, c.Version, out)
+}
+
+func (a *API) getClient(w http.ResponseWriter, r *http.Request) {
+	c, err := a.d.Store.Q().GetClient(r.Context(), tenantFrom(r.Context()).ID, chi.URLParam(r, "client_id"))
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeTagged(w, http.StatusOK, c.Version, clientView(c))
+}
+
+func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
+	match, err := ifMatch(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	patch, err := readObject(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	ctx := r.Context()
+	tid := tenantFrom(ctx).ID
+	var c *store.Client
+	err = a.d.Store.Tx(ctx, func(q *store.Q) error {
+		cur, err := q.GetClient(ctx, tid, chi.URLParam(r, "client_id"))
+		if err != nil {
+			return err
+		}
+		if err := checkMatch(match, cur.Version); err != nil {
+			return err
+		}
+		merged, err := mergePatch(clientDocOf(cur), patch)
+		if err != nil {
+			return err
+		}
+		var d clientDoc
+		if err := decodeInto(merged, &d); err != nil {
+			return err
+		}
+		if err := d.validate(ctx, q, tid, false); err != nil {
+			return err
+		}
+		c = cur
+		version := cur.Version
+		d.apply(c)
+		if err := q.UpdateClient(ctx, c, version); err != nil {
+			return err
+		}
+		// A client that loses the right to get the tokens of a person also loses its
+		// refresh tokens.
+		if !c.FirstParty || !c.HasGrant("refresh_token") {
+			if err := q.RevokeClientTokens(ctx, tid, c.ID, time.Now().UTC()); err != nil {
+				return err
+			}
+		}
+		return audit.Write(ctx, q, tid, audit.Entry{Action: "client.updated", TargetType: "client", TargetID: c.ID})
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	a.invalidateTenants()
+	writeTagged(w, http.StatusOK, c.Version, clientView(c))
+}
+
+func (a *API) deleteClient(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tid := tenantFrom(ctx).ID
+	cid := chi.URLParam(r, "client_id")
+	err := a.d.Store.Tx(ctx, func(q *store.Q) error {
+		if err := q.DeleteClient(ctx, tid, cid); err != nil {
+			return err
+		}
+		// A new client with the same ID must not get the tokens of the deleted client.
+		if err := q.RevokeClientTokens(ctx, tid, cid, time.Now().UTC()); err != nil {
+			return err
+		}
+		return audit.Write(ctx, q, tid, audit.Entry{Action: "client.deleted", TargetType: "client", TargetID: cid})
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	a.invalidateTenants()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) rotateClientSecret(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tid := tenantFrom(ctx).ID
+	var c *store.Client
+	var secret string
+	err := a.d.Store.Tx(ctx, func(q *store.Q) error {
+		cur, err := q.GetClient(ctx, tid, chi.URLParam(r, "client_id"))
+		if err != nil {
+			return err
+		}
+		if cur.TokenEndpointAuthMethod != "client_secret_basic" {
+			return httpx.E(httpx.ErrConflict, "only a client with client_secret_basic has a secret")
+		}
+		var hash string
+		secret, hash = newClientSecret()
+		cur.SecretHash = &hash
+		if err := q.UpdateClient(ctx, cur, cur.Version); err != nil {
+			return err
+		}
+		c = cur
+		return audit.Write(ctx, q, tid, audit.Entry{Action: "client.secret_rotated", TargetType: "client", TargetID: c.ID})
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out := clientView(c)
+	out.ClientSecret = secret
+	writeTagged(w, http.StatusOK, c.Version, out)
+}
