@@ -1,0 +1,227 @@
+package admin
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/oathid/oathid/internal/audit"
+	"github.com/oathid/oathid/internal/httpx"
+	"github.com/oathid/oathid/internal/id"
+	"github.com/oathid/oathid/internal/store"
+)
+
+// installTenant is the tenant ID of the audit events of install-wide resources,
+// for example API keys. These events have no tenant.
+const installTenant = ""
+
+// ---- Audit events
+
+type refOut struct {
+	Type string  `json:"type"`
+	ID   *string `json:"id"`
+}
+
+type auditOut struct {
+	ID         string          `json:"id"`
+	Time       time.Time       `json:"time"`
+	Action     string          `json:"action"`
+	Actor      refOut          `json:"actor"`
+	Target     refOut          `json:"target"`
+	CauseCodes []string        `json:"cause_codes"`
+	Details    json.RawMessage `json:"details"`
+	IPAddress  *string         `json:"ip_address"`
+	TraceID    *string         `json:"trace_id"`
+}
+
+func auditView(e *store.AuditEvent) auditOut {
+	details := e.Details
+	if len(details) == 0 {
+		details = json.RawMessage("{}")
+	}
+	return auditOut{
+		ID: e.ID, Time: utc(e.Time), Action: e.Action, Actor: refOut{Type: e.ActorType, ID: e.ActorID},
+		Target: refOut{Type: e.TargetType, ID: e.TargetID}, CauseCodes: nz(e.CauseCodes), Details: details,
+		IPAddress: e.IPAddress, TraceID: e.TraceID,
+	}
+}
+
+func timeParam(r *http.Request, name string, e *fieldErrs) *time.Time {
+	v := r.URL.Query().Get(name)
+	if v == "" {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, v)
+	if err != nil {
+		e.add("/"+name, "invalid_date_time", "the query parameter "+name+" must be an RFC 3339 time")
+		return nil
+	}
+	return &t
+}
+
+func (a *API) listAuditEvents(w http.ResponseWriter, r *http.Request) {
+	p, err := page(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	q := r.URL.Query()
+	var e fieldErrs
+	f := store.AuditFilter{Actor: q.Get("actor"), Target: q.Get("target"), Action: q.Get("action")}
+	f.Since = timeParam(r, "since", &e)
+	f.Until = timeParam(r, "until", &e)
+	if err := e.err(); err != nil {
+		fail(w, r, err)
+		return
+	}
+	es, next, err := a.d.Store.Q().ListAuditEvents(r.Context(), tenantFrom(r.Context()).ID, f, p)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out := make([]auditOut, 0, len(es))
+	for _, ev := range es {
+		out = append(out, auditView(ev))
+	}
+	httpx.WriteJSON(w, http.StatusOK, listOf(out, next))
+}
+
+// ---- API keys
+
+type apiKeyOut struct {
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	Role       string     `json:"role"`
+	TenantIDs  []string   `json:"tenant_ids"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	RevokedAt  *time.Time `json:"revoked_at"`
+	Key        string     `json:"key,omitempty"`
+}
+
+func apiKeyView(k *store.APIKey) apiKeyOut {
+	return apiKeyOut{ID: k.ID, Name: k.Name, Role: k.Role, TenantIDs: nz(k.TenantIDs), CreatedAt: utc(k.CreatedAt),
+		LastUsedAt: utcPtr(k.LastUsedAt), RevokedAt: utcPtr(k.RevokedAt)}
+}
+
+func (a *API) listAPIKeys(w http.ResponseWriter, r *http.Request) {
+	p, err := page(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	ks, next, err := a.d.Store.Q().ListAPIKeys(r.Context(), p)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out := make([]apiKeyOut, 0, len(ks))
+	for _, k := range ks {
+		out = append(out, apiKeyView(k))
+	}
+	httpx.WriteJSON(w, http.StatusOK, listOf(out, next))
+}
+
+func (a *API) createAPIKey(w http.ResponseWriter, r *http.Request) {
+	raw, err := readObject(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	var body struct {
+		Name      string   `json:"name"`
+		Role      string   `json:"role"`
+		TenantIDs []string `json:"tenant_ids"`
+	}
+	if err := decodeInto(raw, &body); err != nil {
+		fail(w, r, err)
+		return
+	}
+	var e fieldErrs
+	body.Name = strings.TrimSpace(body.Name)
+	if body.Name == "" {
+		e.add("/name", "required", "")
+	} else if len(body.Name) > 200 {
+		e.add("/name", "too_long", "")
+	}
+	switch {
+	case body.Role == "":
+		e.add("/role", "required", "")
+	case !validRoles[body.Role]:
+		e.add("/role", "invalid_enum", "the value must be owner, tenant_admin, support_agent or auditor")
+	case body.Role == RoleOwner && len(body.TenantIDs) > 0:
+		e.add("/tenant_ids", "not_permitted", "an owner key has access to all tenants: the list must be empty")
+	}
+	if len(body.TenantIDs) > 1000 {
+		e.add("/tenant_ids", "too_long", "")
+	}
+	if err := e.err(); err != nil {
+		fail(w, r, err)
+		return
+	}
+	ctx := r.Context()
+	key := "oak_" + id.Secret(32)
+	k := &store.APIKey{ID: id.New(id.APIKey), Name: body.Name, Role: body.Role, KeyHash: id.Hash(key)}
+	err = a.d.Store.Tx(ctx, func(q *store.Q) error {
+		var e fieldErrs
+		seen := map[string]bool{}
+		for i, tid := range body.TenantIDs {
+			if seen[tid] {
+				continue
+			}
+			seen[tid] = true
+			if _, err := q.GetTenant(ctx, tid); errors.Is(err, store.ErrNotFound) {
+				e.add("/tenant_ids/"+itoa(i), "not_found", "the tenant does not exist")
+			} else if err != nil {
+				return err
+			}
+			k.TenantIDs = append(k.TenantIDs, tid)
+		}
+		if err := e.err(); err != nil {
+			return err
+		}
+		if err := q.CreateAPIKey(ctx, k); err != nil {
+			return err
+		}
+		return audit.Write(ctx, q, installTenant, audit.Entry{Action: "api_key.created", TargetType: "api_key", TargetID: k.ID,
+			Details: map[string]any{"role": k.Role, "tenant_ids": nz(k.TenantIDs)}})
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	out := apiKeyView(k)
+	out.Key = key
+	httpx.WriteJSON(w, http.StatusCreated, out)
+}
+
+func (a *API) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	kid := chi.URLParam(r, "key_id")
+	if kid == apiKeyFrom(ctx).ID {
+		fail(w, r, httpx.E(httpx.ErrConflict, "an API key cannot revoke itself"))
+		return
+	}
+	err := a.d.Store.Tx(ctx, func(q *store.Q) error {
+		k, err := q.GetAPIKey(ctx, kid)
+		if err != nil {
+			return err
+		}
+		if k.RevokedAt != nil {
+			return nil
+		}
+		if err := q.RevokeAPIKey(ctx, kid, time.Now().UTC()); err != nil {
+			return err
+		}
+		return audit.Write(ctx, q, installTenant, audit.Entry{Action: "api_key.revoked", TargetType: "api_key", TargetID: kid})
+	})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
