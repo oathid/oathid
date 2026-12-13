@@ -100,16 +100,27 @@ func (a *App) PublicHandler() http.Handler {
 
 func (a *App) publicRouter() chi.Router {
 	r := chi.NewRouter()
-	r.Use(httpx.Recover, httpx.Trace, metricsMiddleware("public"))
+	// The tenant and CORS middlewares run at the root, thus a CORS preflight request
+	// gets its answer also for a path that has no OPTIONS route.
+	r.Use(httpx.Recover, httpx.Trace, metricsMiddleware("public"), a.tenantUnlessHealth, a.Tenants.CORS)
 	r.NotFound(httpx.NotFound)
 	r.MethodNotAllowed(httpx.MethodNotAllowed)
 	a.healthRoutes(r)
-	r.Group(func(r chi.Router) {
-		r.Use(a.Tenants.Middleware, a.Tenants.CORS)
-		r.Route("/v1", func(r chi.Router) { a.Flows.Routes(r) })
-		a.OIDC.Routes(r)
-	})
+	r.Route("/v1", func(r chi.Router) { a.Flows.Routes(r) })
+	a.OIDC.Routes(r)
 	return r
+}
+
+// tenantUnlessHealth finds the tenant of each request, except the health endpoints.
+func (a *App) tenantUnlessHealth(next http.Handler) http.Handler {
+	withTenant := a.Tenants.Middleware(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/health/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		withTenant.ServeHTTP(w, r)
+	})
 }
 
 // AdminHandler returns the handler of the admin listener.

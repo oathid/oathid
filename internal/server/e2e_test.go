@@ -248,6 +248,13 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("jwks: %d %v", st, jwks)
 	}
 
+	// CORS preflight from the sample app.
+	resp, _ := e.do("OPTIONS", e.pub.URL+"/oauth2/token", nil, map[string]string{
+		"Origin": tenant.DevSampleOrigin, "Access-Control-Request-Method": "POST"})
+	if resp.StatusCode != http.StatusNoContent || resp.Header.Get("Access-Control-Allow-Origin") != tenant.DevSampleOrigin {
+		t.Fatalf("preflight: status %d headers %v", resp.StatusCode, resp.Header)
+	}
+
 	tok := e.signIn("ada@example.com")
 	at, _ := tok["access_token"].(string)
 	rt, _ := tok["refresh_token"].(string)
