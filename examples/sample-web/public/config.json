@@ -1,0 +1,4 @@
+{
+  "issuer": "http://localhost:8000",
+  "client_id": "cli_sample"
+}

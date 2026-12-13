@@ -1,0 +1,19 @@
+{
+  "name": "oathid-sample-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sample web app that signs in to OathId with oidc-client-ts (authorization code with PKCE).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@12.17.0",
+  "scripts": {
+    "dev": "node build.mjs --serve",
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "oidc-client-ts": "3.5.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

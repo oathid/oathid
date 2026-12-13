@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OathId sample app</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>OathId sample app</h1>
+      <p>This app signs in with OpenID Connect: authorization code with PKCE, through oidc-client-ts.</p>
+    </header>
+    <main>
+      <p id="status" role="status" aria-live="polite">Loading…</p>
+
+      <section id="signed-out" hidden aria-labelledby="signed-out-title">
+        <h2 id="signed-out-title">You are not signed in</h2>
+        <button id="sign-in" type="button">Sign in</button>
+      </section>
+
+      <section id="signed-in" hidden aria-labelledby="signed-in-title">
+        <h2 id="signed-in-title">You are signed in</h2>
+        <p>Subject: <code id="subject"></code></p>
+        <div class="actions">
+          <button id="call-userinfo" type="button">Call userinfo</button>
+          <button id="refresh" type="button">Refresh the tokens</button>
+          <button id="sign-out" type="button">Sign out</button>
+        </div>
+
+        <h3 id="claims-title">ID token claims</h3>
+        <pre id="claims" aria-labelledby="claims-title" tabindex="0"></pre>
+
+        <h3 id="userinfo-title">Userinfo response</h3>
+        <pre id="userinfo" aria-labelledby="userinfo-title" tabindex="0"></pre>
+      </section>
+
+      <section id="error" hidden role="alert" aria-labelledby="error-title">
+        <h2 id="error-title">The sign-in did not complete</h2>
+        <pre id="error-text"></pre>
+        <button id="try-again" type="button">Try again</button>
+      </section>
+    </main>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
