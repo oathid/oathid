@@ -41,9 +41,28 @@ type sessionResponse struct {
 
 // accessClaims are the claims of an access token that the session endpoints read.
 type accessClaims struct {
-	Iss string  `json:"iss"`
-	Exp float64 `json:"exp"`
-	Sid string  `json:"sid"`
+	Iss      string          `json:"iss"`
+	Aud      json.RawMessage `json:"aud"`
+	Exp      float64         `json:"exp"`
+	Sid      string          `json:"sid"`
+	ClientID string          `json:"client_id"`
+}
+
+// hasAudience tells if the "aud" claim (a string or a list) contains v.
+func (c accessClaims) hasAudience(v string) bool {
+	var one string
+	if json.Unmarshal(c.Aud, &one) == nil {
+		return one == v
+	}
+	var many []string
+	if json.Unmarshal(c.Aud, &many) == nil {
+		for _, a := range many {
+			if a == v {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // currentSession returns the session of the bearer access token, else of the session
@@ -63,8 +82,17 @@ func (e *Engine) currentSession(r *http.Request, t *store.Tenant) (*store.Sessio
 			}
 			return nil, err
 		}
-		if c.Iss != t.Issuer || c.Sid == "" || float64(time.Now().Unix()) >= c.Exp {
+		if c.Iss != t.Issuer || !c.hasAudience(t.Issuer) || c.Sid == "" || float64(time.Now().Unix()) >= c.Exp {
 			return nil, session.ErrNoSession
+		}
+		// Only the token of a first-party client gives the whole identity and can end
+		// the session.
+		cl, err := e.d.Store.Q().GetClient(r.Context(), t.ID, c.ClientID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && !cl.FirstParty) {
+			return nil, session.ErrNoSession
+		}
+		if err != nil {
+			return nil, err
 		}
 		return e.d.Sessions.Active(r.Context(), t, c.Sid)
 	}
