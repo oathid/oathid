@@ -1,11 +1,28 @@
-# OathId
+# OathID
 
-OathId is a customer identity server with a headless-first design. Enterprises run it on
+OathID is a customer identity server with a headless-first design. Enterprises run it on
 their own infrastructure. Each sign-in flow is an API. The enterprise builds its own
-sign-in UI, or uses the white-labelled first-party UI.
+sign-in UI, or uses the white-labelled first-party UI from
+[oathid/sdk-node](https://github.com/oathid/sdk-node).
 
-OathId is open core. The core uses the Apache License 2.0 and obeys the rules of the
-Cloud Native Computing Foundation (CNCF). Thus a donation to CNCF stays possible.
+This repository holds the Go server, its OpenAPI documents and the files that build,
+test and deploy it.
 
-Status: release 1 (0.1.0 developer preview) is in progress. The repositories are
-private.
+## Start
+
+Follow the [quickstart](docs/how-to/quickstart.md). It starts the server, the UIs and a
+sample app with one command, and signs in with an email code and with a passkey.
+
+To monitor the server, see the [observability guide](docs/how-to/observability.md).
+
+## Contribute
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md). Each commit obeys Conventional Commits and has
+a DCO sign-off. The git hooks start after `go tool lefthook install`.
+
+## License
+
+OathID is open core. This repository uses the [Apache License 2.0](LICENSE) and obeys the
+rules of the Cloud Native Computing Foundation (CNCF).
+
+Status: release 1 (0.1.0 developer preview). The repositories are private.
