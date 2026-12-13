@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/oathid/oathid/internal/i18n"
 	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/store"
 )
@@ -53,6 +54,7 @@ type flowResponse struct {
 	State     string          `json:"state"`
 	ClientID  string          `json:"client_id"`
 	ReturnTo  *string         `json:"return_to"`
+	Locale    string          `json:"locale"`
 	IssuedAt  string          `json:"issued_at"`
 	ExpiresAt string          `json:"expires_at"`
 	CSRFToken string          `json:"csrf_token,omitempty"`
@@ -153,9 +155,14 @@ func buildStep(f *store.Flow, d *flowData) *step {
 func render(f *store.Flow, d *flowData, fb *feedback) flowResponse {
 	resp := flowResponse{
 		ID: f.ID, Type: f.Type, Mode: f.Mode, State: f.State, ClientID: f.ClientID, ReturnTo: f.ReturnTo,
+		Locale:    d.Locale,
 		IssuedAt:  f.CreatedAt.UTC().Format(time.RFC3339),
 		ExpiresAt: f.ExpiresAt.UTC().Format(time.RFC3339),
 		Step:      buildStep(f, d),
+	}
+	// A flow from before the locale selection has no locale.
+	if resp.Locale == "" {
+		resp.Locale = i18n.DefaultLocale
 	}
 	if f.Mode == modeBrowser && f.CSRFToken != nil {
 		resp.CSRFToken = *f.CSRFToken

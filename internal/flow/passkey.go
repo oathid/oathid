@@ -46,7 +46,7 @@ func webAuthnConfig(t *store.Tenant) *webauthn.Config {
 		name = t.Name
 	}
 	if name == "" {
-		name = "OathId"
+		name = "OathID"
 	}
 	origins := conf.Origins
 	if len(origins) == 0 {

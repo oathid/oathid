@@ -1,0 +1,4 @@
+{{/* The email with a one-time code. The data is i18n.CodeData. */}}
+{{/* Machine translation. A native speaker must review this text before release 1.0. */}}
+{{define "subject"}}Votre code OathID{{end}}
+{{define "text"}}Votre code est {{.Code}}. Il expire dans {{.Minutes}} {{if eq .Minutes 1}}minute{{else}}minutes{{end}}. Si vous n'avez pas demandé ce code, ignorez cet e-mail.{{end}}

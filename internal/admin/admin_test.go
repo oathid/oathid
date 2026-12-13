@@ -294,6 +294,77 @@ func TestTenantSettingsHooks(t *testing.T) {
 	}
 }
 
+func TestTenantSettingsLocales(t *testing.T) {
+	h := newHarness(t)
+	tid := h.tenant("locales")
+	// The defaults.
+	r := h.do("GET", "/tenants/"+tid, h.owner, nil)
+	h.expect(r, 200, "")
+	var tn struct {
+		Settings struct {
+			DefaultLocale string   `json:"default_locale"`
+			Locales       []string `json:"locales"`
+		} `json:"settings"`
+	}
+	r.decode(t, &tn)
+	if tn.Settings.DefaultLocale != "en" || strings.Join(tn.Settings.Locales, ",") != "en,fr,de" {
+		t.Fatalf("default settings %+v", tn.Settings)
+	}
+	// Settings that are not valid.
+	for _, c := range []struct {
+		body, pointer string
+	}{
+		{`{"settings":{"default_locale":"not a tag"}}`, "/settings/default_locale"},
+		{`{"settings":{"default_locale":"` + strings.Repeat("a", 36) + `"}}`, "/settings/default_locale"},
+		{`{"settings":{"locales":["en","!!"]}}`, "/settings/locales/1"},
+		{`{"settings":{"locales":["und"]}}`, "/settings/locales/0"},
+		{`{"settings":{"locales":[""]}}`, "/settings/locales/0"},
+		{`{"settings":{"default_locale":"de","locales":["en","fr"]}}`, "/settings/default_locale"},
+	} {
+		r = h.do("PATCH", "/tenants/"+tid, h.owner, c.body, "If-Match", `"v1"`)
+		h.expect(r, 400, "validation_failed")
+		var p httpx.Problem
+		r.decode(t, &p)
+		if len(p.Errors) != 1 || p.Errors[0].Pointer != c.pointer {
+			t.Fatalf("%s: errors %s", c.body, r.body)
+		}
+	}
+	// Valid settings round-trip, in canonical form and without duplicates.
+	r = h.do("PATCH", "/tenants/"+tid, h.owner, `{"settings":{"default_locale":"fr-ca","locales":["fr-CA","en","EN","de-DE"]}}`, "If-Match", `"v1"`)
+	h.expect(r, 200, "")
+	r.decode(t, &tn)
+	if tn.Settings.DefaultLocale != "fr-CA" || strings.Join(tn.Settings.Locales, ",") != "fr-CA,en,de-DE" {
+		t.Fatalf("settings %+v", tn.Settings)
+	}
+	r = h.do("GET", "/tenants/"+tid, h.owner, nil)
+	h.expect(r, 200, "")
+	r.decode(t, &tn)
+	if tn.Settings.DefaultLocale != "fr-CA" || strings.Join(tn.Settings.Locales, ",") != "fr-CA,en,de-DE" {
+		t.Fatalf("settings after GET %+v", tn.Settings)
+	}
+	st, err := h.s.Q().GetTenant(context.Background(), tid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Settings.DefaultLocale != "fr-CA" || strings.Join(st.Settings.Locales, ",") != "fr-CA,en,de-DE" {
+		t.Fatalf("stored settings %+v", st.Settings)
+	}
+	// A merge patch keeps the locales. null removes them.
+	h.expect(h.do("PATCH", "/tenants/"+tid, h.owner, `{"settings":{"email_from":"Acme <id@acme.example>"}}`, "If-Match", `"v2"`), 200, "")
+	st, _ = h.s.Q().GetTenant(context.Background(), tid)
+	if st.Settings.DefaultLocale != "fr-CA" || len(st.Settings.Locales) != 3 {
+		t.Fatalf("settings after merge %+v", st.Settings)
+	}
+	r = h.do("PATCH", "/tenants/"+tid, h.owner, `{"settings":{"default_locale":null,"locales":null}}`, "If-Match", `"v3"`)
+	h.expect(r, 200, "")
+	r.decode(t, &tn)
+	if tn.Settings.DefaultLocale != "en" || strings.Join(tn.Settings.Locales, ",") != "en,fr,de" {
+		t.Fatalf("settings after null %+v", tn.Settings)
+	}
+	// A default locale without locales is valid.
+	h.expect(h.do("PATCH", "/tenants/"+tid, h.owner, `{"settings":{"default_locale":"de"}}`, "If-Match", `"v4"`), 200, "")
+}
+
 func TestClients(t *testing.T) {
 	h := newHarness(t)
 	tid := h.tenant("clients")

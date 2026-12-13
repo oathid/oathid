@@ -11,6 +11,7 @@ import (
 
 	"github.com/oathid/oathid/internal/audit"
 	"github.com/oathid/oathid/internal/httpx"
+	"github.com/oathid/oathid/internal/i18n"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/tenant"
 )
@@ -26,9 +27,14 @@ type settingsDoc struct {
 	FlowTTLSeconds         *int               `json:"flow_ttl_seconds,omitempty"`
 	CodeTTLSeconds         *int               `json:"code_ttl_seconds,omitempty"`
 	EmailFrom              string             `json:"email_from,omitempty"`
+	DefaultLocale          string             `json:"default_locale,omitempty"`
+	Locales                []string           `json:"locales,omitempty"`
 	WebAuthn               store.WebAuthnConf `json:"webauthn"`
 	Hooks                  store.HookSettings `json:"hooks"`
 }
+
+// maxLocales is the maximum number of locales of a tenant.
+const maxLocales = 100
 
 func intPtr(v int) *int {
 	if v == 0 {
@@ -52,6 +58,8 @@ func settingsDocOf(s store.TenantSettings) settingsDoc {
 		FlowTTLSeconds:         intPtr(s.FlowTTLSeconds),
 		CodeTTLSeconds:         intPtr(s.CodeTTLSeconds),
 		EmailFrom:              s.EmailFrom,
+		DefaultLocale:          s.DefaultLocale,
+		Locales:                s.Locales,
 		WebAuthn:               s.WebAuthn,
 		Hooks:                  s.Hooks,
 	}
@@ -65,6 +73,8 @@ func (d settingsDoc) store() store.TenantSettings {
 		FlowTTLSeconds:         intOr0(d.FlowTTLSeconds),
 		CodeTTLSeconds:         intOr0(d.CodeTTLSeconds),
 		EmailFrom:              d.EmailFrom,
+		DefaultLocale:          d.DefaultLocale,
+		Locales:                d.Locales,
 		WebAuthn:               d.WebAuthn,
 		Hooks:                  d.Hooks,
 	}
@@ -91,6 +101,7 @@ func (d *settingsDoc) validate(e *fieldErrs) {
 	if len(d.EmailFrom) > 320 {
 		e.add("/settings/email_from", "too_long", "")
 	}
+	d.validateLocales(e)
 	for i, o := range d.WebAuthn.Origins {
 		if !isOrigin(o) {
 			e.add("/settings/webauthn/origins/"+itoa(i), "invalid_origin", "an origin has a scheme, a host and an optional port")
@@ -120,13 +131,64 @@ func (d *settingsDoc) validate(e *fieldErrs) {
 		if h.c.FailurePolicy != "" && h.c.FailurePolicy != "fail_closed" && h.c.FailurePolicy != "fail_open" {
 			e.add(p+"/failure_policy", "invalid_enum", "the value must be fail_closed or fail_open")
 		}
-		// The secret is write-only, thus the client gives it: a secret that OathId
+		// The secret is write-only, thus the client gives it: a secret that OathID
 		// makes is never visible, and the extension cannot do a check of signatures.
 		if h.c.Secret == "" {
 			e.add(p+"/secret", "required", "give a Standard Webhooks secret: whsec_ and Base64")
 		} else if !validWebhookSecret(h.c.Secret) {
 			e.add(p+"/secret", "invalid", "the secret must be whsec_ and at least 16 bytes in standard Base64")
 		}
+	}
+}
+
+// validateLocales does a check of the locale settings. It sets each valid tag to its
+// canonical form and removes the duplicate locales.
+func (d *settingsDoc) validateLocales(e *fieldErrs) {
+	const detail = "use a BCP 47 tag with a language, for example fr-CA"
+	defaultOK := false
+	if d.DefaultLocale != "" {
+		if len(d.DefaultLocale) > i18n.MaxTagLength {
+			e.add("/settings/default_locale", "too_long", "the maximum is "+itoa(i18n.MaxTagLength)+" characters")
+		} else if c, ok := i18n.Canonical(d.DefaultLocale); !ok {
+			e.add("/settings/default_locale", "invalid", detail)
+		} else {
+			d.DefaultLocale, defaultOK = c, true
+		}
+	}
+	if len(d.Locales) > maxLocales {
+		e.add("/settings/locales", "too_long", "the maximum is "+itoa(maxLocales)+" locales")
+		return
+	}
+	localesOK := true
+	seen := map[string]bool{}
+	out := make([]string, 0, len(d.Locales))
+	for i, l := range d.Locales {
+		p := "/settings/locales/" + itoa(i)
+		if len(l) > i18n.MaxTagLength {
+			e.add(p, "too_long", "the maximum is "+itoa(i18n.MaxTagLength)+" characters")
+			localesOK = false
+			continue
+		}
+		c, ok := i18n.Canonical(l)
+		if !ok {
+			e.add(p, "invalid", detail)
+			localesOK = false
+			continue
+		}
+		if !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	if !localesOK {
+		return
+	}
+	if len(out) == 0 {
+		out = nil
+	}
+	d.Locales = out
+	if defaultOK && len(out) > 0 && !seen[d.DefaultLocale] {
+		e.add("/settings/default_locale", "invalid", "the default locale must be in locales")
 	}
 }
 
@@ -223,6 +285,8 @@ type settingsOut struct {
 	FlowTTLSeconds         int                `json:"flow_ttl_seconds"`
 	CodeTTLSeconds         int                `json:"code_ttl_seconds"`
 	EmailFrom              string             `json:"email_from,omitempty"`
+	DefaultLocale          string             `json:"default_locale"`
+	Locales                []string           `json:"locales"`
 	WebAuthn               store.WebAuthnConf `json:"webauthn"`
 	Hooks                  hooksOut           `json:"hooks"`
 }
@@ -267,6 +331,8 @@ func tenantView(t *store.Tenant) tenantOut {
 			FlowTTLSeconds:         secs(s.FlowTTL()),
 			CodeTTLSeconds:         secs(s.CodeTTL()),
 			EmailFrom:              s.EmailFrom,
+			DefaultLocale:          i18n.DefaultFor(s.DefaultLocale),
+			Locales:                i18n.Supported(s.Locales),
 			WebAuthn:               s.WebAuthn,
 			Hooks: hooksOut{
 				BeforeRegistration: hookView(s.Hooks.BeforeRegistration),

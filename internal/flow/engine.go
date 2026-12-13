@@ -22,6 +22,7 @@ import (
 	"github.com/oathid/oathid/internal/events"
 	"github.com/oathid/oathid/internal/hooks"
 	"github.com/oathid/oathid/internal/httpx"
+	"github.com/oathid/oathid/internal/i18n"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/risk"
@@ -93,8 +94,8 @@ const (
 	methodEmailCode = "email_code"
 
 	flowCookieBase = "oathid_flow"
-	csrfHeader     = "X-OathId-CSRF"
-	tokenHeader    = "X-OathId-Flow-Token"
+	csrfHeader     = "X-OathID-CSRF"
+	tokenHeader    = "X-OathID-Flow-Token"
 
 	// maxFlowBody is the maximum size of a Flow API request body.
 	maxFlowBody = 64 << 10
@@ -106,6 +107,8 @@ type flowData struct {
 	Def       store.FlowDefinitionDoc `json:"def"`
 	Authorize bool                    `json:"authorize,omitempty"`
 	Native    *NativeAuth             `json:"native,omitempty"`
+	// Locale is the locale of the flow (BCP 47). The flow selects it at the start.
+	Locale string `json:"locale,omitempty"`
 
 	Identifier   string `json:"identifier,omitempty"`
 	IdentityID   string `json:"identity_id,omitempty"`
@@ -172,7 +175,7 @@ func (e *Engine) StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *s
 		return "", httpx.E(httpx.ErrFlowDisabled, "")
 	}
 	rt := returnTo
-	d := &flowData{Def: def.Definition, Authorize: true}
+	d := &flowData{Def: def.Definition, Authorize: true, Locale: localeOf(r, t, i18n.Hints{UILocales: uiLocalesOf(returnTo)})}
 	f, _, err := e.create(w, r, t, c, typeSignIn, modeBrowser, &rt, d)
 	if err != nil {
 		return "", err
@@ -192,6 +195,7 @@ type startRequest struct {
 	State               string  `json:"state"`
 	Nonce               string  `json:"nonce"`
 	RedirectURI         string  `json:"redirect_uri"`
+	Locale              string  `json:"locale"`
 }
 
 // pkceChallenge is the syntax of a S256 code challenge (RFC 7636).
@@ -230,6 +234,10 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/client_id", Code: "required"}))
 		return
 	}
+	if req.Locale != "" && !i18n.Valid(req.Locale) {
+		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/locale", Code: "invalid", Detail: "use a BCP 47 tag of 35 characters or fewer"}))
+		return
+	}
 	if len(req.State) > 1024 || len(req.Nonce) > 1024 || len(req.Scope) > 1024 || len(req.RedirectURI) > 2048 {
 		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "a value is too long"))
 		return
@@ -253,7 +261,7 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, httpx.E(httpx.ErrFlowDisabled, ""))
 		return
 	}
-	d := &flowData{Def: def.Definition}
+	d := &flowData{Def: def.Definition, Locale: localeOf(r, t, i18n.Hints{Requested: req.Locale})}
 	var returnTo *string
 	if req.Mode == modeBrowser {
 		if req.ReturnTo != nil && *req.ReturnTo != "" {
@@ -292,6 +300,23 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 	resp := render(f, d, nil)
 	resp.FlowToken = flowToken
 	httpx.WriteJSON(w, http.StatusCreated, resp)
+}
+
+// localeOf selects the locale of a new flow from the hints h and the
+// Accept-Language header of r. The locales of the tenant limit the selection.
+func localeOf(r *http.Request, t *store.Tenant, h i18n.Hints) string {
+	h.AcceptLanguage = strings.Join(r.Header.Values("Accept-Language"), ",")
+	return i18n.Select(t.Settings.Locales, t.Settings.DefaultLocale, h)
+}
+
+// uiLocalesOf returns the OIDC parameter ui_locales of the authorize URL raw, or an
+// empty string.
+func uiLocalesOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Query().Get("ui_locales")
 }
 
 // returnToAllowed tells if the origin of raw is an allowed origin of the client or

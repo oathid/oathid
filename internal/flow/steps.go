@@ -22,6 +22,7 @@ import (
 	"github.com/oathid/oathid/internal/events"
 	"github.com/oathid/oathid/internal/hooks"
 	"github.com/oathid/oathid/internal/httpx"
+	"github.com/oathid/oathid/internal/i18n"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/risk"
@@ -400,7 +401,7 @@ func sixDigits() (string, error) {
 }
 
 // issueCode makes a new code and keeps its hash. If send is true, it writes the
-// email to the outbox.
+// email to the outbox, in the locale of the flow.
 func (o *op) issueCode(send bool) error {
 	code, err := sixDigits()
 	if err != nil {
@@ -416,17 +417,16 @@ func (o *op) issueCode(send bool) error {
 	}
 	from := o.t.Settings.EmailFrom
 	if from == "" {
-		from = "OathId <no-reply@localhost>"
+		from = "OathID <no-reply@localhost>"
 	}
-	minutes := int(math.Ceil(ttl.Minutes()))
-	unit := "minutes"
-	if minutes == 1 {
-		unit = "minute"
+	msg, err := i18n.Render(i18n.ChannelEmail, i18n.KindCode, o.d.Locale, i18n.CodeData{
+		Code: code, Minutes: int(math.Ceil(ttl.Minutes())),
+	})
+	if err != nil {
+		return err
 	}
 	return events.SendEmail(o.ctx, o.q, o.t.ID, events.Email{
-		From: from, To: o.d.Identifier, Subject: "Your OathId code",
-		Text: fmt.Sprintf("Your code is %s. It expires in %d %s. If you did not ask for this code, ignore this email.", code, minutes, unit),
-		Code: code,
+		From: from, To: o.d.Identifier, Subject: msg.Subject, Text: msg.Text, Code: code,
 	})
 }
 
