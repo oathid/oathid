@@ -47,22 +47,22 @@ var (
 	ErrInvalidReturnTo      = Code{"invalid_return_to", 400, "The return URL is not permitted for the client."}
 	ErrPKCERequired         = Code{"pkce_required", 400, "The request must contain a PKCE code challenge with the method S256."}
 	ErrUnauthenticated      = Code{"unauthenticated", 401, "The request has no valid credentials."}
-	ErrForbidden            = Code{"forbidden", 403, "The credentials do not permit this operation."}
+	ErrForbidden            = Code{"forbidden", 403, "The credentials do not let the client do this operation."}
 	ErrCSRFInvalid          = Code{"csrf_invalid", 403, "The CSRF token of the flow is missing or not correct."}
 	ErrFirstPartyRequired   = Code{"first_party_required", 403, "Only a first-party client can start a native flow."}
-	ErrFlowDisabled         = Code{"flow_disabled", 403, "The tenant does not permit this flow type."}
+	ErrFlowDisabled         = Code{"flow_disabled", 403, "The tenant does not let clients use this flow type."}
 	ErrNotFound             = Code{"not_found", 404, "The resource does not exist."}
 	ErrMethodNotAllowed     = Code{"method_not_allowed", 405, "The resource does not accept this HTTP method."}
 	ErrStepMismatch         = Code{"step_mismatch", 409, "The step is not the current step of the flow."}
 	ErrFlowNotActive        = Code{"flow_not_active", 409, "The flow is completed or failed."}
 	ErrIdentifierTaken      = Code{"identifier_taken", 409, "The identifier is already in use."}
-	ErrConflict             = Code{"conflict", 409, "The resource is in a state that does not permit this operation."}
+	ErrConflict             = Code{"conflict", 409, "The state of the resource does not let the client do this operation."}
 	ErrFlowExpired          = Code{"flow_expired", 410, "The flow expired."}
 	ErrPreconditionFailed   = Code{"precondition_failed", 412, "The resource changed. Read it again."}
 	ErrUnsupportedMediaType = Code{"unsupported_media_type", 415, "The media type of the request is not supported."}
 	ErrIdempotencyKeyReused = Code{"idempotency_key_reused", 422, "The idempotency key was used with a different request."}
 	ErrPreconditionRequired = Code{"precondition_required", 428, "The request must send the If-Match header."}
-	ErrRateLimited          = Code{"rate_limited", 429, "Too many requests. Try again later."}
+	ErrRateLimited          = Code{"rate_limited", 429, "Too many requests. Try again after some time."}
 	ErrInternal             = Code{"internal_error", 500, "An internal error occurred."}
 	ErrUnavailable          = Code{"service_unavailable", 503, "The service is not available at this time."}
 )
