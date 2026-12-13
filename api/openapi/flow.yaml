@@ -535,7 +535,9 @@ components:
         The current step. The step names of release 0.1:
 
         - `identifier`: values `identifier` and `method` (`email_code`), or `passkey`.
-        - `code`: values `code`, or `action` with the value `resend`.
+        - `code`: values `code` (with `action` = `submit` or without `action`), or
+          `action` with the value `resend`. The first button of the step is the
+          primary button (`action` = `submit`).
         - `passkey_enroll`: values `passkey`, or `action` with the value `skip`.
       required: [name, nodes, messages]
       properties:
