@@ -9,6 +9,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/oathid/oathid/internal/httpx"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
@@ -54,7 +56,8 @@ func metricsMiddleware(listener string) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			sw := &statusWriter{ResponseWriter: w}
-			next.ServeHTTP(sw, r)
+			ctx, info := httpx.WithRequestInfo(r.Context())
+			next.ServeHTTP(sw, r.WithContext(ctx))
 			route := "unknown"
 			if rc := chi.RouteContext(r.Context()); rc != nil && rc.RoutePattern() != "" {
 				route = rc.RoutePattern()
@@ -75,9 +78,12 @@ func metricsMiddleware(listener string) func(http.Handler) http.Handler {
 			if route == "/metrics" || strings.HasPrefix(route, "/health/") {
 				level = slog.LevelDebug
 			}
-			slog.LogAttrs(r.Context(), level, "http request",
-				slog.String("listener", listener), slog.String("method", r.Method), slog.String("route", route),
-				slog.Int("status", sw.status), slog.Float64("duration_ms", float64(d.Microseconds())/1000))
+			attrs := []slog.Attr{slog.String("listener", listener), slog.String("method", r.Method), slog.String("route", route),
+				slog.Int("status", sw.status), slog.Float64("duration_ms", float64(d.Microseconds())/1000)}
+			if info.TenantID != "" {
+				attrs = append(attrs, slog.String("tenant_id", info.TenantID))
+			}
+			slog.LogAttrs(ctx, level, "http request", attrs...)
 		})
 	}
 }

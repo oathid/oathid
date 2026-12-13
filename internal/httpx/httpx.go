@@ -233,3 +233,23 @@ func NotFound(w http.ResponseWriter, r *http.Request) {
 func MethodNotAllowed(w http.ResponseWriter, r *http.Request) {
 	WriteProblem(w, r, E(ErrMethodNotAllowed, ""))
 }
+
+// RequestInfo holds the values that a middleware finds after the request log
+// middleware started, for example the tenant. The request log line reads them.
+type RequestInfo struct {
+	TenantID string
+}
+
+type requestInfoKey struct{}
+
+// WithRequestInfo returns a context with an empty RequestInfo.
+func WithRequestInfo(ctx context.Context) (context.Context, *RequestInfo) {
+	ri := &RequestInfo{}
+	return context.WithValue(ctx, requestInfoKey{}, ri), ri
+}
+
+// RequestInfoFrom returns the RequestInfo of the context, or nil.
+func RequestInfoFrom(ctx context.Context) *RequestInfo {
+	ri, _ := ctx.Value(requestInfoKey{}).(*RequestInfo)
+	return ri
+}

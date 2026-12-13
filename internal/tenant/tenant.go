@@ -130,7 +130,10 @@ func issuerHasPrefix(issuer string) bool {
 // gets the not_found problem.
 func (r *Resolver) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if FromContext(req.Context()) != nil {
+		if t := FromContext(req.Context()); t != nil {
+			if info := httpx.RequestInfoFrom(req.Context()); info != nil {
+				info.TenantID = t.ID
+			}
 			next.ServeHTTP(w, req)
 			return
 		}
@@ -146,6 +149,9 @@ func (r *Resolver) Middleware(next http.Handler) http.Handler {
 		if path != req.URL.Path {
 			req.URL.Path = path
 			req.URL.RawPath = ""
+		}
+		if info := httpx.RequestInfoFrom(req.Context()); info != nil {
+			info.TenantID = t.ID
 		}
 		next.ServeHTTP(w, req.WithContext(WithTenant(req.Context(), t)))
 	})

@@ -169,4 +169,8 @@ func TestTraceIDAgrees(t *testing.T) {
 	if line["route"] == nil || line["status"] == nil {
 		t.Fatalf("log line %v", line)
 	}
+	// The request log line has the tenant of the request.
+	if line["tenant_id"] != e.tn.ID {
+		t.Fatalf("log line tenant_id %v, want %s", line["tenant_id"], e.tn.ID)
+	}
 }
