@@ -76,6 +76,12 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, r, oidc.ErrUnauthorizedClient().WithDescription("the client cannot use this grant type"))
 		return
 	}
+	// Release 0.1 has no consent screen: only a first-party client gets the tokens
+	// of a person. client_credentials gives no tokens of a person.
+	if gt != oidc.GrantTypeClientCredentials && !c.FirstParty {
+		writeOAuthError(w, r, oidc.ErrUnauthorizedClient().WithDescription("%s", httpx.ErrConsentNotSupported.Title))
+		return
+	}
 	var resp *oidc.AccessTokenResponse
 	switch gt {
 	case oidc.GrantTypeCode:

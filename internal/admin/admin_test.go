@@ -300,7 +300,7 @@ func TestClients(t *testing.T) {
 	base := "/tenants/" + tid + "/clients"
 
 	r := h.do("POST", base, h.owner, map[string]any{
-		"name": "Backend", "token_endpoint_auth_method": "client_secret_basic",
+		"name": "Backend", "token_endpoint_auth_method": "client_secret_basic", "first_party": true,
 		"redirect_uris": []string{"https://app.example.com/cb"}, "grant_types": []string{"authorization_code", "client_credentials"},
 	})
 	h.expect(r, 201, "")
@@ -336,14 +336,24 @@ func TestClients(t *testing.T) {
 	}
 
 	// A public client with a fixed ID.
-	r = h.do("POST", base, h.owner, map[string]any{"id": "cli_spa", "name": "SPA", "token_endpoint_auth_method": "none",
+	r = h.do("POST", base, h.owner, map[string]any{"id": "cli_spa", "name": "SPA", "token_endpoint_auth_method": "none", "first_party": true,
 		"redirect_uris": []string{"http://localhost:3000/cb"}, "allowed_origins": []string{"http://localhost:3000"}})
 	h.expect(r, 201, "")
 	if r.m(t)["type"] != "public" {
 		t.Fatalf("public client %s", r.body)
 	}
 	h.expect(h.do("POST", base+"/cli_spa/rotate-secret", h.owner, nil), 409, "conflict")
-	h.expect(h.do("POST", base, h.owner, map[string]any{"id": "cli_spa", "name": "SPA", "token_endpoint_auth_method": "none"}), 409, "conflict")
+	h.expect(h.do("POST", base, h.owner, map[string]any{"id": "cli_spa", "name": "SPA", "token_endpoint_auth_method": "none", "first_party": true}), 409, "conflict")
+	// Release 0.1 has no consent screen: a client with the authorization_code grant
+	// must be first-party. A machine client with client_credentials only need not be.
+	r = h.do("POST", base, h.owner, map[string]any{"name": "Third party", "token_endpoint_auth_method": "none",
+		"redirect_uris": []string{"https://other.example.com/cb"}})
+	h.expect(r, 400, "validation_failed")
+	if !strings.Contains(string(r.body), `"pointer":"/first_party","code":"consent_not_supported"`) {
+		t.Fatalf("errors %s", r.body)
+	}
+	h.expect(h.do("POST", base, h.owner, map[string]any{"name": "Machine", "token_endpoint_auth_method": "client_secret_basic",
+		"grant_types": []string{"client_credentials"}}), 201, "")
 
 	// Validation.
 	r = h.do("POST", base, h.owner, map[string]any{"name": "Bad", "token_endpoint_auth_method": "none",

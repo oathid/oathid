@@ -28,3 +28,4 @@ Each problem (RFC 9457) of OathId has a stable `code`. Each code has a page here
 | [`rate_limited`](rate_limited.md) | 429 | Too many requests. Try again after some time. |
 | [`internal_error`](internal_error.md) | 500 | An internal error occurred. |
 | [`service_unavailable`](service_unavailable.md) | 503 | The service is not available at this time. |
+| [`consent_not_supported`](consent_not_supported.md) | 403 | Only a first-party client can get an authorization code, because release 0.1 has no consent screen. |

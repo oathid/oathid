@@ -108,6 +108,9 @@ func (p *Provider) IssueNativeCode(ctx context.Context, q *store.Q, t *store.Ten
 	if t == nil || c == nil || s == nil {
 		return "", errors.New("oidc: the tenant, the client and the session are necessary")
 	}
+	if !c.FirstParty {
+		return "", httpx.E(httpx.ErrFirstPartyRequired, "")
+	}
 	method := a.CodeChallengeMethod
 	if method == "" {
 		method = string(oidc.CodeChallengeMethodS256)

@@ -188,3 +188,15 @@ func (q *Q) LockSigningKeys(ctx context.Context, tenantID string) error {
 	_, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('keys:' || $1))`, tenantID)
 	return err
 }
+
+// RevokeClientTokens revokes all refresh tokens of a client and removes its auth
+// requests. The Admin API calls it when a client is deleted or loses the right to
+// get the tokens of a person.
+func (q *Q) RevokeClientTokens(ctx context.Context, tenantID, clientID string, at time.Time) error {
+	if _, err := q.db.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $3 WHERE tenant_id = $1 AND client_id = $2
+		AND revoked_at IS NULL`, tenantID, clientID, at); err != nil {
+		return err
+	}
+	_, err := q.db.Exec(ctx, `DELETE FROM auth_requests WHERE tenant_id = $1 AND client_id = $2`, tenantID, clientID)
+	return err
+}

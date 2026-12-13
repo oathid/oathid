@@ -760,3 +760,37 @@ func TestAuthorizeReauthentication(t *testing.T) {
 		}
 	}
 }
+
+// TestThirdPartyClientGetsNoCode makes sure that a client that is not first-party
+// gets no code and no tokens of a person, because release 0.1 has no consent screen.
+func TestThirdPartyClientGetsNoCode(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	third := &store.Client{TenantID: e.ten.ID, ID: "cli_third", Name: "Third party", FirstParty: false,
+		RedirectURIs: []string{"https://third.example.com/cb"}, GrantTypes: []string{"authorization_code", "refresh_token"},
+		Scopes: []string{"openid", "offline_access"}, TokenEndpointAuthMethod: "none", IDTokenAlg: "RS256"}
+	if err := e.s.Q().CreateClient(ctx, third); err != nil {
+		t.Fatal(err)
+	}
+	_, _, cookie := e.signIn("ada@example.com", "Ada")
+	_, challenge := pkce()
+	q := url.Values{
+		"response_type": {"code"}, "client_id": {"cli_third"}, "redirect_uri": {"https://third.example.com/cb"},
+		"scope": {"openid"}, "state": {"st1"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"},
+	}
+	resp := e.get("/oauth2/authorize?"+q.Encode(), cookie, nil)
+	resp.Body.Close()
+	loc, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil || resp.StatusCode != http.StatusFound {
+		t.Fatalf("status %d location %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if loc.Query().Get("error") != "unauthorized_client" || loc.Query().Get("code") != "" ||
+		loc.Query().Get("error_uri") != "https://docs.oathid.dev/errors/consent_not_supported" {
+		t.Fatalf("location %s", loc)
+	}
+	// The token endpoint also refuses the refresh grant for the client.
+	st, body := e.post("/oauth2/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"x"}, "client_id": {"cli_third"}}, "", "")
+	if st != http.StatusBadRequest || body["error"] != "unauthorized_client" {
+		t.Fatalf("token: %d %v", st, body)
+	}
+}

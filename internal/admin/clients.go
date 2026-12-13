@@ -102,6 +102,13 @@ func (d *clientDoc) validate(ctx context.Context, q *store.Q, tenantID string, c
 		}
 		seen[g] = true
 	}
+	// Release 0.1 has no consent screen: the authorize endpoint gives codes only to
+	// first-party clients. Thus a client with the authorization_code grant must be
+	// first-party.
+	if seen["authorization_code"] && !d.FirstParty {
+		e.add("/first_party", httpx.ErrConsentNotSupported.Name,
+			"release 0.1 has no consent screen: a client with the grant authorization_code must have first_party true")
+	}
 	for i, s := range d.Scopes {
 		if s == "" || len(s) > 200 || strings.ContainsAny(s, " \t\r\n\"\\") {
 			e.add("/scopes/"+itoa(i), "invalid", "a scope is a token without spaces")
@@ -310,9 +317,17 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		c = cur
+		version := cur.Version
 		d.apply(c)
-		if err := q.UpdateClient(ctx, c, cur.Version); err != nil {
+		if err := q.UpdateClient(ctx, c, version); err != nil {
 			return err
+		}
+		// A client that loses the right to get the tokens of a person also loses its
+		// refresh tokens.
+		if !c.FirstParty || !c.HasGrant("refresh_token") {
+			if err := q.RevokeClientTokens(ctx, tid, c.ID, time.Now().UTC()); err != nil {
+				return err
+			}
 		}
 		return audit.Write(ctx, q, tid, audit.Entry{Action: "client.updated", TargetType: "client", TargetID: c.ID})
 	})
@@ -330,6 +345,10 @@ func (a *API) deleteClient(w http.ResponseWriter, r *http.Request) {
 	cid := chi.URLParam(r, "client_id")
 	err := a.d.Store.Tx(ctx, func(q *store.Q) error {
 		if err := q.DeleteClient(ctx, tid, cid); err != nil {
+			return err
+		}
+		// A new client with the same ID must not get the tokens of the deleted client.
+		if err := q.RevokeClientTokens(ctx, tid, cid, time.Now().UTC()); err != nil {
 			return err
 		}
 		return audit.Write(ctx, q, tid, audit.Entry{Action: "client.deleted", TargetType: "client", TargetID: cid})
