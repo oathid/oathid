@@ -1,0 +1,178 @@
+# Development stack of OathID. This stack is for a local computer only. It
+# uses public development secrets. Do not use it in production.
+#
+# The stack builds the server from this repository, and the UIs and the
+# sample app from the repository oathid/sdk-node (record 0016). Clone the two
+# repositories side by side:
+#
+#   work/oathid     this repository
+#   work/sdk-node   oathid/sdk-node
+#
+# For a different place of sdk-node, set OATHID_SDK_NODE_DIR. A relative path
+# starts at this folder (deploy/).
+#
+# Start:  docker compose -f deploy/compose.yaml up --build
+# Stop:   docker compose -f deploy/compose.yaml down
+#
+# Observability (record 0020): the profile "observability" adds the
+# OpenTelemetry Collector, Prometheus and Jaeger. Set the OTLP endpoint for
+# oathid too. Read docs/how-to/observability.md:
+#   OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 \
+#     docker compose -f deploy/compose.yaml --profile observability up --build
+#
+# URLs:
+#   http://localhost:8000  public site: Flow API, OAuth and OIDC, account app
+#   http://localhost:8001  admin app and Admin API
+#   http://localhost:3001  sample app
+#   http://localhost:8025  Mailpit, the mailbox for email codes
+
+name: oathid
+
+x-oathid-build: &oathid-build
+  context: ..
+  dockerfile: deploy/oathid.Dockerfile
+
+x-oathid-env: &oathid-env
+  OATHID_DATABASE_URL: postgres://oathid:oathid-dev-only@postgres:5432/oathid?sslmode=disable
+  OATHID_SMTP_URL: smtp://mailpit:1025
+  OATHID_MASTER_KEY_FILE: /run/oathid/keys/master.key
+  OATHID_PUBLIC_ADDR: ":8080"
+  OATHID_ADMIN_ADDR: ":8081"
+  OATHID_DEV_ADMIN_KEY: ${OATHID_DEV_ADMIN_KEY:-oak_dev_local_only_0000000000000000}
+  # Empty: oathid exports no spans. The observability profile uses
+  # http://otel-collector:4318.
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OTEL_SERVICE_NAME: oathid
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: oathid
+      POSTGRES_PASSWORD: oathid-dev-only
+      POSTGRES_DB: oathid
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U oathid -d oathid"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit:v1.35
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+      MP_MAX_MESSAGES: "5000"
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
+
+  # Makes the master key one time, and keeps it in a volume. The key
+  # encrypts the signing keys in PostgreSQL. If you remove the volume, also
+  # remove the database volume.
+  keygen:
+    image: busybox:1.37
+    command:
+      - sh
+      - -c
+      - >-
+        test -s /keys/master.key ||
+        (head -c 32 /dev/urandom | base64 > /keys/master.key &&
+        chown 65532:65532 /keys/master.key && chmod 0400 /keys/master.key)
+    volumes:
+      - oathid-keys:/keys
+    restart: "no"
+
+  migrate:
+    build: *oathid-build
+    image: oathid:dev
+    command: ["migrate", "up"]
+    environment: *oathid-env
+    volumes:
+      - oathid-keys:/run/oathid/keys:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keygen:
+        condition: service_completed_successfully
+    restart: "no"
+
+  oathid:
+    build: *oathid-build
+    image: oathid:dev
+    command: ["serve", "--role=all", "--seed-dev"]
+    environment: *oathid-env
+    volumes:
+      - oathid-keys:/run/oathid/keys:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+    restart: unless-stopped
+
+  proxy:
+    build:
+      context: ${OATHID_SDK_NODE_DIR:-../../sdk-node}
+      dockerfile: deploy/ui.Dockerfile
+    image: oathid-proxy:dev
+    ports:
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:8001:8001"
+    depends_on:
+      oathid:
+        condition: service_started
+    restart: unless-stopped
+
+  sample:
+    build:
+      context: ${OATHID_SDK_NODE_DIR:-../../sdk-node}
+      dockerfile: examples/sample-web/Dockerfile
+    image: oathid-sample:dev
+    environment:
+      OATHID_ISSUER: http://localhost:8000
+      OATHID_CLIENT_ID: cli_sample
+    ports:
+      - "127.0.0.1:3001:3001"
+    depends_on:
+      proxy:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3001/config.json"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Observability profile (record 0020). All three tools use Apache-2.0.
+  otel-collector:
+    profiles: [observability]
+    image: otel/opentelemetry-collector:0.167.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    depends_on:
+      - jaeger
+
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  jaeger:
+    profiles: [observability]
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "127.0.0.1:16686:16686"
+
+volumes:
+  postgres-data:
+  oathid-keys:

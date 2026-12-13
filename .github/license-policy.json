@@ -1,0 +1,30 @@
+{
+  "description": "License policy of the oathid/oathid repository (Go). Dependencies use only licenses on the CNCF allowlist. The project rule is stricter: Apache-2.0, MIT, BSD and ISC. Each exception has a cause, a scope and a reference. An exception with a version applies to that version only. go run ./scripts/licensescan enforces this file in the hooks and in CI.",
+  "sources": [
+    "https://github.com/cncf/foundation/blob/main/policies-guidance/allowed-third-party-license-policy.md",
+    "https://github.com/cncf/foundation/blob/main/license-exceptions/CNCF-licensing-exceptions.csv"
+  ],
+  "allowed": [
+    "Apache-2.0",
+    "MIT",
+    "MIT-0",
+    "BSD-2-Clause",
+    "BSD-2-Clause-FreeBSD",
+    "BSD-3-Clause",
+    "0BSD",
+    "ISC"
+  ],
+  "exceptions": [
+    {
+      "ecosystem": "go",
+      "project": ".",
+      "package": "github.com/muhlemmer/gu",
+      "version": "v0.3.1",
+      "license": "Unlicense",
+      "cause": "indirect dependency of zitadel/oidc v3; public-domain dedication; no CNCF exception yet",
+      "expires": "before 1.0",
+      "reference": "Record 0013 (design documents, not tracked in git)",
+      "approved": "2026-12-13"
+    }
+  ]
+}

@@ -1,0 +1,137 @@
+# GoReleaser configuration of oathid/oathid (records 0012 and 0018).
+# The release workflow (.github/workflows/release.yml) runs it after it makes
+# the tag of the next version.
+#
+# Local check:  goreleaser check
+# Local build:  goreleaser release --snapshot --clean --skip=publish,sign
+version: 2
+
+project_name: oathid
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: oathid
+    main: ./cmd/oathid
+    binary: oathid
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.commit={{ .Commit }} -X main.date={{ .Date }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: oathid
+    ids: [oathid]
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+# Syft (Apache-2.0) makes one SBOM for each archive.
+sboms:
+  - id: archives
+    artifacts: archive
+
+# The multi-arch server image. The binaries come from the builds above.
+dockers_v2:
+  - id: oathid
+    ids: [oathid]
+    dockerfile: deploy/goreleaser.Dockerfile
+    images:
+      - ghcr.io/oathid/oathid
+    tags:
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    labels:
+      org.opencontainers.image.title: oathid
+      org.opencontainers.image.description: OathID customer identity server
+      org.opencontainers.image.source: https://github.com/oathid/oathid
+      org.opencontainers.image.licenses: Apache-2.0
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.created: "{{ .Date }}"
+
+# Cosign (Apache-2.0) signs with a key only. Keyless signatures are not used
+# (record 0012): the public transparency log would show the names of the
+# private repository. --tlog-upload=false keeps the signatures out of that
+# log, and permits offline verification:
+#   cosign verify-blob --key cosign.pub --insecure-ignore-tlog=true \
+#     --signature checksums.txt.sig checksums.txt
+# The release workflow skips signing (--skip=sign) when the key is not set.
+signs:
+  - id: checksums
+    cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sig"
+    args:
+      - sign-blob
+      - --key=env://COSIGN_PRIVATE_KEY
+      - --tlog-upload=false
+      - --output-signature=${signature}
+      - ${artifact}
+      - --yes
+
+docker_signs:
+  - id: images
+    cmd: cosign
+    artifacts: all
+    args:
+      - sign
+      - --key=env://COSIGN_PRIVATE_KEY
+      - --tlog-upload=false
+      - ${artifact}@${digest}
+      - --yes
+
+changelog:
+  use: git
+  sort: asc
+  abbrev: 7
+  filters:
+    exclude:
+      - "^Merge "
+  groups:
+    - title: Breaking changes
+      regexp: '^[a-z]+(\([^)]*\))?!:'
+      order: 0
+    - title: Features
+      regexp: '^feat(\([^)]*\))?:'
+      order: 1
+    - title: Bug fixes
+      regexp: '^fix(\([^)]*\))?:'
+      order: 2
+    - title: Performance
+      regexp: '^perf(\([^)]*\))?:'
+      order: 3
+    - title: Documentation
+      regexp: '^docs(\([^)]*\))?:'
+      order: 4
+    - title: Build and CI
+      regexp: '^(build|ci)(\([^)]*\))?:'
+      order: 5
+    - title: Other changes
+      order: 999
+
+release:
+  github:
+    owner: oathid
+    name: oathid
+  # The workflow marks each 0.x release as a prerelease (record 0018).
+  prerelease: auto
+  name_template: "OathID {{ .Version }}"
+  footer: |
+    The image is `ghcr.io/oathid/oathid:{{ .Version }}`. The SBOM files and
+    `checksums.txt` are attached to this release.

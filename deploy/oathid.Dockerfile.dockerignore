@@ -1,0 +1,12 @@
+# The server image needs only the Go source. BuildKit reads this file because
+# its name is the name of the Dockerfile plus ".dockerignore".
+**
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!migrations/
+!api/
+!docs/errors/
+**/*_test.go
+**/testdata/
