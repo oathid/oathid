@@ -169,7 +169,8 @@ jobs:
         run: |
           go run github.com/google/go-licenses/v2@v2.0.1 report ./... \
             --ignore github.com/oathid/oathid > /tmp/go-licenses.csv
-          node .github/scripts/license-scan.mjs go /tmp/go-licenses.csv
+          go list -m -f '{{.Path}} {{.Version}}' all > /tmp/go-modules.txt
+          node .github/scripts/license-scan.mjs go /tmp/go-licenses.csv /tmp/go-modules.txt
       - name: npm dependencies
         run: |
           for project in ui test/e2e examples/sample-web; do
