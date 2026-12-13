@@ -1,12 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
 import * as ui from '../support/account-ui.ts';
 import { axeViolations } from '../support/axe.ts';
-import { env, uniqueEmail } from '../support/env.ts';
+import { env, personEmail } from '../support/env.ts';
 import { Inbox } from '../support/mailpit.ts';
 
 // Gate: axe-core finds no WCAG 2.2 level AA violation on each screen of the
 // account app (a gate of release 1). Each screen is examined
 // in the light color scheme and in the dark color scheme.
+
+// All screens use one person, thus the risk engine does not stop the suite.
+const email = personEmail('person-c');
 
 // The injection of axe-core must not depend on the Content Security Policy
 // of the account app.
@@ -28,7 +31,6 @@ const screens: Screen[] = [
   {
     name: 'sign-in, email code step',
     open: async (page) => {
-      const email = uniqueEmail('a11y');
       await openSignIn(page);
       await page.getByLabel(ui.labels.identifier).fill(email);
       await page.getByRole('button', { name: ui.labels.emailCodeButton }).click();
@@ -38,7 +40,6 @@ const screens: Screen[] = [
   {
     name: 'sign-in, email code step with an error message',
     open: async (page) => {
-      const email = uniqueEmail('a11y');
       const inbox = await Inbox.open(email);
       await openSignIn(page);
       await page.getByLabel(ui.labels.identifier).fill(email);
@@ -53,15 +54,23 @@ const screens: Screen[] = [
   {
     name: 'registration',
     open: async (page) => {
-      await page.goto(`${env.issuer}/registration`);
+      await page.goto(`${env.issuer}/registration?client_id=${env.clientId}`);
       await expect(page.getByLabel(ui.labels.identifier)).toBeVisible();
     },
   },
   {
     name: 'verification',
     open: async (page) => {
-      await page.goto(`${env.issuer}/verification`);
+      await page.goto(`${env.issuer}/verification?client_id=${env.clientId}`);
       await expect(page.locator('main, [role="main"]').first()).toBeVisible();
+      await page.waitForLoadState('networkidle');
+    },
+  },
+  {
+    name: 'error page (expired flow)',
+    open: async (page) => {
+      await page.goto(`${env.issuer}/error?code=flow_expired`);
+      await expect(page.getByRole('heading').first()).toBeVisible();
     },
   },
   {

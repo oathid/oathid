@@ -65,8 +65,8 @@ the latency of each step in [`test/e2e/baseline.json`](../../test/e2e/baseline.j
 for each environment.
 
 The test sends many requests from one IP address. Thus the risk engine can stop it.
-Set `LOAD_RISK_POLICY_FILE` to a policy that only records the decisions. The script
-restores the original policy after the run.
+Set `LOAD_RISK_POLICY_FILE` to a policy with very high thresholds. The script restores
+the original policy after the run.
 
 1. Restart the stack, thus the counters of the risk engine are empty:
 
@@ -77,7 +77,7 @@ restores the original policy after the run.
 2. Run the load test:
 
    ```bash
-   LOAD_RISK_POLICY_FILE=test/e2e/load/risk-policy-log-only.json pnpm -C test/e2e load
+   LOAD_RISK_POLICY_FILE=test/e2e/load/risk-policy-load.json pnpm -C test/e2e load
    ```
 
 | Mode | Function |

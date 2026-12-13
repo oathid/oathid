@@ -92,6 +92,8 @@ jobs:
         run: pnpm -C ui install --frozen-lockfile
       - name: Build
         run: pnpm -C ui build
+      - name: Install Chromium for the UI accessibility tests
+        run: pnpm -C ui exec playwright install --with-deps chromium
       - name: Test
         run: pnpm -C ui test
 
@@ -161,6 +163,9 @@ jobs:
     name: E2E gates on the Compose stack
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      # One run ID for all gate steps, thus the suites use the same test persons.
+      OATHID_E2E_RUN_ID: ci${{ github.run_id }}x${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -231,7 +236,7 @@ jobs:
       - name: Run the load test
         env:
           LOAD_ENV: ci-ubuntu-24.04
-          LOAD_RISK_POLICY_FILE: test/e2e/load/risk-policy-log-only.json
+          LOAD_RISK_POLICY_FILE: test/e2e/load/risk-policy-load.json
         run: node test/e2e/load/run.mjs --mode=auto
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}

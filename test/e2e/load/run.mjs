@@ -21,6 +21,8 @@
 //   LOAD_RATE            requests each second (default 20)
 //   LOAD_DURATION        seconds of each step (default 15)
 //   LOAD_TOLERANCE       permitted increase of the p95, 0.25 is 25 % (default 0.25)
+//   LOAD_MIN_SLACK_MS    minimum permitted increase in ms, for very fast steps (default 5)
+//   LOAD_BASELINE_FILE   the baseline file (default test/e2e/baseline.json)
 //   VEGETA               the vegeta command (default: vegeta in PATH, else
 //                        "go run github.com/tsenart/vegeta/v12@v12.13.0")
 
@@ -31,7 +33,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
-const baselinePath = join(here, '..', 'baseline.json');
+const baselinePath = process.env.LOAD_BASELINE_FILE ?? join(here, '..', 'baseline.json');
 const outDir = join(here, 'out');
 
 const issuer = process.env.OATHID_ISSUER ?? 'http://localhost:8000';
@@ -43,6 +45,7 @@ const envName = process.env.LOAD_ENV ?? `local-${platform()}-${arch()}`;
 const rate = Number(process.env.LOAD_RATE ?? 20);
 const duration = Number(process.env.LOAD_DURATION ?? 15);
 const tolerance = Number(process.env.LOAD_TOLERANCE ?? 0.25);
+const minSlackMs = Number(process.env.LOAD_MIN_SLACK_MS ?? 5);
 const mode = (process.argv.find((a) => a.startsWith('--mode=')) ?? '--mode=auto').slice(7);
 const VEGETA_MODULE = 'github.com/tsenart/vegeta/v12@v12.13.0';
 
@@ -67,19 +70,32 @@ function cookieJar() {
   };
 }
 
+// A pooled connection can close while vegeta runs. Thus retry a request
+// that fails before the response.
+async function fetchRetry(url, init, attempts = 3) {
+  for (let i = 1; ; i++) {
+    try {
+      return await fetch(url, init);
+    } catch (err) {
+      if (i >= attempts) throw err;
+      await new Promise((r) => setTimeout(r, 200 * i));
+    }
+  }
+}
+
 const flowHeaders = { 'Content-Type': 'application/json', Accept: 'application/json', Origin: issuer };
 const startBody = JSON.stringify({ type: 'sign_in', mode: 'browser', client_id: clientId });
 
 async function startFlow() {
   const jar = cookieJar();
-  const res = await fetch(`${issuer}/v1/flows`, { method: 'POST', headers: flowHeaders, body: startBody });
+  const res = await fetchRetry(`${issuer}/v1/flows`, { method: 'POST', headers: flowHeaders, body: startBody });
   jar.keep(res);
   if (res.status !== 200 && res.status !== 201) throw new Error(`POST /v1/flows: HTTP ${res.status} ${await res.text()}`);
   return { flow: await res.json(), cookie: jar.header() };
 }
 
 async function admin(path, init = {}) {
-  const res = await fetch(`${adminUrl}/admin/v1${path}`, {
+  const res = await fetchRetry(`${adminUrl}/admin/v1${path}`, {
     ...init,
     headers: { Authorization: `Bearer ${adminKey}`, Accept: 'application/json', 'Content-Type': 'application/json', ...init.headers },
   });
@@ -88,10 +104,12 @@ async function admin(path, init = {}) {
 
 // ---------------------------------------------------------------------------
 // Risk policy: the load test sends many requests from one IP address. The
-// velocity signals would stop the test. Thus the script sets a policy that
-// only records the decisions, and restores the original policy at the end.
-// LOAD_RISK_POLICY_FILE gives the body of that policy as JSON. Without that
-// variable, the script does not change the policy.
+// velocity rules of the default policy stop the test (for example
+// ip_identifiers blocks from 10 identifiers). Thus the script sets a policy
+// with very high thresholds, and restores the original policy at the end.
+// LOAD_RISK_POLICY_FILE gives the body of that policy as JSON
+// (load/risk-policy-load.json). Without that variable, the script does not
+// change the policy.
 
 async function relaxRiskPolicy() {
   const file = process.env.LOAD_RISK_POLICY_FILE;
@@ -102,9 +120,12 @@ async function relaxRiskPolicy() {
   const path = `/tenants/${tenant.id}/risk-policy`;
   const current = await admin(path);
   if (!current.ok) throw new Error(`GET ${path}: HTTP ${current.status}`);
-  const original = await current.text();
+  // updated_at is read-only. Do not send it back.
+  const { updated_at: _readOnly, ...originalPolicy } = await current.json();
+  const original = JSON.stringify(originalPolicy);
   const etag = current.headers.get('etag');
   const put = await admin(path, { method: 'PUT', body: readFileSync(file, 'utf8'), headers: etag ? { 'If-Match': etag } : {} });
+  // A change of the policy changes the ETag. Read it again for the restore.
   if (!put.ok) throw new Error(`PUT ${path}: HTTP ${put.status} ${await put.text()}`);
   console.log(`Risk policy of tenant ${tenantSlug}: set from ${file}`);
   return async () => {
@@ -227,7 +248,7 @@ async function main() {
     for (const [name, r] of Object.entries(results)) {
       const base = recorded.steps[name]?.p95_ms;
       if (base === undefined) continue;
-      const limit = Math.round(base * (1 + tolerance) * 100) / 100;
+      const limit = Math.round(Math.max(base * (1 + tolerance), base + minSlackMs) * 100) / 100;
       const ok = r.p95_ms <= limit;
       console.log(`${ok ? 'PASS' : 'FAIL'} ${name}: p95 ${r.p95_ms} ms, baseline ${base} ms, limit ${limit} ms`);
       if (!ok) failed = true;

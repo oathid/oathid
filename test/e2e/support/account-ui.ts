@@ -3,18 +3,25 @@ import type { Inbox } from './mailpit.ts';
 
 // The screens of the account app (ui/apps/account). All selectors of the
 // account app are in this file. The selectors use accessible names: the
-// labels that the Flow API gives in each node (label.text). Playwright finds
-// elements in open shadow roots, thus the Lit components need no test IDs.
+// labels that the Flow API gives in each node (label.text), or the default
+// texts of the components (ui/packages/elements/src/i18n.ts). Playwright
+// finds elements in open shadow roots, thus the components need no test IDs.
+//
+// The steps of the sign_in flow (api/openapi/flow.yaml):
+//   identifier      values identifier and method (email_code), or passkey
+//   code            values code, or action resend
+//   passkey_enroll  values passkey, or action skip
 
 export const labels = {
   identifier: 'Email address',
   emailCodeButton: 'Email me a code',
-  code: /^(code|verification code|email code)$/i,
+  code: /^(code|verification code|email code|one-time code)$/i,
   submitCode: /^(continue|sign in|verify|submit)$/i,
+  /** The modal passkey button of the identifier step. Default text: "Sign in with a passkey". */
   passkeyButton: /passkey/i,
+  /** The passkey button of the passkey_enroll step. Default text: "Add a passkey". */
   createPasskey: /(create|add|save) (a )?passkey/i,
-  skipPasskey: /^(skip|not now|later)$/i,
-  continue: /^continue$/i,
+  skipPasskey: /^(skip|not now|later|maybe later|skip for now)$/i,
 };
 
 /** Waits for the first step of the sign_in flow. */
@@ -48,9 +55,13 @@ export async function answerPasskeyOffer(page: Page, create: boolean): Promise<b
   return true;
 }
 
-/** Signs in with a passkey: identifier first, then the passkey method. */
-export async function signInWithPasskey(page: Page, email: string): Promise<void> {
+/**
+ * Signs in with a passkey. The identifier step has a passkey node with
+ * conditional mediation. The account app shows it in the autofill of the
+ * field, and also as a modal button. A test cannot select an autofill entry,
+ * thus the test clicks the modal button. The virtual authenticator answers.
+ */
+export async function signInWithPasskey(page: Page): Promise<void> {
   await expectSignInScreen(page);
-  await page.getByLabel(labels.identifier).fill(email);
   await page.getByRole('button', { name: labels.passkeyButton }).first().click();
 }

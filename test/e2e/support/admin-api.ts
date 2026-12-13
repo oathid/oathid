@@ -5,12 +5,14 @@ import { env } from './env.ts';
 
 export interface AuditEvent {
   id: string;
-  action?: string;
-  type?: string;
-  time?: string;
-  created_at?: string;
-  data?: Record<string, unknown>;
-  [field: string]: unknown;
+  time: string;
+  action: string;
+  actor: { type: string; id: string | null };
+  target: { type: string; id: string | null };
+  cause_codes: string[];
+  details?: Record<string, unknown>;
+  ip_address?: string | null;
+  trace_id?: string | null;
 }
 
 async function admin<T>(path: string, init: RequestInit = {}): Promise<{ status: number; headers: Headers; body: T }> {

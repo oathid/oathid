@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import * as ui from '../support/account-ui.ts';
-import { env, uniqueEmail } from '../support/env.ts';
+import { env, personEmail } from '../support/env.ts';
 import { Inbox } from '../support/mailpit.ts';
 import { authorize, client, discover } from '../support/oidc.ts';
 
@@ -16,7 +16,7 @@ test('openid-client signs in with authorization code and PKCE', async ({ page })
   expect(meta.code_challenge_methods_supported).toContain('S256');
   expect(meta.response_types_supported).toContain('code');
 
-  const email = uniqueEmail('oidc');
+  const email = personEmail('person-a');
   const inbox = await Inbox.open(email);
   const { tokens } = await authorize(page, config, async (p) => {
     await ui.signInWithEmailCode(p, email, inbox);

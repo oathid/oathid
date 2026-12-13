@@ -28,6 +28,17 @@ export const env = {
   runId: value('OATHID_E2E_RUN_ID', `local${Date.now().toString(36)}`),
 };
 
+/**
+ * Gives the email address of a named test person of this run. The suites use
+ * few persons, because the default risk policy of the dev tenant delays the
+ * IP address of the runner from 5 different identifiers, and blocks it from
+ * 10 (rule ip_identifiers, 600 seconds). It also blocks one identifier from
+ * 12 flow submits (rule identifier_velocity, 900 seconds).
+ */
+export function personEmail(name: string): string {
+  return `${name}-${env.runId}@example.com`;
+}
+
 /** Makes an email address that no earlier test run used. */
 export function uniqueEmail(tag: string): string {
   const rand = Math.random().toString(36).slice(2, 8);

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import * as ui from '../support/account-ui.ts';
-import { env, uniqueEmail } from '../support/env.ts';
+import { env, personEmail } from '../support/env.ts';
 import { Inbox } from '../support/mailpit.ts';
 import { addVirtualAuthenticator } from '../support/webauthn.ts';
 
@@ -40,7 +40,7 @@ async function signOut(page: Page): Promise<void> {
 }
 
 test('the sample app signs in with an email code', async ({ page }) => {
-  const email = uniqueEmail('qs-code');
+  const email = personEmail('person-a');
   const inbox = await Inbox.open(email);
 
   await page.goto('/');
@@ -61,7 +61,7 @@ test('the sample app signs in with an email code', async ({ page }) => {
 
 test('the sample app signs in with a passkey', async ({ page, context }) => {
   const authenticator = await addVirtualAuthenticator(page);
-  const email = uniqueEmail('qs-passkey');
+  const email = personEmail('person-b');
   const inbox = await Inbox.open(email);
 
   // 1. Register with an email code, and add a passkey.
@@ -79,7 +79,7 @@ test('the sample app signs in with a passkey', async ({ page, context }) => {
 
   // 3. Sign in with the passkey only. No email code is necessary.
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await ui.signInWithPasskey(page, email);
+  await ui.signInWithPasskey(page);
   const second = await expectSignedIn(page, email);
   expect(second.sub).toBe(first.sub);
   // RFC 8176: a passkey is a proof of possession of a hardware-secured key.
