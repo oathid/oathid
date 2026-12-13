@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test';
+import { env } from './env.ts';
 import type { Inbox } from './mailpit.ts';
 
 // The screens of the account app (ui/apps/account). All selectors of the
@@ -38,7 +39,9 @@ export async function signInWithEmailCode(page: Page, email: string, inbox: Inbo
   const codeField = page.getByLabel(labels.code);
   await expect(codeField).toBeVisible();
   await codeField.fill(code);
-  await page.getByRole('button', { name: labels.submitCode }).click();
+  const submit = page.getByRole('button', { name: labels.submitCode });
+  if (await submit.count()) await submit.first().click();
+  else await codeField.press('Enter');
 }
 
 /**
@@ -47,8 +50,19 @@ export async function signInWithEmailCode(page: Page, email: string, inbox: Inbo
  * authenticator answers the WebAuthn request.
  */
 export async function answerPasskeyOffer(page: Page, create: boolean): Promise<boolean> {
+  // After the code step, the page shows the offer, or it leaves the account
+  // app for the redirect URI. Wait for the first of the two.
   const createButton = page.getByRole('button', { name: labels.createPasskey });
-  const offered = await createButton.isVisible({ timeout: 5_000 }).catch(() => false);
+  const accountOrigin = new URL(env.issuer).origin;
+  const offer = createButton.waitFor({ state: 'visible', timeout: 30_000 }).then(
+    () => true,
+    () => false,
+  );
+  const left = page.waitForURL((url) => url.origin !== accountOrigin, { timeout: 30_000 }).then(
+    () => false,
+    () => false,
+  );
+  const offered = await Promise.race([offer, left]);
   if (!offered) return false;
   if (create) await createButton.click();
   else await page.getByRole('button', { name: labels.skipPasskey }).click();
