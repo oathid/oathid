@@ -373,6 +373,7 @@ func (q *Q) DeleteExpired(ctx context.Context, tenantID string, now time.Time) e
 		`DELETE FROM risk_signals WHERE tenant_id = $1 AND at < $2 - interval '1 day'`,
 		`DELETE FROM refresh_tokens WHERE tenant_id = $1 AND expires_at < $2 - interval '1 day'`,
 		`DELETE FROM outbox WHERE tenant_id = $1 AND (delivered_at < $2 - interval '7 days' OR failed_at < $2 - interval '7 days')`,
+		`DELETE FROM client_assertions WHERE tenant_id = $1 AND expires_at < $2`,
 	}
 	for _, s := range stmts {
 		if _, err := q.db.Exec(ctx, s, tenantID, now); err != nil {

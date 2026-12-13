@@ -820,3 +820,50 @@ func TestEndSessionPost(t *testing.T) {
 		t.Fatal("the session is not revoked")
 	}
 }
+
+// TestPrivateKeyJWTReplay makes sure that a client assertion works one time only,
+// and that an assertion without jti or with an expiry too far in the future fails.
+func TestPrivateKeyJWTReplay(t *testing.T) {
+	e := newEnv(t)
+	signed := func(claims map[string]any) string {
+		signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: e.jwtKey, KeyID: "k1"}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload, _ := json.Marshal(claims)
+		obj, err := signer.Sign(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, _ := obj.CompactSerialize()
+		return s
+	}
+	use := func(a string) (int, map[string]any) {
+		return e.post("/oauth2/token", url.Values{
+			"grant_type": {"client_credentials"}, "client_assertion_type": {"urn:ietf:params:oauth:client-assertion-type:jwt-bearer"},
+			"client_assertion": {a},
+		}, "", "")
+	}
+	a := e.assertion(e.ten.Issuer, time.Now().Add(5*time.Minute))
+	if st, body := use(a); st != http.StatusOK {
+		t.Fatalf("first use: %d %v", st, body)
+	}
+	if st, body := use(a); st != http.StatusUnauthorized || body["error"] != "invalid_client" {
+		t.Fatalf("replay: %d %v", st, body)
+	}
+	base := map[string]any{"iss": jwtClient, "sub": jwtClient, "aud": e.ten.Issuer, "iat": time.Now().Unix()}
+	noJTI := map[string]any{"exp": time.Now().Add(5 * time.Minute).Unix()}
+	farExp := map[string]any{"exp": time.Now().Add(2 * time.Hour).Unix(), "jti": id.Secret(8)}
+	for name, extra := range map[string]map[string]any{"no jti": noJTI, "exp too far": farExp} {
+		claims := map[string]any{}
+		for k, v := range base {
+			claims[k] = v
+		}
+		for k, v := range extra {
+			claims[k] = v
+		}
+		if st, body := use(signed(claims)); st != http.StatusUnauthorized || body["error"] != "invalid_client" {
+			t.Fatalf("%s: %d %v", name, st, body)
+		}
+	}
+}

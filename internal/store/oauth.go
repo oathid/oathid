@@ -200,3 +200,14 @@ func (q *Q) RevokeClientTokens(ctx context.Context, tenantID, clientID string, a
 	_, err := q.db.Exec(ctx, `DELETE FROM auth_requests WHERE tenant_id = $1 AND client_id = $2`, tenantID, clientID)
 	return err
 }
+
+// UseClientAssertion records the jti of a client assertion until its expiry. It
+// returns false if the client used the jti before: a replay.
+func (q *Q) UseClientAssertion(ctx context.Context, tenantID, clientID, jti string, expires time.Time) (bool, error) {
+	tag, err := q.db.Exec(ctx, `INSERT INTO client_assertions (tenant_id, client_id, jti, expires_at) VALUES ($1,$2,$3,$4)
+		ON CONFLICT (tenant_id, client_id, jti) DO NOTHING`, tenantID, clientID, jti, expires)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}

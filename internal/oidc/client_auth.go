@@ -32,7 +32,7 @@ func assertionAlgNames() []string {
 // The limits of client assertions.
 const (
 	assertionSkew        = 60 * time.Second
-	assertionMaxLifetime = time.Hour
+	assertionMaxLifetime = 10 * time.Minute
 )
 
 func invalidClient(detail string) *oidc.Error {
@@ -98,7 +98,7 @@ func (p *Provider) authenticateClient(ctx context.Context, r *http.Request, t *s
 			return nil, invalidClient("the client is not known or the authentication failed")
 		}
 	case string(oidc.AuthMethodPrivateKeyJWT):
-		if assertion == "" || p.verifyAssertion(t, c, assertion) != nil {
+		if assertion == "" || p.verifyAssertion(ctx, t, c, assertion) != nil {
 			return nil, invalidClient("the client is not known or the authentication failed")
 		}
 	default:
@@ -109,7 +109,7 @@ func (p *Provider) authenticateClient(ctx context.Context, r *http.Request, t *s
 
 // verifyAssertion verifies a private_key_jwt client assertion with the JWK Set of
 // the client. The audience must contain the issuer or the token endpoint.
-func (p *Provider) verifyAssertion(t *store.Tenant, c *store.Client, assertion string) error {
+func (p *Provider) verifyAssertion(ctx context.Context, t *store.Tenant, c *store.Client, assertion string) error {
 	if len(c.JWKS) == 0 {
 		return errors.New("the client has no JWK Set")
 	}
@@ -156,6 +156,20 @@ func (p *Provider) verifyAssertion(t *store.Tenant, c *store.Client, assertion s
 	}
 	if claims.IssuedAt != 0 && claims.IssuedAt.AsTime().After(now.Add(assertionSkew)) {
 		return errors.New("the assertion is from the future")
+	}
+	// RFC 7523: each assertion has a unique jti. A second use of a jti is a replay.
+	var unique struct {
+		JTI string `json:"jti"`
+	}
+	if err := json.Unmarshal(payload, &unique); err != nil || unique.JTI == "" || len(unique.JTI) > 256 {
+		return errors.New("the assertion has no valid jti")
+	}
+	fresh, err := p.d.Store.Q().UseClientAssertion(ctx, t.ID, c.ID, unique.JTI, exp.Add(assertionSkew))
+	if err != nil {
+		return err
+	}
+	if !fresh {
+		return errors.New("the jti of the assertion was used before")
 	}
 	return nil
 }
