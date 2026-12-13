@@ -22,18 +22,49 @@ commit. The `.gitignore` file excludes the `.docs/` folder for this purpose.
 The repository contains the user documentation in `docs/` and the API contract: the
 OpenAPI documents in `api/openapi/`.
 
+## Repositories
+
+This repository holds the Go server only: `cmd/`, `internal/`, `migrations/`,
+`api/openapi/`, `docs/`, `deploy/` and `.github/`. It contains no Node.js tooling. Its
+hooks and CI scripts use Go or POSIX shell.
+
+The TypeScript flow SDK, the web components, the first-party UIs, the sample app and
+the end-to-end gates are in the repository `oathid/sdk-node`. A change of the API must have
+two commits: the OpenAPI documents here, then the copy and the generated types in
+`oathid/sdk-node`.
+
 ## Development environment
 
-1. Install Go (the version in `go.mod`), Node.js 26, pnpm (the version in the
-   `packageManager` field of `ui/package.json`) and Docker with Compose.
-2. Start the development stack. The [quickstart](docs/how-to/quickstart.md) gives the
+1. Install Go (the version in `go.mod`) and Docker with Compose.
+2. Install the git hooks one time:
+
+   ```bash
+   go tool lefthook install
+   ```
+
+3. Optional: install [gitleaks](https://github.com/gitleaks/gitleaks). The pre-commit
+   hook then scans the staged changes for secrets.
+4. Start the development stack. The [quickstart](docs/how-to/quickstart.md) gives the
    steps.
 
-| Part | Command |
+| Check | Command |
 |---|---|
-| Server (Go) | `go build ./... && go vet ./... && go test ./...` |
-| UIs and SDK | `pnpm -C ui install && pnpm -C ui build && pnpm -C ui test` |
-| End-to-end gates | [Run the end-to-end tests](docs/how-to/run-the-e2e-tests.md) |
+| Build, vet and test | `go build ./... && go vet ./... && go test ./...` |
+| Short tests (no PostgreSQL) | `go test -short ./...` |
+| OpenAPI lint | `scripts/hooks/openapi-lint.sh` |
+| License scan | `scripts/hooks/license-scan.sh` |
+
+## Git hooks
+
+lefthook runs these hooks (`lefthook.yml`):
+
+| Hook | Checks |
+|---|---|
+| `pre-commit` | No design documents, no JavaScript files, gofmt, OpenAPI lint, secret scan |
+| `commit-msg` | Conventional Commits and the DCO sign-off |
+| `pre-push` | `go vet`, `go test -short`, the license scan and the OpenAPI lint |
+
+CI runs the same checks again, because a person can skip a hook.
 
 ## Developer Certificate of Origin (DCO)
 
@@ -119,6 +150,22 @@ The project rule is stricter: Apache-2.0, MIT, BSD or ISC. The CI workflow scans
 licenses of the Go and npm dependencies against
 [`.github/license-policy.json`](.github/license-policy.json). If a dependency has a
 different license, a maintainer must approve an exception with a cause.
+
+## Releases
+
+Each push to `main` starts a release after CI passes. The next version comes from the
+Conventional Commits since the last tag:
+
+| Commits | Before 1.0 | From 1.0 |
+|---|---|---|
+| A breaking change (`!` or `BREAKING CHANGE:`) | Next minor version | Next major version |
+| `feat` | Next minor version | Next minor version |
+| `fix` or `perf` | Next patch version | Next patch version |
+| Other types | No release | No release |
+
+The release workflow pushes the tag, builds the binaries and the image
+`ghcr.io/oathid/oathid`, and makes the GitHub release with the changelog. A 0.x release
+is a prerelease. Do not commit version changes: the tag is the version.
 
 ## Pull requests
 

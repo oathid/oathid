@@ -1,5 +1,5 @@
 {
-  "description": "License policy of the OathId repository. Dependencies use only licenses on the CNCF allowlist. The project rule is stricter: Apache-2.0, MIT, BSD and ISC. Each exception has a cause, a scope and a reference. .github/scripts/license-scan.mjs enforces this file in CI. An exception with a version applies to that version only.",
+  "description": "License policy of the oathid/oathid repository (Go). Dependencies use only licenses on the CNCF allowlist. The project rule is stricter: Apache-2.0, MIT, BSD and ISC. Each exception has a cause, a scope and a reference. An exception with a version applies to that version only. go run ./scripts/licensescan enforces this file in the hooks and in CI.",
   "sources": [
     "https://github.com/cncf/foundation/blob/main/policies-guidance/allowed-third-party-license-policy.md",
     "https://github.com/cncf/foundation/blob/main/license-exceptions/CNCF-licensing-exceptions.csv"
@@ -15,16 +15,6 @@
     "ISC"
   ],
   "exceptions": [
-    {
-      "ecosystem": "npm",
-      "project": "test/e2e",
-      "package": "axe-core",
-      "license": "MPL-2.0",
-      "cause": "The accessibility gate of release 1 uses axe-core. The tests inject the unmodified upstream package as a separate script (axe.min.js). The repository does not copy or change its code.",
-      "cncf_exception": "Blanket exception for all CNCF projects: only unmodified upstream axe-core used as a separated component. Intermingled use is not approved.",
-      "reference": "https://github.com/cncf/foundation/issues/1323",
-      "approved": "2026-04-09"
-    },
     {
       "ecosystem": "go",
       "project": ".",

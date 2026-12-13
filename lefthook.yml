@@ -1,0 +1,32 @@
+# Git hooks of oathid/oathid (record 0012). Install them one time:
+#
+#   go tool lefthook install
+#
+# The scripts are in scripts/hooks/. They use POSIX shell and Go tools only.
+# CI runs the same checks again, because a person can skip a hook.
+
+pre-commit:
+  parallel: true
+  jobs:
+    - name: no design documents
+      run: scripts/hooks/no-design-docs.sh {staged_files}
+    - name: no JavaScript files
+      run: scripts/hooks/no-js-files.sh
+    - name: gofmt
+      run: scripts/hooks/gofmt-check.sh {staged_files}
+    - name: OpenAPI lint
+      run: scripts/hooks/openapi-lint.sh {staged_files}
+    - name: secret scan
+      run: scripts/hooks/secret-scan.sh
+
+commit-msg:
+  jobs:
+    - name: Conventional Commits and DCO sign-off
+      run: scripts/hooks/check-commit-msg.sh {1}
+
+pre-push:
+  jobs:
+    - name: go vet, short tests and license scan
+      run: scripts/hooks/go-checks.sh
+    - name: OpenAPI lint
+      run: scripts/hooks/openapi-lint.sh
