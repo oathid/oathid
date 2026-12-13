@@ -53,7 +53,7 @@ func NewWorker(cfg WorkerConfig) *Worker {
 		cfg.Interval = 250 * time.Millisecond
 	}
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{Timeout: 10 * time.Second}
+		cfg.HTTPClient = hooks.OutboundClient(10 * time.Second)
 	}
 	if cfg.Out == nil {
 		cfg.Out = os.Stdout

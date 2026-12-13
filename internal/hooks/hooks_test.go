@@ -101,3 +101,24 @@ func TestBeforeTokenStripsRegisteredClaims(t *testing.T) {
 		t.Fatalf("claims %v", res.AccessTokenClaims)
 	}
 }
+
+func TestOutboundClientRefusesMetadataAndRedirects(t *testing.T) {
+	c := OutboundClient(2 * time.Second)
+	if _, err := c.Get("http://169.254.169.254/latest/meta-data/"); !errors.Is(err, errBlockedAddress) {
+		t.Fatalf("link-local: err %v", err)
+	}
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer target.Close()
+	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusSeeOther)
+	}))
+	defer redir.Close()
+	resp, err := c.Get(redir.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("the client followed a redirect: status %d", resp.StatusCode)
+	}
+}

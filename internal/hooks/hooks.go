@@ -69,7 +69,7 @@ type Client struct {
 
 // New makes a hook client.
 func New(mk *keys.MasterKey) *Client {
-	return &Client{mk: mk, http: &http.Client{Timeout: 10 * time.Second}}
+	return &Client{mk: mk, http: OutboundClient(10 * time.Second)}
 }
 
 // Sign returns the Standard Webhooks signature of a message with a secret
