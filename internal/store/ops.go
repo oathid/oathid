@@ -35,9 +35,6 @@ type AuditFilter struct {
 func (q *Q) ListAuditEvents(ctx context.Context, tenantID string, f AuditFilter, p Page) ([]*AuditEvent, string, error) {
 	p = p.Norm()
 	cursor := p.Cursor
-	if cursor == "" {
-		cursor = "￿"
-	}
 	rows, err := q.db.Query(ctx, `SELECT tenant_id, id, time, action, actor_type, actor_id, target_type, target_id,
 		cause_codes, details, ip_address, trace_id FROM audit_events WHERE tenant_id = $1 AND ($2 = '' OR id < $2)
 		AND ($3 = '' OR actor_id = $3) AND ($4 = '' OR target_id = $4) AND ($5 = '' OR action = $5)
