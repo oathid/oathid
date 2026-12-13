@@ -1,0 +1,36 @@
+# Changelog
+
+This file gives all notable changes of the OathID server.
+
+The format obeys [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). The
+versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). Each
+`feat`, `fix` or `perf` commit, and each breaking change, adds an entry in the section
+"Unreleased". The release workflow moves these entries to the new version.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-13
+
+### Added
+
+- The Flow API: the `sign_in`, `registration` and `verification` flows, in browser mode
+  and native mode, with passkeys (also with browser autofill) and email codes.
+- An OAuth 2.1 and OpenID Connect provider:
+  - Authorization code with PKCE, and client credentials
+  - Refresh tokens with rotation and reuse detection
+  - `private_key_jwt` with replay protection
+  - JWT access tokens (RFC 9068), userinfo, revocation and logout
+- The Admin API, with API keys and four roles. It manages tenants, clients,
+  identities, sessions, schemas, flow definitions, themes, the risk policy, keys,
+  webhooks and audit events.
+- A risk engine with velocity signals, cause codes and the actions `allow`, `delay` and
+  `block`. After code guesses, a lock of email codes for that identifier.
+- Webhooks with Standard Webhooks signatures, synchronous hooks, and CloudEvents for
+  identity, credential, session, flow and risk events.
+- A locale for each flow, and email templates in English, French and German.
+- Prometheus metrics, OpenTelemetry traces and JSON logs without personal data.
+- A Compose stack with an observability profile, and the quickstart.
+- Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
+
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/oathid/oathid/releases/tag/v0.1.0
