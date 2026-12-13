@@ -39,7 +39,7 @@ func (q *Q) ListAuditEvents(ctx context.Context, tenantID string, f AuditFilter,
 		cursor = "￿"
 	}
 	rows, err := q.db.Query(ctx, `SELECT tenant_id, id, time, action, actor_type, actor_id, target_type, target_id,
-		cause_codes, details, ip_address, trace_id FROM audit_events WHERE tenant_id = $1 AND id < $2
+		cause_codes, details, ip_address, trace_id FROM audit_events WHERE tenant_id = $1 AND ($2 = '' OR id < $2)
 		AND ($3 = '' OR actor_id = $3) AND ($4 = '' OR target_id = $4) AND ($5 = '' OR action = $5)
 		AND ($6::timestamptz IS NULL OR time >= $6) AND ($7::timestamptz IS NULL OR time < $7)
 		ORDER BY id DESC LIMIT $8`, tenantID, cursor, f.Actor, f.Target, f.Action, f.Since, f.Until, p.Limit+1)

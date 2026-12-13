@@ -50,7 +50,7 @@ func (q *Q) ListSessions(ctx context.Context, tenantID, identityID string, activ
 		cursor = "￿"
 	}
 	rows, err := q.db.Query(ctx, `SELECT `+sessionCols+` FROM sessions WHERE tenant_id = $1 AND identity_id = $2
-		AND id < $3 AND (NOT $4 OR (revoked_at IS NULL AND expires_at > now())) ORDER BY id DESC LIMIT $5`,
+		AND ($3 = '' OR id < $3) AND (NOT $4 OR (revoked_at IS NULL AND expires_at > now())) ORDER BY id DESC LIMIT $5`,
 		tenantID, identityID, cursor, activeOnly, p.Limit+1)
 	if err != nil {
 		return nil, "", err
