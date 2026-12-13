@@ -134,3 +134,35 @@ func TestWebhookRetry(t *testing.T) {
 		t.Fatalf("second run attempts = %d", n)
 	}
 }
+
+// TestNoConsoleKeepsEmails makes sure that a worker without SMTP and without the
+// console (the serve roles) never prints an email or its code: the email stays in
+// the outbox.
+func TestNoConsoleKeepsEmails(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	mk := storetest.MasterKey(t)
+	km := keys.NewManager(s, mk)
+	tn := &store.Tenant{Slug: "acme", Name: "Acme", Issuer: "http://localhost:9999/t/acme", UIURL: "http://localhost:9999"}
+	if err := s.Tx(ctx, func(q *store.Q) error { return tenant.Create(ctx, q, km, tn) }); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Tx(ctx, func(q *store.Q) error {
+		return events.SendEmail(ctx, q, tn.ID, events.Email{To: "ada@example.com", Subject: "Your OathID code", Text: "Your code is 654321.", Code: "654321"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	w := events.NewWorker(events.WorkerConfig{Store: s, MasterKey: mk, Out: &out})
+	if n, err := w.RunOnce(ctx); err != nil || n != 0 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("the worker printed %q", out.String())
+	}
+	entries, _ := s.Q().ListOutbox(ctx, tn.ID, store.OutboxEmail, 1)
+	if len(entries) != 1 || entries[0].DeliveredAt != nil || entries[0].Attempts != 0 {
+		t.Fatalf("entries %+v", entries)
+	}
+}

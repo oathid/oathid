@@ -362,7 +362,10 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Problem429:
-      description: Problem `rate_limited`. The risk engine or a rate limit stopped the request.
+      description: |
+        Problem `rate_limited`: the risk engine or a rate limit stopped the request.
+        Problem `email_code_locked`: too many incorrect codes for the identifier. The
+        email-code method is locked for it, and a passkey sign-in stays possible.
       headers:
         Retry-After:
           schema:

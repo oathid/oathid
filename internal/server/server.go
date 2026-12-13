@@ -100,7 +100,7 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 		Store: s, Keys: km, Tenants: a.Tenants, Sessions: a.Sessions, Risk: a.Risk,
 	})
 	a.Worker = events.NewWorker(events.WorkerConfig{
-		Store: s, MasterKey: km.MasterKey(), SMTPURL: cfg.SMTPURL, Console: cfg.Dev && cfg.SMTPURL == "",
+		Store: s, MasterKey: km.MasterKey(), SMTPURL: cfg.SMTPURL, Console: consoleEmail(cfg),
 	})
 	return a, nil
 }
@@ -364,4 +364,11 @@ func (a *App) cleanup(ctx context.Context) {
 			slog.WarnContext(ctx, "cleanup", "err", err)
 		}
 	}
+}
+
+// consoleEmail tells if the worker prints emails, with their codes, on stdout. Only
+// the dev role without SMTP does this. The serve roles never print codes: without
+// SMTP, their emails stay in the outbox.
+func consoleEmail(cfg config.Config) bool {
+	return cfg.Dev && cfg.SMTPURL == ""
 }
