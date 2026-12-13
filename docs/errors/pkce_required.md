@@ -8,7 +8,7 @@
 
 ## Meaning
 
-A native flow must contain a PKCE `code_challenge` with the method `S256`. OathId accepts no other method.
+A native flow must contain a PKCE `code_challenge` with the method `S256`. OathID accepts no other method.
 
 ## Causes
 

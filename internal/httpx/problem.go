@@ -1,4 +1,4 @@
-// Package httpx contains the HTTP helpers of OathId: Problem Details, JSON, trace
+// Package httpx contains the HTTP helpers of OathID: Problem Details, JSON, trace
 // IDs and client addresses.
 package httpx
 
@@ -39,7 +39,7 @@ type Code struct {
 	Title  string
 }
 
-// The error codes of OathId. Add a doc page docs/errors/<name>.md for each new code.
+// The error codes of OathID. Add a doc page docs/errors/<name>.md for each new code.
 var (
 	ErrInvalidRequest       = Code{"invalid_request", 400, "The request is not correct."}
 	ErrValidationFailed     = Code{"validation_failed", 400, "One or more fields are not correct."}

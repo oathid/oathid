@@ -8,12 +8,12 @@
 
 ## Meaning
 
-OathId could not complete the request because of an error in the server.
+OathID could not complete the request because of an error in the server.
 
 ## Causes
 
 - A dependency, for example PostgreSQL, had an error.
-- An error in OathId.
+- An error in OathID.
 
 ## What to do
 

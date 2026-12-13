@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: OathId Admin API
+  title: OathID Admin API
   version: 0.1.0
   summary: The API for the admin UI, automation and back-office tools.
   description: |
@@ -8,7 +8,7 @@ info:
     resources have the tenant in the path: `/admin/v1/tenants/{tenant_id}/...`.
 
     Authentication: an API key with the prefix `oak_` in the header
-    `Authorization: Bearer oak_...`. OathId keeps only a hash of each key. The command
+    `Authorization: Bearer oak_...`. OathID keeps only a hash of each key. The command
     `oathid admin bootstrap` makes the first key.
 
     Roles:
@@ -81,7 +81,7 @@ paths:
       tags: [tenants]
       operationId: createTenant
       summary: Create a tenant
-      description: Role `owner` only. OathId makes the signing keys and the default schema of the tenant.
+      description: Role `owner` only. OathID makes the signing keys and the default schema of the tenant.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -314,7 +314,7 @@ paths:
         - name: identifier
           in: query
           required: false
-          description: Only the identity with this identifier. OathId normalizes the value first.
+          description: Only the identity with this identifier. OathID normalizes the value first.
           schema:
             type: string
       responses:
@@ -836,7 +836,7 @@ paths:
       summary: Start a key rotation
       description: |
         The `next` key becomes `current`, the `current` key becomes `previous`, and
-        OathId makes a new `next` key. The JWKS endpoint publishes the `next`, the
+        OathID makes a new `next` key. The JWKS endpoint publishes the `next`, the
         `current` and the `previous` keys.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1163,7 +1163,7 @@ components:
       name: Idempotency-Key
       in: header
       required: false
-      description: For 24 hours, OathId returns the first response again for a repeated key.
+      description: For 24 hours, OathID returns the first response again for a repeated key.
       schema:
         type: string
     IfMatch:
@@ -1249,12 +1249,12 @@ components:
           default: 600
         email_from:
           type: string
-          default: OathId <no-reply@localhost>
+          default: OathID <no-reply@localhost>
         default_locale:
           type: string
           maxLength: 35
           default: en
-          description: The locale (BCP 47) of a flow when the request gives no locale that OathId supports.
+          description: The locale (BCP 47) of a flow when the request gives no locale that OathID supports.
         locales:
           type: array
           items:
@@ -1270,7 +1270,7 @@ components:
               example: localhost
             rp_name:
               type: string
-              example: OathId
+              example: OathID
             origins:
               type: array
               items:
@@ -1309,7 +1309,7 @@ components:
           writeOnly: true
           description: |
             The Standard Webhooks secret: `whsec_` and 16 to 64 bytes in standard
-            Base64. It is required when you add a hook. OathId never returns it.
+            Base64. It is required when you add a hook. OathID never returns it.
             A merge patch without `secret` keeps the stored secret.
     Tenant:
       type: object
@@ -1450,7 +1450,7 @@ components:
             id:
               type: string
               pattern: '^cli_[0-9A-Za-z_]+$'
-              description: An optional fixed client ID. If it is not given, OathId makes one.
+              description: An optional fixed client ID. If it is not given, OathID makes one.
     ClientUpdate:
       $ref: '#/components/schemas/ClientFields'
     Client:
@@ -1566,7 +1566,7 @@ components:
         verified:
           type: boolean
           default: false
-          description: If `true`, OathId marks the identifiers from the traits as verified.
+          description: If `true`, OathID marks the identifiers from the traits as verified.
     IdentityUpdate:
       type: object
       properties:

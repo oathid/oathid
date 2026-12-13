@@ -1,4 +1,4 @@
--- OathId release 0.1 schema.
+-- OathID release 0.1 schema.
 -- Each tenant table has tenant_id as the first column of its primary key and of each index.
 
 CREATE TABLE tenants (

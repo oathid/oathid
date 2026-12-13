@@ -8,7 +8,7 @@
 
 ## Meaning
 
-Release 0.1 has no consent screen. Thus OathId gives the codes and the tokens of a person only to a first-party client. The authorize endpoint returns the OAuth error `unauthorized_client` with this page as `error_uri`. The Admin API refuses a client with the grant `authorization_code` without `first_party`.
+Release 0.1 has no consent screen. Thus OathID gives the codes and the tokens of a person only to a first-party client. The authorize endpoint returns the OAuth error `unauthorized_client` with this page as `error_uri`. The Admin API refuses a client with the grant `authorization_code` without `first_party`.
 
 ## Causes
 

@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: OathId Flow API
+  title: OathID Flow API
   version: 0.1.0
   summary: The headless API for sign-in UIs and flow SDKs.
   description: |

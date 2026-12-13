@@ -1,17 +1,17 @@
 openapi: 3.1.0
 info:
-  title: OathId hooks
+  title: OathID hooks
   version: 0.1.0
-  summary: The synchronous HTTP calls from OathId to the extensions of an enterprise.
+  summary: The synchronous HTTP calls from OathID to the extensions of an enterprise.
   description: |
-    A hook is a synchronous HTTP `POST` from OathId to a URL of the enterprise. The
+    A hook is a synchronous HTTP `POST` from OathID to a URL of the enterprise. The
     tenant settings (`settings.hooks` in the Admin API) give the URL, the timeout and
     the failure policy of each hook.
 
-    - `fail_closed`: if the call fails or times out, OathId stops the operation.
-    - `fail_open`: if the call fails or times out, OathId continues the operation.
+    - `fail_closed`: if the call fails or times out, OathID stops the operation.
+    - `fail_open`: if the call fails or times out, OathID continues the operation.
 
-    OathId signs each request with the Standard Webhooks headers `webhook-id`,
+    OathID signs each request with the Standard Webhooks headers `webhook-id`,
     `webhook-timestamp` and `webhook-signature`. The extension must do a check of the
     signature with the secret of the hook.
 
@@ -32,7 +32,7 @@ webhooks:
   before_registration:
     post:
       operationId: beforeRegistration
-      summary: Before OathId makes the identity
+      summary: Before OathID makes the identity
       description: |
         The extension can change the traits, or stop the registration with a message
         key. The identity schema validates the changed traits.
@@ -57,7 +57,7 @@ webhooks:
     post:
       operationId: afterRegistration
       summary: After the commit of the identity
-      description: OathId does not wait for the result. It ignores the response body.
+      description: OathID does not wait for the result. It ignores the response body.
       parameters:
         - $ref: '#/components/parameters/WebhookId'
         - $ref: '#/components/parameters/WebhookTimestamp'
@@ -70,14 +70,14 @@ webhooks:
               $ref: '#/components/schemas/AfterRegistrationRequest'
       responses:
         '200':
-          description: OathId ignores the response.
+          description: OathID ignores the response.
   before_token:
     post:
       operationId: beforeToken
-      summary: Before OathId signs a token
+      summary: Before OathID signs a token
       description: |
         The extension can add claims to the access token and the ID token, or stop
-        the token issue. OathId does not accept changes to the registered claims
+        the token issue. OathID does not accept changes to the registered claims
         (`iss`, `sub`, `aud`, `exp`, `iat`, `nbf`, `jti`, `client_id`, `scope`,
         `auth_time`, `acr`, `amr`, `sid`, `nonce`).
       parameters:
@@ -229,7 +229,7 @@ components:
                 type: string
             claims:
               type: object
-              description: The claims of the access token that OathId will sign.
+              description: The claims of the access token that OathID will sign.
               additionalProperties: true
     BeforeTokenResponse:
       type: object
@@ -248,7 +248,7 @@ components:
           additionalProperties: true
         message:
           type: object
-          description: '`deny` only. OathId returns the OAuth error `access_denied` with this text.'
+          description: '`deny` only. OathID returns the OAuth error `access_denied` with this text.'
           required: [key]
           properties:
             key:

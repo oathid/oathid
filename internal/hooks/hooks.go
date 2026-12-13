@@ -191,7 +191,7 @@ func (c *Client) BeforeRegistration(ctx context.Context, t *store.Tenant, schema
 	return nil, nil
 }
 
-// AfterRegistration calls the after_registration hook in the background. OathId does
+// AfterRegistration calls the after_registration hook in the background. OathID does
 // not wait for the result.
 func (c *Client) AfterRegistration(t *store.Tenant, identityID string, traits json.RawMessage, hctx Context) {
 	hc := t.Settings.Hooks.AfterRegistration

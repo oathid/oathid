@@ -8,7 +8,7 @@
 
 ## Meaning
 
-OathId cannot read the request. The body is not valid JSON, the body is empty or too large, or a parameter is missing.
+OathID cannot read the request. The body is not valid JSON, the body is empty or too large, or a parameter is missing.
 
 ## Causes
 

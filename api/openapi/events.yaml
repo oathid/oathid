@@ -1,14 +1,14 @@
 openapi: 3.1.0
 info:
-  title: OathId events
+  title: OathID events
   version: 0.1.0
-  summary: The events that OathId sends to webhook endpoints.
+  summary: The events that OathID sends to webhook endpoints.
   description: |
-    Each event is a CloudEvents 1.0 event in the JSON format. OathId sends each event
+    Each event is a CloudEvents 1.0 event in the JSON format. OathID sends each event
     with an HTTP `POST` and the Standard Webhooks headers `webhook-id`,
     `webhook-timestamp` and `webhook-signature`. The `webhook-id` is the event `id`.
 
-    OathId delivers each event one or more times. Workers retry with exponential
+    OathID delivers each event one or more times. Workers retry with exponential
     backoff. The order of events is not guaranteed. Thus each consumer removes
     duplicates by the event `id`. A response with a `2xx` status is a successful
     delivery.
@@ -144,7 +144,7 @@ webhooks:
     post:
       operationId: riskDecision
       summary: The risk engine made a decision other than `allow`.
-      description: OathId sends this event for each `delay` and `block` action, and for each identity lock.
+      description: OathID sends this event for each `delay` and `block` action, and for each identity lock.
       parameters: *headers
       requestBody:
         required: true

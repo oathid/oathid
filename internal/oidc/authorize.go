@@ -122,7 +122,7 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		fail(oidc.ErrUnauthorizedClient().WithDescription("the client cannot use the authorization code grant"))
 		return
 	case !c.FirstParty:
-		// Release 0.1 has no consent screen. Thus OathId gives a code only to a
+		// Release 0.1 has no consent screen. Thus OathID gives a code only to a
 		// first-party client, never to a client without the consent of the person.
 		redirectWith(w, r, req.RedirectURI, url.Values{
 			"error":             {string(oidc.UnauthorizedClient)},

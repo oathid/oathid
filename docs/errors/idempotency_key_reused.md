@@ -8,7 +8,7 @@
 
 ## Meaning
 
-For 24 hours, OathId keeps the first response for each `Idempotency-Key`. A request with the same key and a different body is not permitted.
+For 24 hours, OathID keeps the first response for each `Idempotency-Key`. A request with the same key and a different body is not permitted.
 
 ## Causes
 

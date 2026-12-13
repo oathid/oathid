@@ -66,7 +66,7 @@ func TestWebhookDeliveryAndConsoleEmail(t *testing.T) {
 		if err := events.Emit(ctx, q, tn.ID, events.SessionCreated, "idn_1", map[string]any{}); err != nil {
 			return err
 		}
-		return events.SendEmail(ctx, q, tn.ID, events.Email{To: "ada@example.com", Subject: "Your OathId code", Text: "Your code is 123456.", Code: "123456"})
+		return events.SendEmail(ctx, q, tn.ID, events.Email{To: "ada@example.com", Subject: "Your OathID code", Text: "Your code is 123456.", Code: "123456"})
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -8,7 +8,7 @@
 
 ## Meaning
 
-Each flow has a lifetime. After `expires_at`, OathId does not accept the flow.
+Each flow has a lifetime. After `expires_at`, OathID does not accept the flow.
 
 ## Causes
 

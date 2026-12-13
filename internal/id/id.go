@@ -1,4 +1,4 @@
-// Package id makes the opaque IDs and the random secrets of OathId.
+// Package id makes the opaque IDs and the random secrets of OathID.
 package id
 
 import (

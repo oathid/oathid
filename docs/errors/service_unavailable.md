@@ -8,7 +8,7 @@
 
 ## Meaning
 
-OathId cannot do the request at this time, for example because it has no connection to PostgreSQL.
+OathID cannot do the request at this time, for example because it has no connection to PostgreSQL.
 
 ## Causes
 

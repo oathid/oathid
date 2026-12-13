@@ -1,6 +1,6 @@
 # Error codes
 
-Each problem (RFC 9457) of OathId has a stable `code`. Each code has a page here. The `type` URL of a problem is `https://docs.oathid.dev/errors/{code}`.
+Each problem (RFC 9457) of OathID has a stable `code`. Each code has a page here. The `type` URL of a problem is `https://docs.oathid.dev/errors/{code}`.
 
 | Code | HTTP status | Title |
 |---|---|---|

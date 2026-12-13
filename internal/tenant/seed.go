@@ -50,9 +50,9 @@ func SeedDev(ctx context.Context, s *store.Store, km *keys.Manager, devAdminKey 
 			t = &store.Tenant{
 				Slug: DevSlug, Name: "Dev", Domain: &domain, Issuer: DevIssuer, UIURL: DevUIURL,
 				Settings: store.TenantSettings{
-					EmailFrom: "OathId Dev <no-reply@localhost>",
+					EmailFrom: "OathID Dev <no-reply@localhost>",
 					WebAuthn: store.WebAuthnConf{
-						RPID: "localhost", RPName: "OathId Dev",
+						RPID: "localhost", RPName: "OathID Dev",
 						Origins: []string{"http://localhost:8000", DevSampleOrigin},
 					},
 				},
