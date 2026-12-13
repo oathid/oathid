@@ -1,0 +1,74 @@
+# Alert rules of OathID for Prometheus. The metric names come from the server
+# contract (record 0020). Change the thresholds for each install.
+groups:
+  - name: oathid
+    rules:
+      - alert: OathIDDown
+        expr: up{job="oathid"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Prometheus cannot scrape oathid.
+          description: The target {{ $labels.instance }} did not answer for 1 minute.
+
+      - alert: OathIDHigh5xxRate
+        expr: |
+          sum by (listener) (rate(oathid_http_requests_total{status=~"5.."}[5m]))
+            / sum by (listener) (rate(oathid_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: More than 5 % of the requests on the {{ $labels.listener }} listener give a 5xx status.
+          description: The 5xx ratio is {{ $value | humanizePercentage }} for 5 minutes.
+
+      - alert: OathIDSlowRequests
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, route) (rate(oathid_http_request_duration_seconds_bucket{listener="public"}[5m]))) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: The p95 latency of {{ $labels.route }} is more than 500 ms.
+          description: The p95 latency is {{ $value | humanizeDuration }} for 10 minutes.
+
+      - alert: OathIDRiskBlocksSpike
+        expr: |
+          sum(rate(oathid_risk_decisions_total{action="block"}[5m]))
+            > 3 * sum(rate(oathid_risk_decisions_total{action="block"}[1h] offset 5m))
+          and sum(rate(oathid_risk_decisions_total{action="block"}[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The risk engine blocks three times more requests than in the last hour.
+          description: A possible attack is in progress. Examine the risk.decision audit events and their cause codes.
+
+      - alert: OathIDOutboxBacklog
+        expr: sum by (kind) (oathid_outbox_pending) > 1000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 1000 {{ $labels.kind }} items wait in the outbox.
+          description: The worker does not deliver the outbox items fast enough, or it does not run.
+
+      - alert: OathIDOutboxFailures
+        expr: sum by (kind) (increase(oathid_outbox_failures_total[10m])) > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 10 {{ $labels.kind }} deliveries failed in 10 minutes.
+          description: Examine the targets of the webhooks and the SMTP server.
+
+      - alert: OathIDDatabasePoolSaturated
+        expr: oathid_db_pool_acquired_connections / oathid_db_pool_max_connections > 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: oathid uses more than 90 % of its database connections.
+          description: Increase the pool size, or add an api instance.
