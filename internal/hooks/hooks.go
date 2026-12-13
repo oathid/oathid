@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -85,8 +86,9 @@ func Sign(secret, msgID string, ts int64, body []byte) (string, error) {
 // NewSecret returns a new Standard Webhooks secret.
 func NewSecret() string {
 	b := make([]byte, 24)
-	raw, _ := base64.RawURLEncoding.DecodeString(id.Secret(24))
-	copy(b, raw)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
 	return "whsec_" + base64.StdEncoding.EncodeToString(b)
 }
 
