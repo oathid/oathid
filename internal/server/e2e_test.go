@@ -163,10 +163,10 @@ func (e *e2e) signIn(email string) map[string]any {
 	if st := e.jsonDo("GET", e.pub.URL+"/v1/flows/"+flowID, nil, nil, &f); st != 200 || f.Step == nil || f.Step.Name != "identifier" {
 		e.t.Fatalf("get flow: status %d flow %+v", st, f)
 	}
-	csrf := map[string]string{"X-OathId-CSRF": f.CSRFToken}
+	csrf := map[string]string{"X-OathID-CSRF": f.CSRFToken}
 	submit := func(step string, values map[string]any) (int, flowResp) {
 		var out flowResp
-		st := e.jsonDo("POST", e.pub.URL+"/v1/flows/"+flowID+"/submit", map[string]any{"step": step, "values": values}, map[string]string{"X-OathId-CSRF": csrf["X-OathId-CSRF"]}, &out)
+		st := e.jsonDo("POST", e.pub.URL+"/v1/flows/"+flowID+"/submit", map[string]any{"step": step, "values": values}, map[string]string{"X-OathID-CSRF": csrf["X-OathID-CSRF"]}, &out)
 		return st, out
 	}
 	st, f := submit("identifier", map[string]any{"identifier": email, "method": "email_code"})
@@ -325,6 +325,8 @@ func TestEndToEnd(t *testing.T) {
 	if st := e.jsonDo("POST", e.pub.URL+"/v1/flows", map[string]any{"type": "sign_in", "client_id": tenant.DevClientID}, nil, &f); st != 201 {
 		t.Fatalf("start flow: %d %+v", st, f)
 	}
+	// This part sends the header in the earlier spelling X-OathId-CSRF on purpose:
+	// HTTP header names are case-insensitive, and the server must accept it.
 	csrf := map[string]string{"X-OathId-CSRF": f.CSRFToken}
 	submitURL := e.pub.URL + "/v1/flows/" + f.ID + "/submit"
 	if st := e.jsonDo("POST", submitURL, map[string]any{"step": "identifier", "values": map[string]any{"identifier": "ada@example.com", "method": "email_code"}}, csrf, &f); st != 200 {
