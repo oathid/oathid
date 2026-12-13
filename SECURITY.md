@@ -43,8 +43,10 @@ A developer preview is not for production use.
 These items are in scope:
 
 - The `oathid` server, its CLI and its container images
-- The first-party UIs and the TypeScript flow SDK in `ui/`
 - The Compose stack in `deploy/`, but not its public development secrets
+
+Report a problem of the first-party UIs or the npm packages in the repository
+`oathid/sdk-node`.
 
 The development stack uses public secrets and plain HTTP on `localhost` by design. Do
 not report these.
