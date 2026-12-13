@@ -1,0 +1,25 @@
+# Dependabot opens pull requests for new versions of the dependencies.
+# Each pull request runs the license scan of the CI workflow.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directories:
+      - /ui
+      - /test/e2e
+      - /examples/sample-web
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directories:
+      - /deploy
+      - /examples/sample-web
+    schedule:
+      interval: weekly
