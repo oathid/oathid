@@ -1,0 +1,258 @@
+#!/usr/bin/env node
+// Load test of the flow steps of the Flow API, with vegeta (MIT license).
+//
+// For each step, the script makes the requests first (each submit needs its
+// own flow), and then vegeta sends them at a constant rate. The script reads
+// the 95th percentile of the latency of each step from the vegeta report.
+//
+// Modes:
+//   --mode=record  write the result to test/e2e/baseline.json
+//   --mode=check   compare the result with the baseline, and fail if a step
+//                  is slower than the baseline plus the tolerance
+//   --mode=auto    check if the baseline has this environment, else record
+//
+// Environment variables:
+//   OATHID_ISSUER        the public site (default http://localhost:8000)
+//   OATHID_ADMIN_URL     the admin site (default http://localhost:8001)
+//   OATHID_DEV_ADMIN_KEY the API key of the dev stack
+//   OATHID_CLIENT_ID     the client (default cli_sample)
+//   LOAD_ENV             the name of the environment, for example
+//                        ci-ubuntu-24.04 (default local-<platform>-<arch>)
+//   LOAD_RATE            requests each second (default 20)
+//   LOAD_DURATION        seconds of each step (default 15)
+//   LOAD_TOLERANCE       permitted increase of the p95, 0.25 is 25 % (default 0.25)
+//   VEGETA               the vegeta command (default: vegeta in PATH, else
+//                        "go run github.com/tsenart/vegeta/v12@v12.13.0")
+
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { arch, platform } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = fileURLToPath(new URL('.', import.meta.url));
+const baselinePath = join(here, '..', 'baseline.json');
+const outDir = join(here, 'out');
+
+const issuer = process.env.OATHID_ISSUER ?? 'http://localhost:8000';
+const adminUrl = process.env.OATHID_ADMIN_URL ?? 'http://localhost:8001';
+const adminKey = process.env.OATHID_DEV_ADMIN_KEY ?? 'oak_dev_local_only_0000000000000000';
+const tenantSlug = process.env.OATHID_TENANT_SLUG ?? 'dev';
+const clientId = process.env.OATHID_CLIENT_ID ?? 'cli_sample';
+const envName = process.env.LOAD_ENV ?? `local-${platform()}-${arch()}`;
+const rate = Number(process.env.LOAD_RATE ?? 20);
+const duration = Number(process.env.LOAD_DURATION ?? 15);
+const tolerance = Number(process.env.LOAD_TOLERANCE ?? 0.25);
+const mode = (process.argv.find((a) => a.startsWith('--mode=')) ?? '--mode=auto').slice(7);
+const VEGETA_MODULE = 'github.com/tsenart/vegeta/v12@v12.13.0';
+
+const requestsPerStep = rate * duration;
+
+// ---------------------------------------------------------------------------
+// HTTP helpers
+
+function cookieJar() {
+  const jar = new Map();
+  return {
+    keep(res) {
+      for (const raw of res.headers.getSetCookie()) {
+        const pair = raw.split(';')[0];
+        const i = pair.indexOf('=');
+        jar.set(pair.slice(0, i).trim(), pair.slice(i + 1).trim());
+      }
+    },
+    header() {
+      return [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+    },
+  };
+}
+
+const flowHeaders = { 'Content-Type': 'application/json', Accept: 'application/json', Origin: issuer };
+const startBody = JSON.stringify({ type: 'sign_in', mode: 'browser', client_id: clientId });
+
+async function startFlow() {
+  const jar = cookieJar();
+  const res = await fetch(`${issuer}/v1/flows`, { method: 'POST', headers: flowHeaders, body: startBody });
+  jar.keep(res);
+  if (res.status !== 200 && res.status !== 201) throw new Error(`POST /v1/flows: HTTP ${res.status} ${await res.text()}`);
+  return { flow: await res.json(), cookie: jar.header() };
+}
+
+async function admin(path, init = {}) {
+  const res = await fetch(`${adminUrl}/admin/v1${path}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${adminKey}`, Accept: 'application/json', 'Content-Type': 'application/json', ...init.headers },
+  });
+  return res;
+}
+
+// ---------------------------------------------------------------------------
+// Risk policy: the load test sends many requests from one IP address. The
+// velocity signals would stop the test. Thus the script sets a policy that
+// only records the decisions, and restores the original policy at the end.
+// LOAD_RISK_POLICY_FILE gives the body of that policy as JSON. Without that
+// variable, the script does not change the policy.
+
+async function relaxRiskPolicy() {
+  const file = process.env.LOAD_RISK_POLICY_FILE;
+  if (!file) return async () => {};
+  const tenants = await (await admin('/tenants?limit=200')).json();
+  const tenant = tenants.data.find((t) => t.slug === tenantSlug);
+  if (!tenant) throw new Error(`No tenant with the slug ${tenantSlug}`);
+  const path = `/tenants/${tenant.id}/risk-policy`;
+  const current = await admin(path);
+  if (!current.ok) throw new Error(`GET ${path}: HTTP ${current.status}`);
+  const original = await current.text();
+  const etag = current.headers.get('etag');
+  const put = await admin(path, { method: 'PUT', body: readFileSync(file, 'utf8'), headers: etag ? { 'If-Match': etag } : {} });
+  if (!put.ok) throw new Error(`PUT ${path}: HTTP ${put.status} ${await put.text()}`);
+  console.log(`Risk policy of tenant ${tenantSlug}: set from ${file}`);
+  return async () => {
+    const now = await admin(path);
+    const tag = now.headers.get('etag');
+    const res = await admin(path, { method: 'PUT', body: original, headers: tag ? { 'If-Match': tag } : {} });
+    console.log(`Risk policy of tenant ${tenantSlug}: restored (HTTP ${res.status})`);
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Targets: one JSON line for each request, in the vegeta JSON target format.
+
+function target(method, url, headers, body) {
+  const header = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, [v]]));
+  const t = { method, url, header };
+  if (body !== undefined) t.body = Buffer.from(body).toString('base64');
+  return JSON.stringify(t);
+}
+
+async function inBatches(count, size, fn) {
+  const out = [];
+  for (let i = 0; i < count; i += size) {
+    const batch = await Promise.all(Array.from({ length: Math.min(size, count - i) }, (_, j) => fn(i + j)));
+    out.push(...batch);
+  }
+  return out;
+}
+
+const steps = {
+  // POST /v1/flows: start a sign_in flow.
+  async start_flow() {
+    return Array.from({ length: requestsPerStep }, () => target('POST', `${issuer}/v1/flows`, flowHeaders, startBody));
+  },
+  // GET /v1/flows/{id}: read the current state of a flow.
+  async read_flow() {
+    const flows = await inBatches(Math.min(requestsPerStep, 50), 10, () => startFlow());
+    return Array.from({ length: requestsPerStep }, (_, i) => {
+      const { flow, cookie } = flows[i % flows.length];
+      return target('GET', `${issuer}/v1/flows/${flow.id}`, { Accept: 'application/json', Origin: issuer, Cookie: cookie });
+    });
+  },
+  // POST /v1/flows/{id}/submit: the identifier step, with the email code
+  // method. Each request has its own flow and its own identifier.
+  async submit_identifier() {
+    const run = Date.now().toString(36);
+    const flows = await inBatches(requestsPerStep, 20, () => startFlow());
+    return flows.map(({ flow, cookie }, i) =>
+      target(
+        'POST',
+        `${issuer}/v1/flows/${flow.id}/submit`,
+        { ...flowHeaders, Cookie: cookie, 'X-OathId-CSRF': flow.csrf_token ?? '' },
+        JSON.stringify({ step: flow.step?.name ?? 'identifier', values: { identifier: `load-${run}-${i}@example.com`, method: 'email_code' } }),
+      ),
+    );
+  },
+};
+
+// ---------------------------------------------------------------------------
+// vegeta
+
+function vegetaCommand() {
+  if (process.env.VEGETA) return process.env.VEGETA.split(' ');
+  const found = spawnSync('vegeta', ['-version'], { stdio: 'ignore' });
+  return found.status === 0 ? ['vegeta'] : ['go', 'run', VEGETA_MODULE];
+}
+
+function vegeta(args) {
+  const [cmd, ...pre] = vegetaCommand();
+  return execFileSync(cmd, [...pre, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 * 1024 * 1024 });
+}
+
+function attack(name, lines) {
+  const targets = join(outDir, `${name}.targets.jsonl`);
+  const results = join(outDir, `${name}.bin`);
+  writeFileSync(targets, lines.join('\n') + '\n');
+  vegeta(['attack', '-format=json', `-targets=${targets}`, `-rate=${rate}/s`, `-duration=${duration}s`, '-timeout=10s', `-output=${results}`]);
+  const report = JSON.parse(vegeta(['report', '-type=json', results]));
+  const ms = (ns) => Math.round((ns / 1e6) * 100) / 100;
+  return {
+    requests: report.requests,
+    success_ratio: report.success,
+    status_codes: report.status_codes,
+    p50_ms: ms(report.latencies['50th']),
+    p95_ms: ms(report.latencies['95th']),
+    p99_ms: ms(report.latencies['99th']),
+    max_ms: ms(report.latencies.max),
+  };
+}
+
+// ---------------------------------------------------------------------------
+
+async function main() {
+  mkdirSync(outDir, { recursive: true });
+  const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, 'utf8')) : { environments: {} };
+  baseline.environments ??= {};
+  const recorded = baseline.environments[envName];
+  const effective = mode === 'auto' ? (recorded?.steps ? 'check' : 'record') : mode;
+  console.log(`Load test: environment ${envName}, mode ${effective}, ${rate} requests/s for ${duration} s per step`);
+
+  const restore = await relaxRiskPolicy();
+  const results = {};
+  let failed = false;
+  try {
+    for (const [name, build] of Object.entries(steps)) {
+      const lines = await build();
+      const r = attack(name, lines);
+      results[name] = r;
+      console.log(`${name.padEnd(18)} p50 ${r.p50_ms} ms  p95 ${r.p95_ms} ms  p99 ${r.p99_ms} ms  success ${r.success_ratio}  ${JSON.stringify(r.status_codes)}`);
+      if (r.success_ratio < 0.99) {
+        console.error(`FAIL ${name}: success ratio ${r.success_ratio} is less than 0.99. The p95 is not valid.`);
+        failed = true;
+      }
+    }
+  } finally {
+    await restore();
+  }
+
+  if (effective === 'check' && recorded?.steps) {
+    for (const [name, r] of Object.entries(results)) {
+      const base = recorded.steps[name]?.p95_ms;
+      if (base === undefined) continue;
+      const limit = Math.round(base * (1 + tolerance) * 100) / 100;
+      const ok = r.p95_ms <= limit;
+      console.log(`${ok ? 'PASS' : 'FAIL'} ${name}: p95 ${r.p95_ms} ms, baseline ${base} ms, limit ${limit} ms`);
+      if (!ok) failed = true;
+    }
+  }
+
+  if (effective === 'record' && !failed) {
+    baseline.description =
+      'p95 latency of each flow step of the Flow API, measured with vegeta against the Compose stack. ' +
+      'test/e2e/load/run.mjs writes this file. Compare results only in the same environment.';
+    baseline.environments[envName] = {
+      recorded_at: new Date().toISOString(),
+      tool: VEGETA_MODULE,
+      rate_per_second: rate,
+      duration_seconds: duration,
+      steps: results,
+    };
+    writeFileSync(baselinePath, JSON.stringify(baseline, null, 2) + '\n');
+    console.log(`Wrote ${baselinePath}`);
+  }
+  writeFileSync(join(outDir, 'result.json'), JSON.stringify({ environment: envName, mode: effective, steps: results }, null, 2) + '\n');
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

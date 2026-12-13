@@ -1,0 +1,4 @@
+{
+  "description": "p95 latency of each flow step of the Flow API, measured with vegeta against the Compose stack. test/e2e/load/run.mjs writes this file. Compare results only in the same environment.",
+  "environments": {}
+}

@@ -1,0 +1,25 @@
+{
+  "name": "oathid-e2e",
+  "version": "0.1.0",
+  "private": true,
+  "description": "End-to-end tests of OathId: the release gates.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@12.17.0",
+  "scripts": {
+    "test": "playwright test",
+    "test:quickstart": "playwright test --project=quickstart",
+    "test:oidc": "playwright test --project=oidc-client",
+    "test:a11y": "playwright test --project=a11y",
+    "test:attacks": "playwright test --project=attacks",
+    "load": "node load/run.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "26.6.12",
+    "axe-core": "4.14.1",
+    "openid-client": "6.9.1",
+    "typescript": "7.0.2"
+  }
+}
