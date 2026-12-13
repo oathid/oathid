@@ -461,11 +461,20 @@ func TestKnownIdentitySignIn(t *testing.T) {
 
 func TestTooManyCodesFailsFlow(t *testing.T) {
 	h := newHarness(t)
+	// A policy with a high limit for code guesses: the flow limit applies first.
+	pol, err := h.s.Q().GetRiskPolicy(context.Background(), h.ten.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol.Policy.CodeGuessing.MaxFailures = 100
+	if err := h.s.Q().PutRiskPolicy(context.Background(), pol, pol.Version); err != nil {
+		t.Fatal(err)
+	}
 	b := h.browser()
 	res := b.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
 	flowID := res.body["id"].(string)
 	expectStatus(t, b.submit(flowID, "identifier", map[string]any{"identifier": "nobody@example.com", "method": "email_code"}), http.StatusOK, "")
-	for i := 1; i <= 5; i++ {
+	for i := 1; i <= 4; i++ {
 		expectStatus(t, b.submit(flowID, "code", map[string]any{"code": "abc"}), http.StatusBadRequest, "")
 	}
 	res = b.submit(flowID, "code", map[string]any{"code": "abc"})
@@ -473,6 +482,24 @@ func TestTooManyCodesFailsFlow(t *testing.T) {
 	if res.body["state"] != "failed" || res.body["step"] != nil {
 		t.Fatalf("flow: %s", res.raw)
 	}
+}
+
+// TestCodeGuessesUnknownIdentifier makes sure that code guesses for an unknown email
+// address get the same responses as for a known identity: the fifth incorrect code
+// gives 429, and a new flow for the address gives 429 at the identifier step.
+func TestCodeGuessesUnknownIdentifier(t *testing.T) {
+	h := newHarness(t)
+	b := h.browser()
+	res := b.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
+	flowID := res.body["id"].(string)
+	expectStatus(t, b.submit(flowID, "identifier", map[string]any{"identifier": "nobody@example.com", "method": "email_code"}), http.StatusOK, "")
+	for i := 1; i <= 4; i++ {
+		expectStatus(t, b.submit(flowID, "code", map[string]any{"code": "000000"}), http.StatusBadRequest, "")
+	}
+	expectStatus(t, b.submit(flowID, "code", map[string]any{"code": "000000"}), http.StatusTooManyRequests, "rate_limited")
+	res = b.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
+	flowID = res.body["id"].(string)
+	expectStatus(t, b.submit(flowID, "identifier", map[string]any{"identifier": "NOBODY@example.com", "method": "email_code"}), http.StatusTooManyRequests, "rate_limited")
 }
 
 func TestVerificationUnknownSendsNoEmail(t *testing.T) {
@@ -667,11 +694,20 @@ func TestBearerSession(t *testing.T) {
 	}
 	b := h.browser()
 	exp := float64(4102444800)
-	good := sign(map[string]any{"iss": h.ten.Issuer, "exp": exp, "sid": s.ID, "sub": ident.ID})
+	good := sign(map[string]any{"iss": h.ten.Issuer, "aud": h.ten.Issuer, "client_id": "cli_app", "exp": exp, "sid": s.ID, "sub": ident.ID})
 	res := b.do("GET", "/v1/session", nil, map[string]string{"Authorization": "Bearer " + good})
 	expectStatus(t, res, http.StatusOK, "")
 	if res.body["id"] != s.ID {
 		t.Fatalf("session: %s", res.raw)
+	}
+	// The token of a client that is not first-party, or a token without the issuer as
+	// audience, does not give the session.
+	for _, claims := range []map[string]any{
+		{"iss": h.ten.Issuer, "aud": h.ten.Issuer, "client_id": "cli_third", "exp": exp, "sid": s.ID},
+		{"iss": h.ten.Issuer, "aud": "https://api.example.com", "client_id": "cli_app", "exp": exp, "sid": s.ID},
+	} {
+		res := b.do("GET", "/v1/session", nil, map[string]string{"Authorization": "Bearer " + sign(claims)})
+		expectStatus(t, res, http.StatusUnauthorized, "unauthenticated")
 	}
 	wrongIss := sign(map[string]any{"iss": "http://other", "exp": exp, "sid": s.ID})
 	expectStatus(t, b.do("GET", "/v1/session", nil, map[string]string{"Authorization": "Bearer " + wrongIss}), http.StatusUnauthorized, "unauthenticated")

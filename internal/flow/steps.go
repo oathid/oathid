@@ -335,13 +335,25 @@ func (o *op) identifier(raw, name string) error {
 	default:
 		return err
 	}
-	if ident != nil && ident.Locked(o.now) {
+	// A lock after code guesses applies to the identifier, for a known and an unknown
+	// identifier alike. Thus the response does not tell which accounts exist.
+	until, err := o.e.d.Risk.IdentifierLocked(o.ctx, o.q, o.t, email)
+	if err != nil {
+		return err
+	}
+	if ident != nil && ident.Locked(o.now) && (until == nil || ident.LockedUntil.After(*until)) {
+		until = ident.LockedUntil
+	}
+	if until != nil {
 		in := o.riskInput()
-		in.Identifier, in.IdentityID = email, ident.ID
+		in.Identifier = email
+		if ident != nil {
+			in.IdentityID = ident.ID
+		}
 		if err := o.e.d.Risk.Locked(o.ctx, o.q, o.t, in); err != nil {
 			return err
 		}
-		o.problem = o.rateLimited(ident.LockedUntil)
+		o.problem = o.rateLimited(until)
 		return nil
 	}
 	o.d.Identifier = email
@@ -441,36 +453,42 @@ func (o *op) code(v string) error {
 		o.fb.node("code", msgCodeExpired)
 		return nil
 	}
+	until, err := o.e.d.Risk.IdentifierLocked(o.ctx, o.q, o.t, o.d.Identifier)
+	if err != nil {
+		return err
+	}
 	if o.d.IdentityID != "" {
 		ident, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		if ident != nil && ident.Locked(o.now) {
-			if err := o.e.d.Risk.Locked(o.ctx, o.q, o.t, o.riskInput()); err != nil {
-				return err
-			}
-			o.problem = o.rateLimited(ident.LockedUntil)
-			return nil
+		if ident != nil && ident.Locked(o.now) && (until == nil || ident.LockedUntil.After(*until)) {
+			until = ident.LockedUntil
 		}
+	}
+	if until != nil {
+		if err := o.e.d.Risk.Locked(o.ctx, o.q, o.t, o.riskInput()); err != nil {
+			return err
+		}
+		o.problem = o.rateLimited(until)
+		return nil
 	}
 	ok := !o.d.NoCode && len(o.d.CodeHash) > 0 && validCode(v) &&
 		subtle.ConstantTimeCompare(id.Hash(o.f.ID+":"+v), o.d.CodeHash) == 1
 	if !ok {
 		o.d.Attempts++
 		o.dirty = true
-		if o.d.IdentityID != "" {
-			until, err := o.e.d.Risk.CodeFailure(o.ctx, o.q, o.t, o.riskInput())
-			if err != nil {
-				return err
-			}
-			if until != nil {
-				o.problem = o.rateLimited(until)
-				return nil
-			}
+		// The code failures count for each identifier, known or unknown.
+		until, err := o.e.d.Risk.CodeFailure(o.ctx, o.q, o.t, o.riskInput())
+		if err != nil {
+			return err
+		}
+		if until != nil {
+			o.problem = o.rateLimited(until)
+			return nil
 		}
 		o.status = http.StatusBadRequest
-		if o.d.Attempts > maxCodeAttempts {
+		if o.d.Attempts >= maxCodeAttempts {
 			return failFlow(o.ctx, o.q, o.t, o.f, o.d, "too_many_attempts")
 		}
 		o.fb.node("code", msgCodeInvalid)

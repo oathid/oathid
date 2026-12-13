@@ -409,3 +409,15 @@ func (q *Q) ListOutbox(ctx context.Context, tenantID, kind string, limit int) ([
 	}
 	return out, rows.Err()
 }
+
+// LatestRiskSignal returns the time of the newest signal of a kind and a key after
+// the time, or false if there is none.
+func (q *Q) LatestRiskSignal(ctx context.Context, tenantID, kind, key string, since time.Time) (time.Time, bool, error) {
+	var at *time.Time
+	err := q.db.QueryRow(ctx, `SELECT max(at) FROM risk_signals WHERE tenant_id = $1 AND kind = $2 AND key = $3 AND at > $4`,
+		tenantID, kind, key, since).Scan(&at)
+	if err != nil || at == nil {
+		return time.Time{}, false, err
+	}
+	return *at, true, nil
+}

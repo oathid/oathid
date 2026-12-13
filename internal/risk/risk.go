@@ -190,30 +190,46 @@ func nilIfEmpty(s string) any {
 	return s
 }
 
-// CodeFailure records an incorrect code for an identity. After the maximum number of
-// failures in the lock window, it locks the identity and returns the end of the
-// lock. Call it in a transaction.
-func (e *Engine) CodeFailure(ctx context.Context, q *store.Q, t *store.Tenant, in Input) (*time.Time, error) {
-	if in.IdentityID == "" {
-		return nil, nil
-	}
-	now := e.now().UTC()
+func (e *Engine) codeRule(ctx context.Context, q *store.Q, t *store.Tenant) (store.CodeGuessingRule, time.Duration, error) {
 	pol, err := q.GetRiskPolicy(ctx, t.ID)
 	if err != nil {
-		return nil, err
+		return store.CodeGuessingRule{}, 0, err
 	}
 	rule := pol.Policy.CodeGuessing
-	if rule.MaxFailures <= 0 {
-		return nil, nil
-	}
 	lock := time.Duration(rule.LockSeconds) * time.Second
 	if lock <= 0 {
 		lock = 15 * time.Minute
 	}
-	if err := q.InsertRiskSignal(ctx, t.ID, sigCodeFailure, in.IdentityID, in.FlowID, now); err != nil {
+	return rule, lock, nil
+}
+
+// failureKey is the key of the code failures: the normalized identifier. Thus a known
+// and an unknown identifier get the same responses, and the responses do not tell
+// which accounts exist.
+func failureKey(in Input) string {
+	if in.Identifier != "" {
+		return in.Identifier
+	}
+	return in.IdentityID
+}
+
+// CodeFailure records an incorrect code for an identifier. After the maximum number
+// of failures in the lock window, it returns the end of the lock, and it locks the
+// identity if the identifier belongs to one. Call it in a transaction.
+func (e *Engine) CodeFailure(ctx context.Context, q *store.Q, t *store.Tenant, in Input) (*time.Time, error) {
+	key := failureKey(in)
+	if key == "" {
+		return nil, nil
+	}
+	now := e.now().UTC()
+	rule, lock, err := e.codeRule(ctx, q, t)
+	if err != nil || rule.MaxFailures <= 0 {
 		return nil, err
 	}
-	n, err := q.CountRiskSignals(ctx, t.ID, sigCodeFailure, in.IdentityID, now.Add(-lock))
+	if err := q.InsertRiskSignal(ctx, t.ID, sigCodeFailure, key, in.FlowID, now); err != nil {
+		return nil, err
+	}
+	n, err := q.CountRiskSignals(ctx, t.ID, sigCodeFailure, key, now.Add(-lock))
 	if err != nil {
 		return nil, err
 	}
@@ -221,13 +237,38 @@ func (e *Engine) CodeFailure(ctx context.Context, q *store.Q, t *store.Tenant, i
 		return nil, nil
 	}
 	until := now.Add(lock)
-	if err := q.LockIdentity(ctx, t.ID, in.IdentityID, until, CauseCodeGuessing); err != nil {
-		return nil, err
+	if in.IdentityID != "" {
+		if err := q.LockIdentity(ctx, t.ID, in.IdentityID, until, CauseCodeGuessing); err != nil {
+			return nil, err
+		}
 	}
 	in.Operation = OpFlowSubmit
 	if err := e.record(ctx, q, t.ID, in, Decision{Action: Block, CauseCodes: []string{CauseCodeGuessing}}, &until); err != nil {
 		return nil, err
 	}
+	return &until, nil
+}
+
+// IdentifierLocked returns the end of the lock of an identifier after code guesses,
+// or nil. It applies also to an identifier without an identity.
+func (e *Engine) IdentifierLocked(ctx context.Context, q *store.Q, t *store.Tenant, identifier string) (*time.Time, error) {
+	if identifier == "" {
+		return nil, nil
+	}
+	now := e.now().UTC()
+	rule, lock, err := e.codeRule(ctx, q, t)
+	if err != nil || rule.MaxFailures <= 0 {
+		return nil, err
+	}
+	n, err := q.CountRiskSignals(ctx, t.ID, sigCodeFailure, identifier, now.Add(-lock))
+	if err != nil || n < rule.MaxFailures {
+		return nil, err
+	}
+	latest, ok, err := q.LatestRiskSignal(ctx, t.ID, sigCodeFailure, identifier, now.Add(-lock))
+	if err != nil || !ok {
+		return nil, err
+	}
+	until := latest.Add(lock)
 	return &until, nil
 }
 
@@ -237,11 +278,20 @@ func (e *Engine) Locked(ctx context.Context, q *store.Q, t *store.Tenant, in Inp
 	return e.record(ctx, q, t.ID, in, Decision{Action: Block, CauseCodes: []string{CauseIdentityLocked}}, nil)
 }
 
-// Unlock removes the lock of an identity and its code failures. Call it in a
-// transaction.
+// Unlock removes the lock of an identity and the code failures of its identifiers.
+// Call it in a transaction.
 func (e *Engine) Unlock(ctx context.Context, q *store.Q, tenantID, identityID string) error {
 	if err := q.UnlockIdentity(ctx, tenantID, identityID); err != nil {
 		return err
+	}
+	idents, err := q.ListIdentifiers(ctx, tenantID, identityID)
+	if err != nil {
+		return err
+	}
+	for _, id := range idents {
+		if err := q.DeleteRiskSignals(ctx, tenantID, sigCodeFailure, id.Value); err != nil {
+			return err
+		}
 	}
 	return q.DeleteRiskSignals(ctx, tenantID, sigCodeFailure, identityID)
 }
