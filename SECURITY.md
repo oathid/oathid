@@ -1,6 +1,6 @@
 # Security policy
 
-OathId is an identity server. A security problem in OathId can put the accounts of
+OathID is an identity server. A security problem in OathID can put the accounts of
 many persons at risk. Thus each report gets attention from the maintainers.
 
 ## Report a vulnerability

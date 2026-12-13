@@ -55,7 +55,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$VERSION" -m "OathId $VERSION"
+          git tag -a "$VERSION" -m "OathID $VERSION"
           git push origin "refs/tags/$VERSION"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.version.outputs.version != ''

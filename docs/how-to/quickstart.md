@@ -1,6 +1,6 @@
 # Quickstart: from a clean clone to the first sign-in
 
-This guide starts OathId on your computer with one command. Then a sample web app signs
+This guide starts OathID on your computer with one command. Then a sample web app signs
 in with an email code and with a passkey. The procedure takes approximately 10 minutes.
 Most of this time is for the first build of the images.
 
@@ -47,7 +47,7 @@ sample app from `sdk-node`. Then it starts these services:
 | Service | Function | URL |
 |---|---|---|
 | `postgres` | PostgreSQL 17, the only stateful dependency | Not published |
-| `mailpit` | Gets the email that OathId sends | <http://localhost:8025> |
+| `mailpit` | Gets the email that OathID sends | <http://localhost:8025> |
 | `migrate` | Applies the database migrations, and then stops | Not published |
 | `oathid` | The server, with the development data | Through the proxy |
 | `proxy` | Caddy: the account app, the admin app and the API paths | <http://localhost:8000> and <http://localhost:8001> |
@@ -65,14 +65,14 @@ The flag `--seed-dev` of `oathid serve` adds these items:
 ## 3. Sign in with an email code
 
 1. Open the sample app at <http://localhost:3001>.
-2. Click **Sign in**. The browser goes to the sign-in screen of OathId at
+2. Click **Sign in**. The browser goes to the sign-in screen of OathID at
    `http://localhost:8000`.
 3. Type an email address, for example `ada@example.com`. No real mailbox is necessary.
 4. Click **Email me a code**.
 5. Open Mailpit at <http://localhost:8025>, and open the newest message. Copy the
    6-digit code.
 6. Type the code in the sign-in screen, and submit it.
-7. If OathId offers to add a passkey, add it. Step 4 uses the passkey.
+7. If OathID offers to add a passkey, add it. Step 4 uses the passkey.
 
 The browser goes back to the sample app. The sample app shows:
 
@@ -119,11 +119,11 @@ docker compose -f deploy/compose.yaml down --volumes
 The sample app is in `examples/sample-web` of the repository `oathid/sdk-node`. It uses
 only
 [oidc-client-ts](https://github.com/authts/oidc-client-ts) and the standard OpenID
-Connect endpoints. It does not use an OathId SDK.
+Connect endpoints. It does not use an OathID SDK.
 
 1. The app sends the browser to `/oauth2/authorize` with PKCE (S256).
-2. OathId starts a `sign_in` flow, and shows the account app.
-3. After the sign-in, OathId sends the browser to `/callback` with a code.
+2. OathID starts a `sign_in` flow, and shows the account app.
+3. After the sign-in, OathID sends the browser to `/callback` with a code.
 4. The app gets the tokens at `/oauth2/token`, and validates the ID token.
 5. The app calls `/oauth2/userinfo` with the access token.
 

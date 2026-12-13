@@ -1,4 +1,4 @@
-# Development stack of OathId. This stack is for a local computer only. It
+# Development stack of OathID. This stack is for a local computer only. It
 # uses public development secrets. Do not use it in production.
 #
 # The stack builds the server from this repository, and the UIs and the

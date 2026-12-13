@@ -1,6 +1,6 @@
 # Maintainers
 
-This page lists the maintainers of OathId. [GOVERNANCE.md](GOVERNANCE.md) gives their
+This page lists the maintainers of OathID. [GOVERNANCE.md](GOVERNANCE.md) gives their
 responsibilities and the procedure to add or remove a maintainer.
 
 | Name | GitHub | Organization | Area |

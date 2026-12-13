@@ -1,6 +1,6 @@
 # Code of conduct
 
-OathId follows the
+OathID follows the
 [CNCF Community Code of Conduct](https://github.com/cncf/foundation/blob/main/code-of-conduct.md).
 
 This rule applies to all project spaces: the repositories, the issues, the pull

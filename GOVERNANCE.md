@@ -1,7 +1,7 @@
 # Governance
 
-This page gives the roles in the OathId project and how the project makes decisions.
-OathId obeys the rules of the Cloud Native Computing Foundation (CNCF). Thus a donation
+This page gives the roles in the OathID project and how the project makes decisions.
+OathID obeys the rules of the Cloud Native Computing Foundation (CNCF). Thus a donation
 to CNCF stays possible.
 
 ## Values

@@ -1,4 +1,4 @@
-# Contributing to OathId
+# Contributing to OathID
 
 Thank you for your contribution. This page gives the rules for code, commits,
 documentation and pull requests.
@@ -179,4 +179,4 @@ is a prerelease. Do not commit version changes: the tag is the version.
 
 ## License
 
-OathId uses the [Apache License 2.0](LICENSE). Each contribution uses the same license.
+OathID uses the [Apache License 2.0](LICENSE). Each contribution uses the same license.

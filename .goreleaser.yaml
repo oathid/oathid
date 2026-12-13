@@ -58,7 +58,7 @@ dockers_v2:
       - linux/arm64
     labels:
       org.opencontainers.image.title: oathid
-      org.opencontainers.image.description: OathId customer identity server
+      org.opencontainers.image.description: OathID customer identity server
       org.opencontainers.image.source: https://github.com/oathid/oathid
       org.opencontainers.image.licenses: Apache-2.0
       org.opencontainers.image.version: "{{ .Version }}"
@@ -131,7 +131,7 @@ release:
     name: oathid
   # The workflow marks each 0.x release as a prerelease (record 0018).
   prerelease: auto
-  name_template: "OathId {{ .Version }}"
+  name_template: "OathID {{ .Version }}"
   footer: |
     The image is `ghcr.io/oathid/oathid:{{ .Version }}`. The SBOM files and
     `checksums.txt` are attached to this release.

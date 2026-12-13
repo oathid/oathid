@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM gcr.io/distroless/static-debian13:nonroot
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="oathid" \
-      org.opencontainers.image.description="OathId customer identity server" \
+      org.opencontainers.image.description="OathID customer identity server" \
       org.opencontainers.image.source="https://github.com/oathid/oathid" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${VERSION}"
