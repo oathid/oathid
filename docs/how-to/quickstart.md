@@ -1,0 +1,131 @@
+# Quickstart: from a clean clone to the first sign-in
+
+This guide starts OathId on your computer with one command. Then a sample web app signs
+in with an email code and with a passkey. The procedure takes approximately 10 minutes.
+Most of this time is for the first build of the images.
+
+The stack is for development only. It uses public secrets and plain HTTP on
+`localhost`. Do not use it in production.
+
+## Prerequisites
+
+- Git
+- Docker Engine 24 or a newer version, with Docker Compose 2.24 or a newer version.
+  Docker Desktop also has these tools.
+- A browser with passkey support: a recent version of Chrome, Edge, Firefox or Safari
+- These ports must be free on `127.0.0.1`: 1025, 3001, 8000, 8001 and 8025
+
+## 1. Get the source
+
+```bash
+git clone https://github.com/oathid/oathid.git
+```
+
+```bash
+cd oathid
+```
+
+## 2. Start the stack
+
+```bash
+docker compose -f deploy/compose.yaml up --build
+```
+
+This command builds the images and starts these services:
+
+| Service | Function | URL |
+|---|---|---|
+| `postgres` | PostgreSQL 17, the only stateful dependency | Not published |
+| `mailpit` | Gets the email that OathId sends | <http://localhost:8025> |
+| `migrate` | Applies the database migrations, and then stops | Not published |
+| `oathid` | The server, with the development data | Through the proxy |
+| `proxy` | Caddy: the account app, the admin app and the API paths | <http://localhost:8000> and <http://localhost:8001> |
+| `sample` | The sample web app | <http://localhost:3001> |
+
+You can use the stack when the log shows that the `sample` service is healthy. To start
+the stack in the background, add `--detach --wait` to the command.
+
+The flag `--seed-dev` of `oathid serve` adds these items:
+
+- The tenant `dev`, with the issuer `http://localhost:8000`
+- The public client `cli_sample`, with the redirect URI `http://localhost:3001/callback`
+- The WebAuthn relying party ID `localhost`
+
+## 3. Sign in with an email code
+
+1. Open the sample app at <http://localhost:3001>.
+2. Click **Sign in**. The browser goes to the sign-in screen of OathId at
+   `http://localhost:8000`.
+3. Type an email address, for example `ada@example.com`. No real mailbox is necessary.
+4. Click **Email me a code**.
+5. Open Mailpit at <http://localhost:8025>, and open the newest message. Copy the
+   6-digit code.
+6. Type the code in the sign-in screen, and submit it.
+7. If OathId offers to add a passkey, add it. Step 4 uses the passkey.
+
+The browser goes back to the sample app. The sample app shows:
+
+- The claims of the ID token, for example `iss`, `sub`, `aud` and `amr`
+- The response of the userinfo endpoint, with your email address
+
+## 4. Sign in with a passkey
+
+1. In the sample app, click **Sign out**.
+2. Click **Sign in**.
+3. Type the same email address, and select the passkey method. Or select the passkey
+   in the autofill list of the email field.
+4. Confirm the passkey on your device.
+
+The sample app shows the claims again. The `sub` claim has the same value as in step
+3. The `amr` claim shows the passkey method.
+
+## 5. Open the admin app
+
+1. Open the admin app at <http://localhost:8001>.
+2. Type the API key of the development stack: `oak_dev_local_only_0000000000000000`.
+3. Open the tenant `dev`. The identity of step 3 and its audit events are in the lists.
+
+To use a different key, set `OATHID_DEV_ADMIN_KEY` before you start the stack.
+
+## 6. Stop the stack
+
+To stop the stack and keep the data:
+
+```bash
+docker compose -f deploy/compose.yaml down
+```
+
+Caution: Do not run the next command if you want to keep the data. The command removes
+the database volume and the volume of the master key. All identities, clients and keys
+of the development stack are lost. You cannot get them back.
+
+```bash
+docker compose -f deploy/compose.yaml down --volumes
+```
+
+## How the sample app signs in
+
+The sample app is in [`examples/sample-web`](../../examples/sample-web). It uses only
+[oidc-client-ts](https://github.com/authts/oidc-client-ts) and the standard OpenID
+Connect endpoints. It does not use an OathId SDK.
+
+1. The app sends the browser to `/oauth2/authorize` with PKCE (S256).
+2. OathId starts a `sign_in` flow, and shows the account app.
+3. After the sign-in, OathId sends the browser to `/callback` with a code.
+4. The app gets the tokens at `/oauth2/token`, and validates the ID token.
+5. The app calls `/oauth2/userinfo` with the access token.
+
+## Troubleshooting
+
+| Problem | Cause and action |
+|---|---|
+| `port is already allocated` | A different program uses a port of the stack. Stop that program, or change the published port in `deploy/compose.yaml`. |
+| The sign-in screen shows an error about the passkey | The browser must use `localhost`, not `127.0.0.1`. The relying party ID of the dev tenant is `localhost`. |
+| No message in Mailpit | Examine the log of `oathid`: `docker compose -f deploy/compose.yaml logs oathid`. |
+| `migrate` stops with an error | Examine its log. If the database volume is from an incompatible earlier build, remove the volumes (see the caution in step 6). |
+| A sign-in stops with HTTP 429 | The risk engine stopped many requests from your IP address. Wait some minutes, or restart the `oathid` service. |
+
+## Next steps
+
+- [Run the end-to-end tests](run-the-e2e-tests.md)
+- The API contract: the OpenAPI documents in [`api/openapi/`](../../api/openapi)
