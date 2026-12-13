@@ -94,6 +94,11 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 
 // PublicHandler returns the handler of the public listener.
 func (a *App) PublicHandler() http.Handler {
+	// A tenant with the "/t/{slug}" prefix: the resolver removes the prefix.
+	return withPrefixStrip(a.publicRouter(), a.Tenants)
+}
+
+func (a *App) publicRouter() chi.Router {
 	r := chi.NewRouter()
 	r.Use(httpx.Recover, httpx.Trace, metricsMiddleware("public"))
 	r.NotFound(httpx.NotFound)
@@ -104,12 +109,13 @@ func (a *App) PublicHandler() http.Handler {
 		r.Route("/v1", func(r chi.Router) { a.Flows.Routes(r) })
 		a.OIDC.Routes(r)
 	})
-	// A tenant with the "/t/{slug}" prefix: the resolver removes the prefix.
-	return withPrefixStrip(r, a.Tenants)
+	return r
 }
 
 // AdminHandler returns the handler of the admin listener.
-func (a *App) AdminHandler() http.Handler {
+func (a *App) AdminHandler() http.Handler { return a.adminRouter() }
+
+func (a *App) adminRouter() chi.Router {
 	r := chi.NewRouter()
 	r.Use(httpx.Recover, httpx.Trace, metricsMiddleware("admin"))
 	r.NotFound(httpx.NotFound)
