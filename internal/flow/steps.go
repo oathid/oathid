@@ -98,6 +98,7 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, err)
 		return
 	}
+	recordStep(ctx, f.Type, req.Step)
 	if req.Step == "" {
 		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/step", Code: "required"}))
 		return
