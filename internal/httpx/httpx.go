@@ -117,31 +117,44 @@ func DecodeJSON(r *http.Request, v any) error {
 	return nil
 }
 
-// ClientIP returns the address of the client. It uses the first address of
-// X-Forwarded-For when the peer is on a private network, else the peer address.
+// ClientIP returns the address of the client. If the peer is a proxy on a loopback
+// or private address, it reads X-Forwarded-For from the right and returns the first
+// address that is not loopback or private: the proxy appends the real address, and a
+// client can only add addresses on the left. If all addresses are loopback or
+// private, it returns the leftmost address. Else it returns the peer address.
 func ClientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
 	peer := net.ParseIP(host)
-	if peer != nil && (peer.IsLoopback() || peer.IsPrivate()) {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			first := strings.TrimSpace(strings.Split(xff, ",")[0])
-			if ip := net.ParseIP(first); ip != nil {
-				return ip.String()
-			}
-		}
-		if xr := strings.TrimSpace(r.Header.Get("X-Real-Ip")); xr != "" {
-			if ip := net.ParseIP(xr); ip != nil {
-				return ip.String()
-			}
-		}
+	if peer == nil {
+		return host
 	}
-	if peer != nil {
+	if !internal(peer) {
 		return peer.String()
 	}
-	return host
+	var hops []net.IP
+	for _, v := range r.Header.Values("X-Forwarded-For") {
+		for _, part := range strings.Split(v, ",") {
+			if ip := net.ParseIP(strings.TrimSpace(part)); ip != nil {
+				hops = append(hops, ip)
+			}
+		}
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		if !internal(hops[i]) {
+			return hops[i].String()
+		}
+	}
+	if len(hops) > 0 {
+		return hops[0].String()
+	}
+	return peer.String()
+}
+
+func internal(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()
 }
 
 // NotFound writes the not_found problem.

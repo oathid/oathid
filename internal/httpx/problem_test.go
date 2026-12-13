@@ -96,6 +96,15 @@ func TestClientIP(t *testing.T) {
 	if got := ClientIP(r); got != "203.0.113.9" {
 		t.Fatalf("private peer: %s", got)
 	}
+	// A client adds a false address on the left: the proxy appends the real one.
+	r.Header.Set("X-Forwarded-For", "198.51.100.200, 203.0.113.9")
+	if got := ClientIP(r); got != "203.0.113.9" {
+		t.Fatalf("spoofed X-Forwarded-For: %s", got)
+	}
+	r.Header.Set("X-Forwarded-For", "172.18.0.1")
+	if got := ClientIP(r); got != "172.18.0.1" {
+		t.Fatalf("only private hops: %s", got)
+	}
 	r.RemoteAddr = "198.51.100.7:5555"
 	if got := ClientIP(r); got != "198.51.100.7" {
 		t.Fatalf("public peer must not trust X-Forwarded-For: %s", got)
