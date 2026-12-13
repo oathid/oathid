@@ -15,8 +15,13 @@ import (
 	"github.com/oathid/oathid/internal/server"
 )
 
-// version is set by the build.
-var version = "0.1.0-dev"
+// The build sets these variables with -ldflags, for example
+// -X main.version=0.1.0 -X main.commit=abc1234 -X main.date=2026-12-14T00:20:00Z.
+var (
+	version = "0.1.0-dev"
+	commit  = "none"
+	date    = "unknown"
+)
 
 const usage = `oathid is the OathId identity server.
 
@@ -93,7 +98,7 @@ func run(args []string) error {
 		fmt.Println(key)
 		return nil
 	case "version", "--version":
-		fmt.Println(version)
+		fmt.Printf("oathid %s (commit %s, built %s)\n", version, commit, date)
 		return nil
 	case "help", "--help", "-h":
 		fmt.Print(usage)

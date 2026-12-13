@@ -1,6 +1,6 @@
 // Package storetest gives integration tests a new, migrated PostgreSQL database.
-// Set OATHID_TEST_DATABASE_URL to a PostgreSQL 17 server. If it is not set, the
-// tests skip.
+// Set OATHID_TEST_DATABASE_URL to a PostgreSQL 17 server. If it is not set, or if
+// the tests run with -short, the integration tests skip.
 package storetest
 
 import (
@@ -22,6 +22,9 @@ import (
 // URL returns the test database URL, or skips the test.
 func URL(t testing.TB) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("integration test skipped in short mode")
+	}
 	u := os.Getenv("OATHID_TEST_DATABASE_URL")
 	if u == "" {
 		t.Skip("OATHID_TEST_DATABASE_URL is not set: integration test skipped")
