@@ -54,7 +54,9 @@ type ErrDenied struct {
 	Message Message
 }
 
-func (e *ErrDenied) Error() string { return "hook " + e.Hook + " denied the operation: " + e.Message.Key }
+func (e *ErrDenied) Error() string {
+	return "hook " + e.Hook + " denied the operation: " + e.Message.Key
+}
 
 // ErrFailed tells that a fail_closed hook failed.
 var ErrFailed = errors.New("hooks: a fail_closed hook failed")
@@ -151,11 +153,11 @@ func (c *Client) call(ctx context.Context, t *store.Tenant, name string, hc *sto
 func failOpen(hc *store.HookConfig) bool { return hc != nil && hc.FailurePolicy == "fail_open" }
 
 type decision struct {
-	Action              string          `json:"action"`
-	Traits              json.RawMessage `json:"traits,omitempty"`
-	AccessTokenClaims   map[string]any  `json:"access_token_claims,omitempty"`
-	IDTokenClaims       map[string]any  `json:"id_token_claims,omitempty"`
-	Message             *Message        `json:"message,omitempty"`
+	Action            string          `json:"action"`
+	Traits            json.RawMessage `json:"traits,omitempty"`
+	AccessTokenClaims map[string]any  `json:"access_token_claims,omitempty"`
+	IDTokenClaims     map[string]any  `json:"id_token_claims,omitempty"`
+	Message           *Message        `json:"message,omitempty"`
 }
 
 // BeforeRegistration calls the before_registration hook. It returns the changed

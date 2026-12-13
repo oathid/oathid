@@ -21,14 +21,14 @@ type Tenant struct {
 
 // TenantSettings holds the settings of a tenant. Zero values mean the defaults.
 type TenantSettings struct {
-	AccessTokenTTLSeconds  int           `json:"access_token_ttl_seconds,omitempty"`
-	RefreshTokenTTLSeconds int           `json:"refresh_token_ttl_seconds,omitempty"`
-	SessionTTLSeconds      int           `json:"session_ttl_seconds,omitempty"`
-	FlowTTLSeconds         int           `json:"flow_ttl_seconds,omitempty"`
-	CodeTTLSeconds         int           `json:"code_ttl_seconds,omitempty"`
-	EmailFrom              string        `json:"email_from,omitempty"`
-	WebAuthn               WebAuthnConf  `json:"webauthn"`
-	Hooks                  HookSettings  `json:"hooks"`
+	AccessTokenTTLSeconds  int          `json:"access_token_ttl_seconds,omitempty"`
+	RefreshTokenTTLSeconds int          `json:"refresh_token_ttl_seconds,omitempty"`
+	SessionTTLSeconds      int          `json:"session_ttl_seconds,omitempty"`
+	FlowTTLSeconds         int          `json:"flow_ttl_seconds,omitempty"`
+	CodeTTLSeconds         int          `json:"code_ttl_seconds,omitempty"`
+	EmailFrom              string       `json:"email_from,omitempty"`
+	WebAuthn               WebAuthnConf `json:"webauthn"`
+	Hooks                  HookSettings `json:"hooks"`
 }
 
 // WebAuthnConf is the WebAuthn relying party of a tenant.
