@@ -36,10 +36,10 @@ func (q *Q) ListAuditEvents(ctx context.Context, tenantID string, f AuditFilter,
 	p = p.Norm()
 	cursor := p.Cursor
 	rows, err := q.db.Query(ctx, `SELECT tenant_id, id, time, action, actor_type, actor_id, target_type, target_id,
-		cause_codes, details, ip_address, trace_id FROM audit_events WHERE tenant_id = $1 AND ($2 = '' OR id < $2)
+		cause_codes, details, ip_address, trace_id FROM audit_events WHERE tenant_id = $1 AND ($2 = '' OR id COLLATE "C" < $2)
 		AND ($3 = '' OR actor_id = $3) AND ($4 = '' OR target_id = $4) AND ($5 = '' OR action = $5)
 		AND ($6::timestamptz IS NULL OR time >= $6) AND ($7::timestamptz IS NULL OR time < $7)
-		ORDER BY id DESC LIMIT $8`, tenantID, cursor, f.Actor, f.Target, f.Action, f.Since, f.Until, p.Limit+1)
+		ORDER BY id COLLATE "C" DESC LIMIT $8`, tenantID, cursor, f.Actor, f.Target, f.Action, f.Since, f.Until, p.Limit+1)
 	if err != nil {
 		return nil, "", err
 	}
@@ -97,7 +97,7 @@ func (q *Q) GetWebhook(ctx context.Context, tenantID, id string) (*Webhook, erro
 // ListWebhooks lists the webhooks of a tenant.
 func (q *Q) ListWebhooks(ctx context.Context, tenantID string, p Page) ([]*Webhook, string, error) {
 	p = p.Norm()
-	rows, err := q.db.Query(ctx, `SELECT `+webhookCols+` FROM webhooks WHERE tenant_id = $1 AND id > $2 ORDER BY id LIMIT $3`,
+	rows, err := q.db.Query(ctx, `SELECT `+webhookCols+` FROM webhooks WHERE tenant_id = $1 AND id COLLATE "C" > $2 ORDER BY id COLLATE "C" LIMIT $3`,
 		tenantID, p.Cursor, p.Limit+1)
 	if err != nil {
 		return nil, "", err
@@ -248,7 +248,7 @@ func (q *Q) GetAPIKeyByHash(ctx context.Context, hash []byte) (*APIKey, error) {
 // ListAPIKeys lists API keys.
 func (q *Q) ListAPIKeys(ctx context.Context, p Page) ([]*APIKey, string, error) {
 	p = p.Norm()
-	rows, err := q.db.Query(ctx, `SELECT `+apiKeyCols+` FROM api_keys WHERE id > $1 ORDER BY id LIMIT $2`, p.Cursor, p.Limit+1)
+	rows, err := q.db.Query(ctx, `SELECT `+apiKeyCols+` FROM api_keys WHERE id COLLATE "C" > $1 ORDER BY id COLLATE "C" LIMIT $2`, p.Cursor, p.Limit+1)
 	if err != nil {
 		return nil, "", err
 	}
@@ -354,7 +354,7 @@ func (q *Q) DeleteRiskSignals(ctx context.Context, tenantID, kind, key string) e
 
 // ListTenantIDs lists the IDs of all tenants.
 func (q *Q) ListTenantIDs(ctx context.Context) ([]string, error) {
-	rows, err := q.db.Query(ctx, `SELECT id FROM tenants ORDER BY id`)
+	rows, err := q.db.Query(ctx, `SELECT id FROM tenants ORDER BY id COLLATE "C"`)
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +390,7 @@ func (q *Q) DeleteExpiredIdempotency(ctx context.Context, now time.Time) error {
 // and the dev tools use it.
 func (q *Q) ListOutbox(ctx context.Context, tenantID, kind string, limit int) ([]*OutboxEntry, error) {
 	rows, err := q.db.Query(ctx, `SELECT tenant_id, id, kind, webhook_id, payload, attempts, next_attempt_at, delivered_at,
-		failed_at, last_error, created_at FROM outbox WHERE tenant_id = $1 AND kind = $2 ORDER BY created_at DESC, id DESC
+		failed_at, last_error, created_at FROM outbox WHERE tenant_id = $1 AND kind = $2 ORDER BY created_at DESC, id COLLATE "C" DESC
 		LIMIT $3`, tenantID, kind, limit)
 	if err != nil {
 		return nil, err
