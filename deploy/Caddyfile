@@ -6,7 +6,6 @@
 #
 # :8001 is the admin site. /admin/v1/* goes to the admin listener of oathid,
 # and all other paths go to the admin app.
-
 {
 	admin off
 	auto_https off
