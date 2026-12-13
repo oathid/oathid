@@ -5,7 +5,7 @@
   "description": "Sample web app that signs in to OathId with oidc-client-ts (authorization code with PKCE).",
   "license": "Apache-2.0",
   "type": "module",
-  "packageManager": "pnpm@12.17.0",
+  "packageManager": "yarn@4.19.0",
   "scripts": {
     "dev": "node build.mjs --serve",
     "build": "node build.mjs"

@@ -30,11 +30,13 @@ export interface ApiResponse<T = unknown> {
 
 export class FlowClient {
   private cookies = new Map<string, string>();
+  private readonly base: string;
+  private readonly origin: string;
 
-  constructor(
-    private readonly base = env.issuer,
-    private readonly origin = env.issuer,
-  ) {}
+  constructor(base = env.issuer, origin = env.issuer) {
+    this.base = base;
+    this.origin = origin;
+  }
 
   private keepCookies(res: Response): void {
     for (const raw of res.headers.getSetCookie()) {

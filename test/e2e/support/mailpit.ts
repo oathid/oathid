@@ -34,8 +34,11 @@ async function messageText(id: string): Promise<string> {
  */
 export class Inbox {
   private seen = new Set<string>();
+  readonly email: string;
 
-  private constructor(readonly email: string) {}
+  private constructor(email: string) {
+    this.email = email;
+  }
 
   static async open(email: string): Promise<Inbox> {
     const inbox = new Inbox(email);

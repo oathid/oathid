@@ -2,3 +2,9 @@ node_modules/
 dist/
 public/app.js
 public/app.js.map
+
+# Yarn state (the lock file yarn.lock is tracked)
+.yarn/cache/
+.yarn/install-state.gz
+.yarn/unplugged/
+.pnp.*

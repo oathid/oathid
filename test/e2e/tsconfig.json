@@ -1,13 +1,22 @@
 {
   "compilerOptions": {
-    "target": "es2023",
+    "target": "es2024",
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "types": ["node"],
-    "allowImportingTsExtensions": true
+    "types": [
+      "node"
+    ],
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true
   },
-  "include": ["playwright.config.ts", "specs/**/*.ts", "support/**/*.ts"]
+  "include": [
+    "playwright.config.ts",
+    "specs/**/*.ts",
+    "support/**/*.ts",
+    "load/**/*.ts"
+  ]
 }

@@ -5,14 +5,17 @@
   "description": "End-to-end tests of OathId: the release gates.",
   "license": "Apache-2.0",
   "type": "module",
-  "packageManager": "pnpm@12.17.0",
+  "packageManager": "yarn@4.19.0",
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
     "test": "playwright test",
     "test:quickstart": "playwright test --project=quickstart",
     "test:oidc": "playwright test --project=oidc-client",
     "test:a11y": "playwright test --project=a11y",
     "test:attacks": "playwright test --project=attacks",
-    "load": "node load/run.mjs",
+    "load": "node load/run.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
