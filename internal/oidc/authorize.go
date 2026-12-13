@@ -1,0 +1,221 @@
+package oidc
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/zitadel/oidc/v3/pkg/oidc"
+	"github.com/zitadel/oidc/v3/pkg/op"
+
+	"github.com/oathid/oathid/internal/httpx"
+	"github.com/oathid/oathid/internal/id"
+	"github.com/oathid/oathid/internal/session"
+	"github.com/oathid/oathid/internal/store"
+)
+
+// codeParams are the values of an authorization code.
+type codeParams struct {
+	RedirectURI  string
+	Scopes       []string
+	State        string
+	Nonce        string
+	Challenge    string
+	ResponseMode string
+}
+
+// issueCode stores an auth request that is done for the session, with the hash of
+// a new code, and returns the code. The code is valid for 60 seconds.
+func (p *Provider) issueCode(ctx context.Context, q *store.Q, t *store.Tenant, c *store.Client, s *store.Session, cp codeParams) (string, error) {
+	code := id.Secret(32)
+	now := p.now().UTC()
+	subject, sid, authTime := s.IdentityID, s.ID, s.AuthenticatedAt
+	a := &store.AuthRequest{
+		TenantID:            t.ID,
+		ID:                  id.New(id.AuthRequest),
+		ClientID:            c.ID,
+		RedirectURI:         cp.RedirectURI,
+		Scopes:              cp.Scopes,
+		State:               cp.State,
+		Nonce:               cp.Nonce,
+		ResponseType:        string(oidc.ResponseTypeCode),
+		ResponseMode:        cp.ResponseMode,
+		CodeChallenge:       cp.Challenge,
+		CodeChallengeMethod: string(oidc.CodeChallengeMethodS256),
+		Subject:             &subject,
+		SessionID:           &sid,
+		AuthTime:            &authTime,
+		AMR:                 s.AMR,
+		ACR:                 s.ACR,
+		Done:                true,
+		ExpiresAt:           now.Add(codeTTL),
+	}
+	if err := q.CreateAuthRequest(ctx, a); err != nil {
+		return "", err
+	}
+	if err := q.SetAuthRequestCode(ctx, t.ID, a.ID, id.Hash(code)); err != nil {
+		return "", err
+	}
+	return code, nil
+}
+
+// authorize is the authorization endpoint: the authorization code grant with PKCE
+// S256 only. Errors before the redirect URI is known give a problem. Errors after
+// that go to the redirect URI.
+func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
+	t := tenantOf(w, r)
+	if t == nil {
+		return
+	}
+	ctx := r.Context()
+	if e := singleValues(r.URL.Query()); e != nil {
+		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "%s", e.Description))
+		return
+	}
+	req, err := op.ParseAuthorizeRequest(r, p.decoder)
+	if err != nil {
+		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "the authorization request is not valid"))
+		return
+	}
+	if req.ClientID == "" {
+		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "client_id is missing"))
+		return
+	}
+	c, err := p.d.Store.Q().GetClient(ctx, t.ID, req.ClientID)
+	if errors.Is(err, store.ErrNotFound) {
+		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidClient, "the client is not known"))
+		return
+	}
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	if req.RedirectURI == "" {
+		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "redirect_uri is missing"))
+		return
+	}
+	if !slices.Contains(c.RedirectURIs, req.RedirectURI) {
+		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "redirect_uri is not a redirect URI of the client"))
+		return
+	}
+
+	// From here, the redirect URI is trusted.
+	fail := func(e *oidc.Error) {
+		redirectWith(w, r, req.RedirectURI, url.Values{
+			"error": {string(e.ErrorType)}, "error_description": {e.Description}, "state": {req.State},
+			"iss": {t.Issuer},
+		})
+	}
+	switch {
+	case req.RequestParam != "":
+		fail(oidc.ErrRequestNotSupported())
+		return
+	case r.Form.Get("request_uri") != "":
+		fail(oidc.ErrInvalidRequest().WithDescription("request_uri is not supported"))
+		return
+	case !c.HasGrant(string(oidc.GrantTypeCode)):
+		fail(oidc.ErrUnauthorizedClient().WithDescription("the client cannot use the authorization code grant"))
+		return
+	case req.ResponseType != oidc.ResponseTypeCode:
+		fail(&oidc.Error{ErrorType: "unsupported_response_type", Description: "only response_type code is supported"})
+		return
+	case req.ResponseMode != "" && req.ResponseMode != oidc.ResponseModeQuery:
+		fail(oidc.ErrInvalidRequest().WithDescription("only response_mode query is supported"))
+		return
+	case req.CodeChallenge == "":
+		fail(oidc.ErrInvalidRequest().WithDescription("code_challenge is required"))
+		return
+	case req.CodeChallengeMethod != oidc.CodeChallengeMethodS256:
+		fail(oidc.ErrInvalidRequest().WithDescription("code_challenge_method must be S256"))
+		return
+	case !validChallenge(req.CodeChallenge):
+		fail(oidc.ErrInvalidRequest().WithDescription("code_challenge is not valid"))
+		return
+	}
+	scopes, ok := grantScopes(c, req.Scopes)
+	if !ok {
+		fail(oidc.ErrInvalidScope().WithDescription("the client does not have the requested scopes"))
+		return
+	}
+	promptNone := slices.Contains(req.Prompt, oidc.PromptNone)
+	if promptNone && len(req.Prompt) > 1 {
+		fail(oidc.ErrInvalidRequest().WithDescription("prompt none cannot be used with other values"))
+		return
+	}
+
+	sess, err := p.d.Sessions.FromRequest(r, t)
+	if err != nil && !errors.Is(err, session.ErrNoSession) {
+		slog.ErrorContext(ctx, "authorize: read the session", "err", err, "trace_id", httpx.TraceID(ctx))
+		fail(oidc.ErrServerError())
+		return
+	}
+	if sess != nil && slices.Contains(req.Prompt, oidc.PromptLogin) {
+		sess = nil
+	}
+	if sess != nil && req.MaxAge != nil && p.now().Sub(sess.AuthenticatedAt) > time.Duration(*req.MaxAge)*time.Second {
+		sess = nil
+	}
+	if sess != nil && promptNone && req.IDTokenHint != "" {
+		var hint idTokenHint
+		if err := p.d.Keys.Verify(ctx, t.ID, req.IDTokenHint, "JWT", &hint); err != nil || hint.Issuer != t.Issuer {
+			fail(oidc.ErrInvalidRequest().WithDescription("id_token_hint is not valid"))
+			return
+		}
+		if hint.Subject != sess.IdentityID {
+			sess = nil
+		}
+	}
+
+	if sess != nil {
+		code, err := p.issueCode(ctx, p.d.Store.Q(), t, c, sess, codeParams{
+			RedirectURI: req.RedirectURI, Scopes: scopes, State: req.State, Nonce: req.Nonce,
+			Challenge: req.CodeChallenge, ResponseMode: string(req.ResponseMode),
+		})
+		if err != nil {
+			slog.ErrorContext(ctx, "authorize: issue the code", "err", err, "trace_id", httpx.TraceID(ctx))
+			fail(oidc.ErrServerError())
+			return
+		}
+		redirectWith(w, r, req.RedirectURI, url.Values{"code": {code}, "state": {req.State}, "iss": {t.Issuer}})
+		return
+	}
+	if promptNone {
+		fail(oidc.ErrLoginRequired())
+		return
+	}
+	if p.d.Flows == nil {
+		fail(oidc.ErrServerError())
+		return
+	}
+	// The browser comes back to this URL after the flow, with the new session.
+	// Without prompt and max_age, the new session gets the code.
+	back := r.URL.Query()
+	back.Del("prompt")
+	back.Del("max_age")
+	returnTo := endpoint(t, pathAuthorize) + "?" + back.Encode()
+	flowID, err := p.d.Flows.StartAuthorizeFlow(w, r, t, c, returnTo)
+	if err != nil {
+		var he *httpx.Error
+		if errors.As(err, &he) && he.Code.Status < 500 {
+			fail(oidc.ErrAccessDenied().WithDescription("%s", he.Code.Title))
+			return
+		}
+		slog.ErrorContext(ctx, "authorize: start the flow", "err", err, "trace_id", httpx.TraceID(ctx))
+		fail(oidc.ErrServerError())
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, strings.TrimRight(t.UIURL, "/")+"/sign-in?flow="+url.QueryEscape(flowID), http.StatusFound)
+}
+
+// idTokenHint holds the claims of an ID token hint that the provider uses.
+type idTokenHint struct {
+	Issuer   string        `json:"iss"`
+	Subject  string        `json:"sub"`
+	Audience oidc.Audience `json:"aud"`
+}
