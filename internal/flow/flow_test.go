@@ -431,17 +431,17 @@ func TestCodeGuessingLocksIdentity(t *testing.T) {
 		expectStatus(t, b.submit(flowID, "code", map[string]any{"code": wrong}), http.StatusBadRequest, "")
 	}
 	res = b.submit(flowID, "code", map[string]any{"code": wrong})
-	expectStatus(t, res, http.StatusTooManyRequests, "rate_limited")
+	expectStatus(t, res, http.StatusTooManyRequests, "email_code_locked")
 	if res.header.Get("Retry-After") == "" {
 		t.Fatal("no Retry-After")
 	}
 	// The correct code does not help now.
-	expectStatus(t, b.submit(flowID, "code", map[string]any{"code": code}), http.StatusTooManyRequests, "rate_limited")
+	expectStatus(t, b.submit(flowID, "code", map[string]any{"code": code}), http.StatusTooManyRequests, "email_code_locked")
 	// A new flow for the locked identity.
 	b2 := h.browser()
 	res = b2.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
 	expectStatus(t, b2.submit(res.body["id"].(string), "identifier", map[string]any{"identifier": "known@example.com", "method": "email_code"}),
-		http.StatusTooManyRequests, "rate_limited")
+		http.StatusTooManyRequests, "email_code_locked")
 }
 
 func TestKnownIdentitySignIn(t *testing.T) {
@@ -496,10 +496,10 @@ func TestCodeGuessesUnknownIdentifier(t *testing.T) {
 	for i := 1; i <= 4; i++ {
 		expectStatus(t, b.submit(flowID, "code", map[string]any{"code": "000000"}), http.StatusBadRequest, "")
 	}
-	expectStatus(t, b.submit(flowID, "code", map[string]any{"code": "000000"}), http.StatusTooManyRequests, "rate_limited")
+	expectStatus(t, b.submit(flowID, "code", map[string]any{"code": "000000"}), http.StatusTooManyRequests, "email_code_locked")
 	res = b.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
 	flowID = res.body["id"].(string)
-	expectStatus(t, b.submit(flowID, "identifier", map[string]any{"identifier": "NOBODY@example.com", "method": "email_code"}), http.StatusTooManyRequests, "rate_limited")
+	expectStatus(t, b.submit(flowID, "identifier", map[string]any{"identifier": "NOBODY@example.com", "method": "email_code"}), http.StatusTooManyRequests, "email_code_locked")
 }
 
 func TestVerificationUnknownSendsNoEmail(t *testing.T) {

@@ -29,3 +29,4 @@ Each problem (RFC 9457) of OathId has a stable `code`. Each code has a page here
 | [`internal_error`](internal_error.md) | 500 | An internal error occurred. |
 | [`service_unavailable`](service_unavailable.md) | 503 | The service is not available at this time. |
 | [`consent_not_supported`](consent_not_supported.md) | 403 | Only a first-party client can get an authorization code, because release 0.1 has no consent screen. |
+| [`email_code_locked`](email_code_locked.md) | 429 | Too many incorrect codes for this email address. Sign in with a passkey, or try again after some time. |

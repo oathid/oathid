@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/oathid/oathid/internal/session"
 )
@@ -172,6 +173,17 @@ func TestPasskeyEnrollAndSignIn(t *testing.T) {
 	if err != nil || len(creds) != 1 || creds[0].Type != "passkey" || creds[0].Name != nil {
 		t.Fatalf("credentials: %v %v", creds, err)
 	}
+
+	// A lock after code guesses stops email codes for the identity, but not the
+	// passkey sign-in.
+	until := time.Now().Add(15 * time.Minute)
+	if err := h.s.Q().LockIdentity(context.Background(), h.ten.ID, identityID, until, "code_guessing"); err != nil {
+		t.Fatal(err)
+	}
+	b3 := h.browser()
+	res = b3.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
+	expectStatus(t, b3.submit(res.body["id"].(string), "identifier", map[string]any{"identifier": "grace@example.com", "method": "email_code"}),
+		http.StatusTooManyRequests, "email_code_locked")
 
 	// Sign-in with the passkey in a new browser.
 	b2 := h.browser()

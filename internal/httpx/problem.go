@@ -66,6 +66,7 @@ var (
 	ErrInternal             = Code{"internal_error", 500, "An internal error occurred."}
 	ErrUnavailable          = Code{"service_unavailable", 503, "The service is not available at this time."}
 	ErrConsentNotSupported  = Code{"consent_not_supported", 403, "Only a first-party client can get an authorization code, because release 0.1 has no consent screen."}
+	ErrEmailCodeLocked      = Code{"email_code_locked", 429, "Too many incorrect codes for this email address. Sign in with a passkey, or try again after some time."}
 )
 
 // AllCodes is the list of all error codes. A test makes sure that each code has a doc page.
@@ -75,7 +76,7 @@ var AllCodes = []Code{
 	ErrNotFound, ErrMethodNotAllowed, ErrStepMismatch, ErrFlowNotActive, ErrIdentifierTaken,
 	ErrConflict, ErrFlowExpired, ErrPreconditionFailed, ErrUnsupportedMediaType,
 	ErrIdempotencyKeyReused, ErrPreconditionRequired, ErrRateLimited, ErrInternal, ErrUnavailable,
-	ErrConsentNotSupported,
+	ErrConsentNotSupported, ErrEmailCodeLocked,
 }
 
 // Error is an error with a stable code. Handlers return it, and Render writes it.

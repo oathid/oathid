@@ -303,6 +303,15 @@ func (o *op) rateLimited(until *time.Time) *httpx.Error {
 	return &httpx.Error{Code: httpx.ErrRateLimited, RetryAfter: retry}
 }
 
+// codeLocked is the problem for an identifier with a lock after code guesses. The
+// lock applies only to email codes: a passkey sign-in stays possible, and the problem
+// code tells the UI to offer it.
+func (o *op) codeLocked(until *time.Time) *httpx.Error {
+	e := o.rateLimited(until)
+	e.Code = httpx.ErrEmailCodeLocked
+	return e
+}
+
 func (o *op) riskInput() risk.Input {
 	return risk.Input{Operation: risk.OpFlowSubmit, IP: o.ip, Identifier: o.d.Identifier, IdentityID: o.d.IdentityID, FlowID: o.f.ID}
 }
@@ -353,7 +362,7 @@ func (o *op) identifier(raw, name string) error {
 		if err := o.e.d.Risk.Locked(o.ctx, o.q, o.t, in); err != nil {
 			return err
 		}
-		o.problem = o.rateLimited(until)
+		o.problem = o.codeLocked(until)
 		return nil
 	}
 	o.d.Identifier = email
@@ -470,7 +479,7 @@ func (o *op) code(v string) error {
 		if err := o.e.d.Risk.Locked(o.ctx, o.q, o.t, o.riskInput()); err != nil {
 			return err
 		}
-		o.problem = o.rateLimited(until)
+		o.problem = o.codeLocked(until)
 		return nil
 	}
 	ok := !o.d.NoCode && len(o.d.CodeHash) > 0 && validCode(v) &&
@@ -484,7 +493,7 @@ func (o *op) code(v string) error {
 			return err
 		}
 		if until != nil {
-			o.problem = o.rateLimited(until)
+			o.problem = o.codeLocked(until)
 			return nil
 		}
 		o.status = http.StatusBadRequest
@@ -739,7 +748,9 @@ func (o *op) passkeyLogin(raw json.RawMessage) error {
 			lookupErr = err
 			return nil, errors.New("unknown identity")
 		}
-		if i.State != "active" || i.Locked(o.now) {
+		// A lock after code guesses applies only to email codes, thus a person with
+		// a passkey is never locked out.
+		if i.State != "active" {
 			return nil, errors.New("the identity cannot sign in")
 		}
 		var wc webauthn.Credential
