@@ -1295,7 +1295,10 @@ components:
         secret:
           type: string
           writeOnly: true
-          description: The Standard Webhooks secret, `whsec_` and Base64. If it is not given, OathId makes one.
+          description: |
+            The Standard Webhooks secret: `whsec_` and 16 to 64 bytes in standard
+            Base64. It is required when you add a hook. OathId never returns it.
+            A merge patch without `secret` keeps the stored secret.
     Tenant:
       type: object
       required: [id, slug, name, issuer, ui_url, settings, created_at, updated_at]
@@ -1384,7 +1387,10 @@ components:
         first_party:
           type: boolean
           default: false
-          description: Only a first-party client can start native flows and skip the consent screen.
+          description: |
+            Only a first-party client can start native flows. Release 0.1 has no
+            consent screen: the authorize endpoint gives codes to each client of the
+            tenant without a consent step.
         redirect_uris:
           type: array
           items:

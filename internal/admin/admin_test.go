@@ -242,10 +242,21 @@ func TestTenantsAndRoles(t *testing.T) {
 func TestTenantSettingsHooks(t *testing.T) {
 	h := newHarness(t)
 	tid := h.tenant("hooks")
+	// A new hook without a secret is not accepted: the secret is write-only.
 	r := h.do("PATCH", "/tenants/"+tid, h.owner, map[string]any{
 		"settings": map[string]any{
+			"hooks": map[string]any{"before_token": map[string]any{"url": "https://hooks.example.com/t"}},
+		},
+	}, "If-Match", `"v1"`)
+	h.expect(r, 400, "validation_failed")
+	if !strings.Contains(string(r.body), "/settings/hooks/before_token/secret") {
+		t.Fatalf("errors %s", r.body)
+	}
+	given := "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+	r = h.do("PATCH", "/tenants/"+tid, h.owner, map[string]any{
+		"settings": map[string]any{
 			"access_token_ttl_seconds": 600,
-			"hooks":                    map[string]any{"before_token": map[string]any{"url": "https://hooks.example.com/t"}},
+			"hooks":                    map[string]any{"before_token": map[string]any{"url": "https://hooks.example.com/t", "secret": given}},
 		},
 	}, "If-Match", `"v1"`)
 	h.expect(r, 200, "")
@@ -257,7 +268,7 @@ func TestTenantSettingsHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	if tn.Settings.AccessTokenTTLSeconds != 600 || tn.Settings.Hooks.BeforeToken == nil ||
-		!strings.HasPrefix(tn.Settings.Hooks.BeforeToken.Secret, "whsec_") {
+		tn.Settings.Hooks.BeforeToken.Secret != given {
 		t.Fatalf("settings %+v", tn.Settings)
 	}
 	secret := tn.Settings.Hooks.BeforeToken.Secret

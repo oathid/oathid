@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/oathid/oathid/internal/audit"
-	"github.com/oathid/oathid/internal/hooks"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/tenant"
@@ -121,8 +120,10 @@ func (d *settingsDoc) validate(e *fieldErrs) {
 		if h.c.FailurePolicy != "" && h.c.FailurePolicy != "fail_closed" && h.c.FailurePolicy != "fail_open" {
 			e.add(p+"/failure_policy", "invalid_enum", "the value must be fail_closed or fail_open")
 		}
+		// The secret is write-only, thus the client gives it: a secret that OathId
+		// makes is never visible, and the extension cannot do a check of signatures.
 		if h.c.Secret == "" {
-			h.c.Secret = hooks.NewSecret()
+			e.add(p+"/secret", "required", "give a Standard Webhooks secret: whsec_ and Base64")
 		} else if !validWebhookSecret(h.c.Secret) {
 			e.add(p+"/secret", "invalid", "the secret must be whsec_ and at least 16 bytes in standard Base64")
 		}
