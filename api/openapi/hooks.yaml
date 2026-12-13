@@ -1,0 +1,257 @@
+openapi: 3.1.0
+info:
+  title: OathId hooks
+  version: 0.1.0
+  summary: The synchronous HTTP calls from OathId to the extensions of an enterprise.
+  description: |
+    A hook is a synchronous HTTP `POST` from OathId to a URL of the enterprise. The
+    tenant settings (`settings.hooks` in the Admin API) give the URL, the timeout and
+    the failure policy of each hook.
+
+    - `fail_closed`: if the call fails or times out, OathId stops the operation.
+    - `fail_open`: if the call fails or times out, OathId continues the operation.
+
+    OathId signs each request with the Standard Webhooks headers `webhook-id`,
+    `webhook-timestamp` and `webhook-signature`. The extension must do a check of the
+    signature with the secret of the hook.
+
+    Each request body has the members `hook`, `tenant_id`, `request_id` and `time`.
+    A response with a status other than `200` is a failure.
+  license:
+    name: Apache 2.0
+    identifier: Apache-2.0
+servers:
+  - url: '{endpoint}'
+    variables:
+      endpoint:
+        default: https://extensions.internal
+    description: The URL of the hook. The tenant configuration gives it.
+security:
+  - webhookSignature: []
+webhooks:
+  before_registration:
+    post:
+      operationId: beforeRegistration
+      summary: Before OathId makes the identity
+      description: |
+        The extension can change the traits, or stop the registration with a message
+        key. The identity schema validates the changed traits.
+      parameters:
+        - $ref: '#/components/parameters/WebhookId'
+        - $ref: '#/components/parameters/WebhookTimestamp'
+        - $ref: '#/components/parameters/WebhookSignature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BeforeRegistrationRequest'
+      responses:
+        '200':
+          description: The decision of the extension.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BeforeRegistrationResponse'
+  after_registration:
+    post:
+      operationId: afterRegistration
+      summary: After the commit of the identity
+      description: OathId does not wait for the result. It ignores the response body.
+      parameters:
+        - $ref: '#/components/parameters/WebhookId'
+        - $ref: '#/components/parameters/WebhookTimestamp'
+        - $ref: '#/components/parameters/WebhookSignature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AfterRegistrationRequest'
+      responses:
+        '200':
+          description: OathId ignores the response.
+  before_token:
+    post:
+      operationId: beforeToken
+      summary: Before OathId signs a token
+      description: |
+        The extension can add claims to the access token and the ID token, or stop
+        the token issue. OathId does not accept changes to the registered claims
+        (`iss`, `sub`, `aud`, `exp`, `iat`, `nbf`, `jti`, `client_id`, `scope`,
+        `auth_time`, `acr`, `amr`, `sid`, `nonce`).
+      parameters:
+        - $ref: '#/components/parameters/WebhookId'
+        - $ref: '#/components/parameters/WebhookTimestamp'
+        - $ref: '#/components/parameters/WebhookSignature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BeforeTokenRequest'
+      responses:
+        '200':
+          description: The decision of the extension.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BeforeTokenResponse'
+components:
+  securitySchemes:
+    webhookSignature:
+      type: apiKey
+      in: header
+      name: webhook-signature
+      description: The Standard Webhooks signature. Do a check of it with the secret before you use the body.
+  parameters:
+    WebhookId:
+      name: webhook-id
+      in: header
+      required: true
+      description: A unique ID of the request.
+      schema:
+        type: string
+    WebhookTimestamp:
+      name: webhook-timestamp
+      in: header
+      required: true
+      description: The time of the request, in seconds from the Unix epoch.
+      schema:
+        type: string
+    WebhookSignature:
+      name: webhook-signature
+      in: header
+      required: true
+      description: '`v1,` and the Base64 HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}`.'
+      schema:
+        type: string
+  schemas:
+    HookEnvelope:
+      type: object
+      required: [hook, tenant_id, request_id, time]
+      properties:
+        hook:
+          type: string
+          enum: [before_registration, after_registration, before_token]
+        tenant_id:
+          type: string
+          example: ten_01JF6P
+        request_id:
+          type: string
+        time:
+          type: string
+          format: date-time
+    HookContext:
+      type: object
+      properties:
+        flow_id:
+          type: [string, 'null']
+        flow_type:
+          type: [string, 'null']
+        client_id:
+          type: [string, 'null']
+        ip_address:
+          type: [string, 'null']
+        user_agent:
+          type: [string, 'null']
+    BeforeRegistrationRequest:
+      allOf:
+        - $ref: '#/components/schemas/HookEnvelope'
+        - type: object
+          required: [traits, schema_id, context]
+          properties:
+            traits:
+              type: object
+              additionalProperties: true
+            schema_id:
+              type: string
+            context:
+              $ref: '#/components/schemas/HookContext'
+    BeforeRegistrationResponse:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [allow, deny]
+        traits:
+          type: object
+          additionalProperties: true
+          description: '`allow` only. If given, these traits replace the traits.'
+        message:
+          type: object
+          description: '`deny` only. The message for the person.'
+          required: [key]
+          properties:
+            key:
+              type: string
+              example: error.registration_denied
+            text:
+              type: string
+    AfterRegistrationRequest:
+      allOf:
+        - $ref: '#/components/schemas/HookEnvelope'
+        - type: object
+          required: [identity, context]
+          properties:
+            identity:
+              type: object
+              required: [id, traits]
+              properties:
+                id:
+                  type: string
+                  example: idn_01JF6T
+                traits:
+                  type: object
+                  additionalProperties: true
+            context:
+              $ref: '#/components/schemas/HookContext'
+    BeforeTokenRequest:
+      allOf:
+        - $ref: '#/components/schemas/HookEnvelope'
+        - type: object
+          required: [grant_type, client_id, scopes, claims]
+          properties:
+            grant_type:
+              type: string
+              enum: [authorization_code, refresh_token, client_credentials]
+            client_id:
+              type: string
+            subject:
+              type: [string, 'null']
+              description: The identity ID. `null` for `client_credentials`.
+            session_id:
+              type: [string, 'null']
+            scopes:
+              type: array
+              items:
+                type: string
+            claims:
+              type: object
+              description: The claims of the access token that OathId will sign.
+              additionalProperties: true
+    BeforeTokenResponse:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [allow, deny]
+        access_token_claims:
+          type: object
+          description: '`allow` only. Claims to add to the access token.'
+          additionalProperties: true
+        id_token_claims:
+          type: object
+          description: '`allow` only. Claims to add to the ID token.'
+          additionalProperties: true
+        message:
+          type: object
+          description: '`deny` only. OathId returns the OAuth error `access_denied` with this text.'
+          required: [key]
+          properties:
+            key:
+              type: string
+            text:
+              type: string
