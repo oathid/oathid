@@ -1,4 +1,4 @@
-// Command oathid is the OathId identity server.
+// Command oathid is the OathID identity server.
 package main
 
 import (
@@ -10,9 +10,11 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/oathid/oathid/internal/config"
 	"github.com/oathid/oathid/internal/server"
+	"github.com/oathid/oathid/internal/telemetry"
 )
 
 // The build sets these variables with -ldflags, for example
@@ -23,7 +25,7 @@ var (
 	date    = "unknown"
 )
 
-const usage = `oathid is the OathId identity server.
+const usage = `oathid is the OathID identity server.
 
 Usage:
   oathid serve [--role=all|api|worker] [--seed-dev]   Run the server.
@@ -39,6 +41,15 @@ Environment:
   OATHID_PUBLIC_ADDR      Address of the public listener (default :8080)
   OATHID_ADMIN_ADDR       Address of the admin listener (default :8081)
   OATHID_DEV_ADMIN_KEY    Dev only: a fixed admin API key (oak_...)
+  OATHID_LOG_LEVEL        debug, info, warn or error (default info)
+
+Telemetry (serve and dev):
+  The admin listener serves Prometheus metrics at /metrics.
+  OTEL_EXPORTER_OTLP_ENDPOINT         Send traces with OTLP over HTTP to this URL
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT  The same, for traces only
+  OTEL_SERVICE_NAME                   Service name of the traces (default oathid)
+  OTEL_RESOURCE_ATTRIBUTES            More resource attributes, key=value,...
+  OTEL_TRACES_SAMPLER                 Sampler, for example parentbased_traceidratio
 `
 
 func main() {
@@ -72,11 +83,11 @@ func run(args []string) error {
 			return fmt.Errorf("unknown role %q: use all, api or worker", *role)
 		}
 		cfg.Role, cfg.SeedDev = *role, *seed
-		return server.Run(ctx, cfg, version)
+		return serve(ctx, cfg)
 	case "dev":
 		cfg.Role, cfg.SeedDev, cfg.Dev = config.RoleAll, true, true
-		slog.Warn("dev role: do not use it in production")
-		return server.Run(ctx, cfg, version)
+		slog.WarnContext(ctx, "dev role: do not use it in production")
+		return serve(ctx, cfg)
 	case "migrate":
 		if len(args) < 2 || args[1] != "up" {
 			return errors.New("usage: oathid migrate up")
@@ -107,4 +118,20 @@ func run(args []string) error {
 		fmt.Print(usage)
 		return fmt.Errorf("unknown command %q", args[0])
 	}
+}
+
+// serve starts the telemetry, runs the server until ctx ends and then stops the
+// telemetry.
+func serve(ctx context.Context, cfg config.Config) error {
+	shutdown, err := telemetry.Setup(ctx, version)
+	if err != nil {
+		return fmt.Errorf("telemetry: %w", err)
+	}
+	err = server.Run(ctx, cfg, server.BuildInfo{Version: version, Commit: commit, Date: date})
+	stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if serr := shutdown(stop); serr != nil {
+		slog.WarnContext(ctx, "telemetry shutdown", "err", serr)
+	}
+	return err
 }

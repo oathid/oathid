@@ -3,7 +3,6 @@ package httpx
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,53 +11,121 @@ import (
 	"net"
 	"net/http"
 	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type ctxKey int
 
 const traceKey ctxKey = 1
 
-// TraceID returns the trace ID of the request context.
+// TraceID returns the trace ID of the request context: the trace ID of the
+// OpenTelemetry span context, else the trace ID that WithTraceID set.
 func TraceID(ctx context.Context) string {
+	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+		return sc.TraceID().String()
+	}
 	v, _ := ctx.Value(traceKey).(string)
 	return v
 }
 
-// WithTraceID returns a context with the trace ID.
+// WithTraceID returns a context with the trace ID. TraceID uses it only if the
+// context has no valid span context.
 func WithTraceID(ctx context.Context, traceID string) context.Context {
 	return context.WithValue(ctx, traceKey, traceID)
 }
 
-// Trace accepts the W3C traceparent header, or makes a new trace ID. It returns the
-// traceparent header in the response.
+// tracePropagator reads the W3C traceparent header of a request. Trace does not
+// read the baggage header: a client of the public listener must not put values
+// into the context that OathID sends to hooks and webhooks.
+var tracePropagator = propagation.TraceContext{}
+
+// Trace starts a server span for each request. It accepts the W3C traceparent
+// header of the request as the parent. The span name is the method and the chi
+// route pattern. The response has the traceparent header of the span, thus the
+// response header, the trace_id of a problem and the trace_id of the logs agree.
+// Without an SDK tracer provider, Trace keeps the trace ID of the request (or makes
+// a new trace ID) and makes a new span ID.
 func Trace(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		traceID, parent := parseTraceparent(r.Header.Get("traceparent"))
-		if traceID == "" {
-			traceID = randHex(16)
+		parent := tracePropagator.Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+		remote := trace.SpanContextFromContext(parent)
+		ctx, span := otel.Tracer(tracerName).Start(parent, r.Method,
+			trace.WithSpanKind(trace.SpanKindServer),
+			trace.WithAttributes(attribute.String("http.request.method", r.Method)))
+		defer span.End()
+		sc := span.SpanContext()
+		if !sc.IsValid() || (remote.IsValid() && sc.SpanID() == remote.SpanID()) {
+			// No SDK: the span is not recording and has no own IDs.
+			sc = localSpanContext(remote)
+			ctx = trace.ContextWithSpanContext(ctx, sc)
 		}
-		_ = parent
-		w.Header().Set("traceparent", "00-"+traceID+"-"+randHex(8)+"-01")
-		next.ServeHTTP(w, r.WithContext(WithTraceID(r.Context(), traceID)))
+		w.Header().Set("traceparent", "00-"+sc.TraceID().String()+"-"+sc.SpanID().String()+"-"+sc.TraceFlags().String())
+		sw := &traceStatusWriter{ResponseWriter: w}
+		r = r.WithContext(ctx)
+		next.ServeHTTP(sw, r)
+		if rc := chi.RouteContext(r.Context()); rc != nil && rc.RoutePattern() != "" {
+			span.SetName(r.Method + " " + rc.RoutePattern())
+			span.SetAttributes(attribute.String("http.route", rc.RoutePattern()))
+		}
+		status := sw.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		span.SetAttributes(attribute.Int("http.response.status_code", status))
+		if status >= 500 {
+			span.SetStatus(codes.Error, http.StatusText(status))
+		}
 	})
 }
 
-func parseTraceparent(v string) (traceID, parentID string) {
-	parts := strings.Split(strings.TrimSpace(v), "-")
-	if len(parts) != 4 || len(parts[1]) != 32 || len(parts[2]) != 16 {
-		return "", ""
+const tracerName = "github.com/oathid/oathid/internal/httpx"
+
+// localSpanContext returns a span context with a new span ID. It keeps the trace
+// ID and the flags of the remote span context if it is valid.
+func localSpanContext(remote trace.SpanContext) trace.SpanContext {
+	cfg := trace.SpanContextConfig{TraceFlags: trace.FlagsSampled}
+	if remote.IsValid() {
+		cfg.TraceID = remote.TraceID()
+		cfg.TraceFlags = remote.TraceFlags()
+	} else {
+		_, _ = rand.Read(cfg.TraceID[:])
 	}
-	if _, err := hex.DecodeString(parts[1]); err != nil || parts[1] == strings.Repeat("0", 32) {
-		return "", ""
+	for !cfg.SpanID.IsValid() {
+		_, _ = rand.Read(cfg.SpanID[:])
 	}
-	return parts[1], parts[2]
+	for !cfg.TraceID.IsValid() {
+		_, _ = rand.Read(cfg.TraceID[:])
+	}
+	return trace.NewSpanContext(cfg)
 }
 
-func randHex(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
+// traceStatusWriter keeps the status of the response for the span.
+type traceStatusWriter struct {
+	http.ResponseWriter
+	status int
 }
+
+func (w *traceStatusWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *traceStatusWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *traceStatusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // Recover changes a panic into an internal_error problem.
 func Recover(next http.Handler) http.Handler {

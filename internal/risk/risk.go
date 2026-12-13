@@ -9,6 +9,7 @@ import (
 	"github.com/oathid/oathid/internal/audit"
 	"github.com/oathid/oathid/internal/events"
 	"github.com/oathid/oathid/internal/store"
+	"github.com/oathid/oathid/internal/telemetry"
 )
 
 // The actions.
@@ -176,11 +177,15 @@ func (e *Engine) record(ctx context.Context, q *store.Q, tenantID string, in Inp
 	}); err != nil {
 		return err
 	}
-	return events.Emit(ctx, q, tenantID, events.RiskDecision, in.IdentityID, map[string]any{
+	if err := events.Emit(ctx, q, tenantID, events.RiskDecision, in.IdentityID, map[string]any{
 		"action": d.Action, "cause_codes": d.CauseCodes, "operation": op,
 		"flow_id": nilIfEmpty(in.FlowID), "identity_id": nilIfEmpty(in.IdentityID),
 		"session_id": nilIfEmpty(in.SessionID), "ip_address": nilIfEmpty(in.IP), "locked_until": lockedUntil,
-	})
+	}); err != nil {
+		return err
+	}
+	telemetry.RiskDecision(d.Action, d.CauseCodes)
+	return nil
 }
 
 func nilIfEmpty(s string) any {

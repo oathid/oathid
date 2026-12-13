@@ -13,6 +13,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/oathid/oathid/migrations"
 )
@@ -50,6 +54,7 @@ func Open(ctx context.Context, url string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse database URL: %w", err)
 	}
+	cfg.ConnConfig.Tracer = queryTracer{}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect to the database: %w", err)
@@ -124,6 +129,51 @@ func (s *Store) Migrate(ctx context.Context) ([]string, error) {
 		applied = append(applied, version)
 	}
 	return applied, nil
+}
+
+// maxSQLAttr is the maximum length of the SQL text in a span.
+const maxSQLAttr = 2048
+
+// queryTracer makes a db.query span for each query that runs in a traced
+// operation: a request or an outbox job. A query without a parent span (for
+// example the poll of the outbox worker) gets no span. The span has the SQL text
+// without the arguments. It never has the argument values.
+type queryTracer struct{}
+
+const dbTracerName = "github.com/oathid/oathid/internal/store"
+
+func (queryTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if !trace.SpanContextFromContext(ctx).IsValid() {
+		return ctx
+	}
+	sql := data.SQL
+	if len(sql) > maxSQLAttr {
+		sql = sql[:maxSQLAttr]
+	}
+	ctx, span := otel.Tracer(dbTracerName).Start(ctx, "db.query",
+		trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(attribute.String("db.system", "postgresql"), attribute.String("db.query.text", sql)))
+	return context.WithValue(ctx, querySpanKey{}, span)
+}
+
+// querySpanKey holds the db.query span of TraceQueryStart. TraceQueryEnd ends
+// only this span, never the parent span.
+type querySpanKey struct{}
+
+func (queryTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	span, ok := ctx.Value(querySpanKey{}).(trace.Span)
+	if !ok {
+		return
+	}
+	if data.Err != nil && !errors.Is(data.Err, pgx.ErrNoRows) {
+		var pgErr *pgconn.PgError
+		if errors.As(data.Err, &pgErr) {
+			// The SQLSTATE code only: the message of the error can contain values.
+			span.SetAttributes(attribute.String("db.response.status_code", pgErr.Code))
+		}
+		span.SetStatus(codes.Error, "query failed")
+	}
+	span.End()
 }
 
 // mapErr changes pgx errors into store errors.

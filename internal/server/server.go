@@ -1,4 +1,4 @@
-// Package server connects the modules of OathId and runs the listeners and the
+// Package server connects the modules of OathID and runs the listeners and the
 // worker.
 package server
 
@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/oathid/oathid/internal/admin"
@@ -27,10 +28,13 @@ import (
 	"github.com/oathid/oathid/internal/risk"
 	"github.com/oathid/oathid/internal/session"
 	"github.com/oathid/oathid/internal/store"
+	"github.com/oathid/oathid/internal/telemetry"
 	"github.com/oathid/oathid/internal/tenant"
 )
 
-// SetupLogging sets JSON logs on stderr with the level.
+// SetupLogging sets JSON logs on stderr with the level. The logs have the trace,
+// span and tenant IDs of the context, and the handler redacts personal data and
+// secrets (see telemetry.NewLogHandler).
 func SetupLogging(level string) {
 	var l slog.Level
 	switch strings.ToLower(level) {
@@ -43,7 +47,7 @@ func SetupLogging(level string) {
 	default:
 		l = slog.LevelInfo
 	}
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: l})))
+	slog.SetDefault(slog.New(telemetry.NewLogHandler(os.Stderr, l)))
 }
 
 // App holds the connected modules.
@@ -59,7 +63,15 @@ type App struct {
 	OIDC     *oidc.Provider
 	Admin    *admin.API
 	Worker   *events.Worker
+	// Build is the build information of the oathid_build_info metric.
+	Build telemetry.BuildInfo
+	// metrics has the collectors that read the store.
+	metrics *prometheus.Registry
 }
+
+// BuildInfo identifies the binary: the values of main.version, main.commit and
+// main.date.
+type BuildInfo = telemetry.BuildInfo
 
 // New connects the modules. The store must be open and migrated.
 func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
@@ -67,7 +79,8 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	if cfg.SeedDev || cfg.Dev {
 		fallback = tenant.DevSlug
 	}
-	a := &App{Cfg: cfg, Store: s, Keys: km}
+	a := &App{Cfg: cfg, Store: s, Keys: km, Build: BuildInfo{Version: "dev", Commit: "none", Date: "unknown"}}
+	a.metrics = telemetry.NewRegistry(s, func() telemetry.BuildInfo { return a.Build })
 	a.Tenants = tenant.NewResolver(s, fallback)
 	a.Sessions = session.New(s)
 	a.Risk = risk.New(s)
@@ -101,8 +114,9 @@ func (a *App) PublicHandler() http.Handler {
 func (a *App) publicRouter() chi.Router {
 	r := chi.NewRouter()
 	// The tenant and CORS middlewares run at the root, thus a CORS preflight request
-	// gets its answer also for a path that has no OPTIONS route.
-	r.Use(httpx.Recover, httpx.Trace, metricsMiddleware("public"), a.tenantUnlessHealth, a.Tenants.CORS)
+	// gets its answer also for a path that has no OPTIONS route. Trace runs before
+	// Recover, thus the problem of a panic has the trace ID.
+	r.Use(httpx.Trace, httpx.Recover, metricsMiddleware("public"), a.tenantUnlessHealth, a.Tenants.CORS)
 	r.NotFound(httpx.NotFound)
 	r.MethodNotAllowed(httpx.MethodNotAllowed)
 	a.healthRoutes(r)
@@ -128,11 +142,16 @@ func (a *App) AdminHandler() http.Handler { return a.adminRouter() }
 
 func (a *App) adminRouter() chi.Router {
 	r := chi.NewRouter()
-	r.Use(httpx.Recover, httpx.Trace, metricsMiddleware("admin"))
+	r.Use(httpx.Trace, httpx.Recover, metricsMiddleware("admin"))
 	r.NotFound(httpx.NotFound)
 	r.MethodNotAllowed(httpx.MethodNotAllowed)
 	a.healthRoutes(r)
-	r.Handle("/metrics", promhttp.Handler())
+	// The default registry has the counters and the Go and process collectors. The
+	// registry of the app has the collectors that read the store.
+	r.Handle("/metrics", promhttp.HandlerFor(prometheus.Gatherers{prometheus.DefaultGatherer, a.metrics}, promhttp.HandlerOpts{
+		// A failed collector does not stop the other metrics.
+		ErrorHandling: promhttp.ContinueOnError,
+	}))
 	r.Route("/admin/v1", func(r chi.Router) { a.Admin.Routes(r) })
 	return r
 }
@@ -195,7 +214,7 @@ func open(ctx context.Context, cfg config.Config) (*store.Store, *keys.Manager, 
 		if lastErr = s.Ping(ctx); lastErr == nil {
 			break
 		}
-		slog.Info("waiting for the database", "err", lastErr)
+		slog.InfoContext(ctx, "the database is not ready: wait", "err", lastErr)
 		select {
 		case <-ctx.Done():
 			s.Close()
@@ -224,7 +243,7 @@ func MigrateUp(ctx context.Context, cfg config.Config) error {
 	defer s.Close()
 	applied, err := s.Migrate(ctx)
 	for _, v := range applied {
-		slog.Info("migration applied", "version", v)
+		slog.InfoContext(ctx, "migration applied", "version", v)
 	}
 	return err
 }
@@ -255,7 +274,7 @@ func Bootstrap(ctx context.Context, cfg config.Config, name string) (string, err
 }
 
 // Run runs the process until ctx ends.
-func Run(ctx context.Context, cfg config.Config, version string) error {
+func Run(ctx context.Context, cfg config.Config, build BuildInfo) error {
 	s, km, err := open(ctx, cfg)
 	if err != nil {
 		return err
@@ -266,19 +285,20 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	for _, v := range applied {
-		slog.Info("migration applied", "version", v)
+		slog.InfoContext(ctx, "migration applied", "version", v)
 	}
 	if cfg.SeedDev || cfg.Dev {
 		if err := tenant.SeedDev(ctx, s, km, cfg.DevAdminKey); err != nil {
 			return err
 		}
-		slog.Info("dev seed ready", "tenant", tenant.DevSlug, "issuer", tenant.DevIssuer, "client_id", tenant.DevClientID)
+		slog.InfoContext(ctx, "dev seed ready", "tenant", tenant.DevSlug, "issuer", tenant.DevIssuer, "client_id", tenant.DevClientID)
 	}
 	app, err := New(cfg, s, km)
 	if err != nil {
 		return err
 	}
-	slog.Info("oathid starting", "version", version, "role", cfg.Role)
+	app.Build = build
+	slog.InfoContext(ctx, "OathID starting", "version", build.Version, "commit", build.Commit, "role", cfg.Role)
 
 	errc := make(chan error, 3)
 	var servers []*http.Server
@@ -291,7 +311,7 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 			servers = append(servers, srv)
 			name := l.name
 			go func() {
-				slog.Info("listener started", "listener", name, "addr", srv.Addr)
+				slog.InfoContext(ctx, "listener started", "listener", name, "addr", srv.Addr)
 				if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					errc <- fmt.Errorf("%s listener: %w", name, err)
 				}
@@ -315,7 +335,7 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 	for _, srv := range servers {
 		_ = srv.Shutdown(shutdown)
 	}
-	slog.Info("oathid stopped")
+	slog.InfoContext(ctx, "OathID stopped")
 	return err
 }
 
@@ -332,16 +352,16 @@ func (a *App) cleanup(ctx context.Context) {
 		q := a.Store.Q()
 		ids, err := q.ListTenantIDs(ctx)
 		if err != nil {
-			slog.Warn("cleanup", "err", err)
+			slog.WarnContext(ctx, "cleanup", "err", err)
 			continue
 		}
 		for _, tid := range ids {
 			if err := q.DeleteExpired(ctx, tid, now); err != nil {
-				slog.Warn("cleanup", "tenant", tid, "err", err)
+				slog.WarnContext(ctx, "cleanup", "tenant", tid, "err", err)
 			}
 		}
 		if err := q.DeleteExpiredIdempotency(ctx, now); err != nil {
-			slog.Warn("cleanup", "err", err)
+			slog.WarnContext(ctx, "cleanup", "err", err)
 		}
 	}
 }

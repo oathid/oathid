@@ -18,9 +18,15 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/oathid/oathid/internal/hooks"
 	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/store"
+	"github.com/oathid/oathid/internal/telemetry"
 )
 
 // WorkerConfig is the configuration of the outbox worker.
@@ -64,13 +70,13 @@ func NewWorker(cfg WorkerConfig) *Worker {
 // Run delivers outbox entries until ctx ends.
 func (w *Worker) Run(ctx context.Context) error {
 	if w.cfg.SMTPURL == "" && !w.cfg.Console {
-		slog.Warn("OATHID_SMTP_URL is not set: emails stay in the outbox")
+		slog.WarnContext(ctx, "OATHID_SMTP_URL is not set: emails stay in the outbox")
 	}
 	t := time.NewTicker(w.cfg.Interval)
 	defer t.Stop()
 	for {
 		if _, err := w.RunOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			slog.Warn("outbox worker", "err", err)
+			slog.WarnContext(ctx, "outbox worker", "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -100,18 +106,7 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 					continue
 				}
 				done++
-				derr := w.deliver(ctx, q, e)
-				if derr == nil {
-					if err := q.MarkOutboxDelivered(ctx, tid, e.ID, time.Now().UTC()); err != nil {
-						return err
-					}
-					continue
-				}
-				attempts := e.Attempts + 1
-				failed := attempts >= MaxAttempts
-				next := time.Now().UTC().Add(backoff(attempts))
-				slog.Warn("outbox delivery failed", "tenant", tid, "entry", e.ID, "kind", e.Kind, "attempt", attempts, "err", derr)
-				if err := q.MarkOutboxRetry(ctx, tid, e.ID, truncate(derr.Error(), 500), next, failed); err != nil {
+				if err := w.attempt(ctx, q, e); err != nil {
 					return err
 				}
 			}
@@ -123,6 +118,37 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 		n += done
 	}
 	return n, nil
+}
+
+const tracerName = "github.com/oathid/oathid/internal/events"
+
+// attempt delivers one entry in an outbox.deliver span and records the result. It
+// returns an error only if the store cannot record the result.
+func (w *Worker) attempt(ctx context.Context, q *store.Q, e *store.OutboxEntry) error {
+	ctx, span := otel.Tracer(tracerName).Start(ctx, "outbox.deliver",
+		trace.WithSpanKind(trace.SpanKindConsumer),
+		trace.WithAttributes(
+			attribute.String("oathid.outbox.kind", e.Kind),
+			attribute.String("oathid.tenant_id", e.TenantID),
+			attribute.String("oathid.outbox.entry_id", e.ID),
+		))
+	defer span.End()
+	derr := w.deliver(ctx, q, e)
+	if derr == nil {
+		if err := q.MarkOutboxDelivered(ctx, e.TenantID, e.ID, time.Now().UTC()); err != nil {
+			span.SetStatus(codes.Error, "record the delivery")
+			return err
+		}
+		telemetry.OutboxDelivered(e.Kind)
+		return nil
+	}
+	telemetry.OutboxFailed(e.Kind)
+	span.SetStatus(codes.Error, "delivery failed")
+	attempts := e.Attempts + 1
+	failed := attempts >= MaxAttempts
+	next := time.Now().UTC().Add(backoff(attempts))
+	slog.WarnContext(ctx, "outbox delivery failed", "tenant", e.TenantID, "entry", e.ID, "kind", e.Kind, "attempt", attempts, "err", derr)
+	return q.MarkOutboxRetry(ctx, e.TenantID, e.ID, truncate(derr.Error(), 500), next, failed)
 }
 
 // skip tells if the worker leaves the entry in the outbox: an email without a sender.
@@ -204,7 +230,7 @@ func (w *Worker) deliverWebhook(ctx context.Context, q *store.Q, e *store.Outbox
 		return err
 	}
 	req.Header.Set("Content-Type", "application/cloudevents+json")
-	req.Header.Set("User-Agent", "OathId-Webhooks/0.1")
+	req.Header.Set("User-Agent", "OathID-Webhooks/0.1")
 	req.Header.Set("webhook-id", p.Event.ID)
 	req.Header.Set("webhook-timestamp", strconv.FormatInt(ts, 10))
 	req.Header.Set("webhook-signature", sig)
@@ -239,7 +265,7 @@ func SendSMTP(ctx context.Context, rawURL string, m Email) error {
 	addr := net.JoinHostPort(host, port)
 	from := m.From
 	if from == "" {
-		from = "OathId <no-reply@localhost>"
+		from = "OathID <no-reply@localhost>"
 	}
 	fromAddr := from
 	if i := strings.LastIndex(from, "<"); i >= 0 {

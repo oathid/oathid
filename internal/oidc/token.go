@@ -19,6 +19,7 @@ import (
 	"github.com/oathid/oathid/internal/risk"
 	"github.com/oathid/oathid/internal/session"
 	"github.com/oathid/oathid/internal/store"
+	"github.com/oathid/oathid/internal/telemetry"
 )
 
 // grant holds the values of one token issue.
@@ -96,6 +97,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeNoStore(w, http.StatusOK, resp)
+	telemetry.TokenIssued(string(gt))
 }
 
 // codeGrant exchanges an authorization code. The code is valid one time only: the

@@ -1,8 +1,10 @@
 package server
 
 import (
+	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -20,6 +22,10 @@ var (
 		Help:    "The duration of HTTP requests, by listener and route.",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"listener", "route"})
+	httpErrors = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "oathid_http_errors_total",
+		Help: "The number of HTTP responses with a status of 400 or more, by listener, route and status.",
+	}, []string{"listener", "route", "status"})
 )
 
 type statusWriter struct {
@@ -56,8 +62,22 @@ func metricsMiddleware(listener string) func(http.Handler) http.Handler {
 			if sw.status == 0 {
 				sw.status = http.StatusOK
 			}
-			httpRequests.WithLabelValues(listener, route, strconv.Itoa(sw.status)).Inc()
-			httpDuration.WithLabelValues(listener, route).Observe(time.Since(start).Seconds())
+			status := strconv.Itoa(sw.status)
+			d := time.Since(start)
+			httpRequests.WithLabelValues(listener, route, status).Inc()
+			httpDuration.WithLabelValues(listener, route).Observe(d.Seconds())
+			if sw.status >= 400 {
+				httpErrors.WithLabelValues(listener, route, status).Inc()
+			}
+			// The request log has the route pattern, not the path and not the query:
+			// a query can contain a code or a token.
+			level := slog.LevelInfo
+			if route == "/metrics" || strings.HasPrefix(route, "/health/") {
+				level = slog.LevelDebug
+			}
+			slog.LogAttrs(r.Context(), level, "http request",
+				slog.String("listener", listener), slog.String("method", r.Method), slog.String("route", route),
+				slog.Int("status", sw.status), slog.Float64("duration_ms", float64(d.Microseconds())/1000))
 		})
 	}
 }
