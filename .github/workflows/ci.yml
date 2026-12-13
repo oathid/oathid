@@ -59,6 +59,24 @@ jobs:
   go:
     name: Go build, vet and test
     runs-on: ubuntu-24.04
+    # The integration tests of the store use this database. Without
+    # OATHID_TEST_DATABASE_URL, they skip.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: oathid
+          POSTGRES_PASSWORD: oathid-test-only
+          POSTGRES_DB: oathid_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U oathid -d oathid_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      OATHID_TEST_DATABASE_URL: postgres://oathid:oathid-test-only@localhost:5432/oathid_test?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
