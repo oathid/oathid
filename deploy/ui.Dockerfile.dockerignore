@@ -1,7 +1,0 @@
-# The proxy image needs only the UI workspace and the Caddyfile.
-**
-!ui/
-!deploy/Caddyfile
-**/node_modules/
-**/dist/
-**/.turbo/

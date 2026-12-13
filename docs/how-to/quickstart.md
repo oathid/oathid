@@ -9,7 +9,7 @@ The stack is for development only. It uses public secrets and plain HTTP on
 
 ## Prerequisites
 
-- Git
+- Git, with access to the repositories `oathid/oathid` and `oathid/sdk-node`
 - Docker Engine 24 or a newer version, with Docker Compose 2.24 or a newer version.
   Docker Desktop also has these tools.
 - A browser with passkey support: a recent version of Chrome, Edge, Firefox or Safari
@@ -17,13 +17,23 @@ The stack is for development only. It uses public secrets and plain HTTP on
 
 ## 1. Get the source
 
+The server is in `oathid/oathid`. The UIs and the sample app are in
+`oathid/sdk-node`. Clone the two repositories side by side, in the same folder:
+
 ```bash
 git clone https://github.com/oathid/oathid.git
 ```
 
 ```bash
+git clone https://github.com/oathid/sdk-node.git
+```
+
+```bash
 cd oathid
 ```
+
+If `sdk-node` is in a different folder, set `OATHID_SDK_NODE_DIR` to its path before
+step 2.
 
 ## 2. Start the stack
 
@@ -31,7 +41,8 @@ cd oathid
 docker compose -f deploy/compose.yaml up --build
 ```
 
-This command builds the images and starts these services:
+This command builds the server image from `oathid` and the images of the UIs and the
+sample app from `sdk-node`. Then it starts these services:
 
 | Service | Function | URL |
 |---|---|---|
@@ -105,7 +116,8 @@ docker compose -f deploy/compose.yaml down --volumes
 
 ## How the sample app signs in
 
-The sample app is in [`examples/sample-web`](../../examples/sample-web). It uses only
+The sample app is in `examples/sample-web` of the repository `oathid/sdk-node`. It uses
+only
 [oidc-client-ts](https://github.com/authts/oidc-client-ts) and the standard OpenID
 Connect endpoints. It does not use an OathId SDK.
 
@@ -127,5 +139,5 @@ Connect endpoints. It does not use an OathId SDK.
 
 ## Next steps
 
-- [Run the end-to-end tests](run-the-e2e-tests.md)
+- The end-to-end gates: `test/e2e/README.md` in the repository `oathid/sdk-node`
 - The API contract: the OpenAPI documents in [`api/openapi/`](../../api/openapi)

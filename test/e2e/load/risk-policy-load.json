@@ -1,7 +1,0 @@
-{
-  "ip_velocity": { "window_seconds": 60, "delay_threshold": 1000000, "block_threshold": 1000000 },
-  "identifier_velocity": { "window_seconds": 60, "delay_threshold": 1000000, "block_threshold": 1000000 },
-  "ip_identifiers": { "window_seconds": 60, "delay_threshold": 1000000, "block_threshold": 1000000 },
-  "code_guessing": { "max_failures": 5, "lock_seconds": 900 },
-  "delay_ms": 0
-}
