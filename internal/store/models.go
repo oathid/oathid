@@ -27,6 +27,8 @@ type TenantSettings struct {
 	FlowTTLSeconds         int          `json:"flow_ttl_seconds,omitempty"`
 	CodeTTLSeconds         int          `json:"code_ttl_seconds,omitempty"`
 	EmailFrom              string       `json:"email_from,omitempty"`
+	DefaultLocale          string       `json:"default_locale,omitempty"`
+	Locales                []string     `json:"locales,omitempty"`
 	WebAuthn               WebAuthnConf `json:"webauthn"`
 	Hooks                  HookSettings `json:"hooks"`
 }

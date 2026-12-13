@@ -439,6 +439,15 @@ components:
           type: string
           format: uri
           description: Browser mode. The URL for the `redirect_to` of the result. Its origin must be an allowed origin or a redirect URI of the client.
+        locale:
+          type: string
+          maxLength: 35
+          description: |
+            Optional. The preferred locale of the person (BCP 47), for example `fr-CA`.
+            The server selects the locale of the flow in this sequence: the OIDC
+            parameter `ui_locales` (flows from the authorize endpoint), this field, the
+            `Accept-Language` header, the default locale of the tenant.
+          example: fr-CA
         code_challenge:
           type: string
           description: Native mode only, and then it is required. The PKCE challenge.
@@ -461,7 +470,7 @@ components:
           description: Native mode. If the app sends it, the token request must send the same value.
     Flow:
       type: object
-      required: [id, type, mode, state, expires_at, step, result]
+      required: [id, type, mode, state, locale, expires_at, step, result]
       properties:
         id:
           type: string
@@ -477,6 +486,13 @@ components:
           type: string
         return_to:
           type: [string, 'null']
+        locale:
+          type: string
+          description: |
+            The locale of the flow (BCP 47). The UI uses it for `lang`, `dir` and the
+            translation files. The emails of the flow use it, with English as the
+            fallback.
+          example: fr-CA
         issued_at:
           type: string
           format: date-time
@@ -504,6 +520,7 @@ components:
         state: active
         client_id: cli_sample
         return_to: null
+        locale: en
         expires_at: '2026-12-13T19:35:00Z'
         csrf_token: c2VjcmV0
         step:

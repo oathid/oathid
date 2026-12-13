@@ -1250,6 +1250,18 @@ components:
         email_from:
           type: string
           default: OathId <no-reply@localhost>
+        default_locale:
+          type: string
+          maxLength: 35
+          default: en
+          description: The locale (BCP 47) of a flow when the request gives no locale that OathId supports.
+        locales:
+          type: array
+          items:
+            type: string
+          default: [en, fr, de]
+          description: The locales (BCP 47) that the flows of the tenant can select. The default is each locale that has email templates.
+          example: [en, fr, de]
         webauthn:
           type: object
           properties:
