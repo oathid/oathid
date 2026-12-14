@@ -383,7 +383,10 @@ paths:
         - name: identifier
           in: query
           required: false
-          description: Only the identity with this identifier. OathID normalizes the value first.
+          description: |
+            Each identity with this identifier. OathID normalizes the value first. Two
+            identities can have the same unverified email address (see
+            `trust_email_verified` of a connection).
           schema:
             type: string
       responses:
@@ -2053,7 +2056,9 @@ components:
             from the full number, because a calling code can have more than one
             region (`+1`). A phone number of a different region gets the node message
             `error.phone_country`. While the list is empty, a flow definition cannot
-            have the method `sms_code`.
+            have the method `sms_code`. While a flow definition of the tenant has the
+            method `sms_code`, an empty list gets `400` with the problem
+            `validation_failed`.
           example: [GB, FR]
         hooks:
           $ref: '#/components/schemas/HookSettings'
@@ -2473,7 +2478,7 @@ components:
       description: |
         One line of the NDJSON body of an identity import: one identity. The identity
         schema validates the traits.
-      required: [traits, identifiers, credentials]
+      required: [traits, identifiers]
       properties:
         traits:
           type: object
@@ -2497,6 +2502,7 @@ components:
                 type: boolean
         credentials:
           type: array
+          description: Optional. The password of the identity.
           items:
             type: object
             required: [type, hash]
@@ -2506,10 +2512,11 @@ components:
                 enum: [password]
               hash:
                 type: string
-                pattern: '^\$(argon2id|pbkdf2-sha256|scrypt|2b)\$'
+                pattern: '^\$(argon2id|pbkdf2-sha256|scrypt|2a|2b|2y)\$'
                 description: |
                   A password hash in the PHC string format or the bcrypt format: it
-                  starts with `$argon2id$`, `$pbkdf2-sha256$`, `$scrypt$` or `$2b$`.
+                  starts with `$argon2id$`, `$pbkdf2-sha256$`, `$scrypt$`, `$2a$`,
+                  `$2b$` or `$2y$`.
     IdentityImportError:
       type: object
       description: One line with an error. It contains no value from the file.
@@ -2592,6 +2599,12 @@ components:
             `password`: a password hash. `connection`: the link to the account of the
             person at an upstream provider. The secret of a credential never occurs in
             a response.
+        connection_id:
+          type: string
+          description: |
+            The type `connection` only. The ID of the connection. A read does not give
+            the subject of the provider.
+          example: con_01JF7A
         name:
           type: [string, 'null']
         aaguid:
@@ -3163,7 +3176,11 @@ components:
           example: Google
         enabled:
           type: boolean
-          description: A disabled connection gives no `redirect` node and refuses its callback.
+          description: |
+            Each enabled connection occurs in the `sign_in` and `registration` flows of
+            the tenant. No member of a flow definition selects connections. A disabled
+            connection gives no `redirect` node, and its callback gives
+            `error.connection_failed`.
         trust_email_verified:
           type: boolean
           description: |
@@ -3246,7 +3263,9 @@ components:
           description: The metadata document of the identity provider.
         entity_id:
           type: string
-          description: The SAML entity ID of the connection.
+          description: |
+            The entity ID of the identity provider. The entity ID of OathID as the
+            service provider is `saml_metadata_url`.
     ConnectionApple:
       type: object
       description: The preset `apple` only. The values for the client secret JWT.
@@ -3311,6 +3330,7 @@ components:
               description: |
                 The type `saml` only. The URL of the service provider metadata of OathID
                 for the connection: `{issuer}/v1/connections/{connection_id}/saml/metadata`.
+                It is also the entity ID of OathID as the service provider.
             created_at:
               type: string
               format: date-time

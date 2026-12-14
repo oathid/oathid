@@ -103,17 +103,26 @@ webhooks:
       summary: Before a password sign-in with an identifier that is not in the store
       description: |
         OathID calls this hook only for the method `password`, and only when the
-        identifier is not in the store. The risk engine evaluates the attempt before
-        the call. The extension does a check of the password in an earlier store.
+        identifier is not in the store. If the tenant has this hook, an unknown
+        identifier also gets the step `password`. The risk engine evaluates the attempt
+        before the call. The extension does a check of the password in an earlier
+        store.
 
         - `migrate`: OathID makes the identity from `identity`, with an Argon2id hash
           of the password, and the sign-in continues.
-        - `reject`: OathID refuses the sign-in, as for an incorrect password.
-        - `not_found`: OathID refuses the sign-in, as for an unknown identifier.
+        - `reject`: the step message `error.password_invalid`, as for an incorrect
+          password.
+        - `not_found`: with the tenant setting `sign_in_form` = `combined`, the flow
+          continues as a registration (the step `code`, then `password_create`). With
+          `sign_in_form` = `uniform`, the step message `error.password_invalid`.
 
-        The failure policy and the circuit breaker of the hook apply. The request
-        contains a password, thus the URL of the hook must use `https`. No log of
-        OathID contains the request body.
+        Failure policy: `fail_open` gives the result `not_found`. `fail_closed` gives
+        the step message `error.sign_in_unavailable`. The circuit breaker of the hook
+        applies. With `sign_in_form` = `uniform`, the time of the hook call can show
+        that an identifier is not in the store.
+
+        The request contains a password, thus the URL of the hook must use `https`. No
+        log of OathID contains the request body.
       parameters:
         - $ref: '#/components/parameters/WebhookId'
         - $ref: '#/components/parameters/WebhookTimestamp'
@@ -293,7 +302,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/HookEnvelope'
         - type: object
-          required: [identifier, password]
+          required: [identifier, password, context]
           properties:
             identifier:
               type: object
@@ -311,6 +320,8 @@ components:
               description: |
                 The password of the sign-in attempt. Do not keep it, and do not write
                 it to a log.
+            context:
+              $ref: '#/components/schemas/HookContext'
     MigrateCredentialResponse:
       type: object
       required: [action]

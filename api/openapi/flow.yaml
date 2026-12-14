@@ -316,7 +316,9 @@ paths:
 
         Without the flow cookie of the flow, the response is `403` with the problem
         `forbidden`. If the flow has no `redirect` node for the connection, the response
-        is `404` with the problem `not_found`.
+        is `404` with the problem `not_found`. A completed or failed flow gives `409`
+        with the problem `flow_not_active`. An expired flow gives `410` with the problem
+        `flow_expired`.
       security:
         - flowCookie: []
       responses:
@@ -332,6 +334,17 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '409':
+          description: Problem `flow_not_active`. The flow is completed or failed.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '410':
           $ref: '#/components/responses/Problem410'
         '429':
@@ -365,8 +378,9 @@ paths:
         - `sign_in`: `{ui_url}/sign-in?flow={flow_id}`
         - `registration`: `{ui_url}/registration?flow={flow_id}`
 
-        The UI reads the flow and continues with the next step or the result. A failure
-        at the provider or at the callback gives the step message
+        The UI reads the flow and continues with the next step or the result. If the
+        flow completes at the callback, the `303` sets the session cookie. A failure at
+        the provider or at the callback gives the step message
         `error.connection_failed`.
 
         SAML 2.0: OathID refuses a response that does not agree with an AuthnRequest of
@@ -374,7 +388,8 @@ paths:
         It also refuses a response without a signature, an expired assertion and a
         replayed assertion.
 
-        A disabled connection refuses its callback.
+        A disabled connection gives the step message `error.connection_failed` and the
+        `303` to the UI. An unknown connection gives `404` with the problem `not_found`.
       security:
         - flowCookie: []
       parameters:
@@ -395,6 +410,10 @@ paths:
                 type: string
                 format: uri
               example: http://localhost:3000/sign-in?flow=flw_01JF6R
+            Set-Cookie:
+              description: Only if the flow completes at the callback. The session cookie `__Host-oathid_session`.
+              schema:
+                type: string
         '404':
           $ref: '#/components/responses/Problem404'
         default:
@@ -1259,7 +1278,7 @@ components:
           definition has the method. In the `registration` flow, the key of the button
           `method` = `password` is `button.password_register`. In browser mode, the step
           of the `sign_in` and `registration` flows also has one `redirect` node for
-          each connection of the flow. The methods of the flow give the input
+          each enabled connection of the tenant. The methods of the flow give the input
           `identifier`:
           - Email methods only: `input_type` `email`, label `field.identifier`, node
             message `error.identifier_invalid`.
@@ -1281,13 +1300,24 @@ components:
           these step messages: `error.connection_account_exists`,
           `error.connection_traits_missing` or `error.connection_failed`. The last two
           have the context value `name`, the name of the connection.
-        - `password`: after `method` = `password`, for a known identifier. With the
-          tenant setting `sign_in_form` = `uniform`, also for an unknown identifier.
-          Nodes: the hidden input `identifier`, the input `password` (`autocomplete` =
+        - `password`: after `method` = `password`, for a known identifier. An unknown
+          identifier also gets this step with the tenant setting `sign_in_form` =
+          `uniform`, or if the tenant has the hook `migrate_credential`. Nodes: the
+          hidden input `identifier`, the input `password` (`autocomplete` =
           `current-password`), and the buttons `action` = `submit` and `action` =
           `back`. Values `password` (with `action` = `submit`), or `action` = `back`.
           An incorrect password gives the step message `error.password_invalid`. An
           unknown identifier gives the same message.
+
+          For an unknown identifier with the hook `migrate_credential`, the risk engine
+          evaluates the submit, then the hook runs:
+          - `migrate`: OathID makes the identity, and the sign-in continues.
+          - `reject`: the step message `error.password_invalid`.
+          - `not_found`: with `sign_in_form` = `combined`, the flow continues as a
+            registration (the step `code`, then `password_create`). With
+            `sign_in_form` = `uniform`, the step message `error.password_invalid`.
+          - A failure of the hook with `fail_open`: as `not_found`. With
+            `fail_closed`: the step message `error.sign_in_unavailable`.
         - `password_create`: a new password. Nodes: the hidden input `identifier`, the
           input `password` (`autocomplete` = `new-password`, `minlength`, `maxlength`
           and the hint `hint.password_length`), and the button `action` = `submit`.
@@ -1576,7 +1606,7 @@ components:
       description: |
         A link to an upstream provider: social sign-in, OIDC or SAML 2.0. The
         `identifier` step of the `sign_in` and `registration` flows has one `redirect`
-        node for each connection of the flow, in browser mode only. A native flow has
+        node for each enabled connection of the tenant, in browser mode only. A native flow has
         no `redirect` nodes. The UI opens `url` in the same window, as a top-level
         `GET`. The node is not a value of a submit.
       required: [type, name, value, url, provider, label]
