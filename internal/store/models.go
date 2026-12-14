@@ -45,7 +45,24 @@ type TenantSettings struct {
 	// a JSON object. The configuration schema of the module validates it. It holds
 	// no secret value.
 	ModuleConfig map[string]json.RawMessage `json:"module_config,omitempty"`
+	// SignInForm selects the sign-in form (issue #41): SignInFormCombined (the
+	// default, also for an empty value) or SignInFormUniform.
+	SignInForm string `json:"sign_in_form,omitempty"`
 }
+
+// The values of the tenant setting sign_in_form.
+const (
+	// SignInFormCombined is one form for sign-in and registration, with rate limits
+	// against account enumeration.
+	SignInFormCombined = "combined"
+	// SignInFormUniform gives the same responses for a known and an unknown
+	// identifier: the same status, body and time. The sign_in flow does not
+	// register.
+	SignInFormUniform = "uniform"
+)
+
+// UniformSignIn tells if the tenant uses the sign-in form SignInFormUniform.
+func (s TenantSettings) UniformSignIn() bool { return s.SignInForm == SignInFormUniform }
 
 // WebAuthnConf is the WebAuthn relying party of a tenant.
 type WebAuthnConf struct {
@@ -539,6 +556,10 @@ const (
 	OutboxWebhook = "webhook"
 	OutboxEmail   = "email"
 	OutboxHook    = "hook"
+	// OutboxDecoy is an entry in place of an email that OathID must not send. It
+	// has the state delivered from the insert, thus no worker sends it. It holds no
+	// personal data.
+	OutboxDecoy = "decoy"
 )
 
 // AuditEvent is one audit event. It holds no traits.

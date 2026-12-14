@@ -167,12 +167,16 @@ type flowData struct {
 	// password_create step of the registration must have it.
 	CodeVerified bool `json:"code_verified,omitempty"`
 	// NoCode tells that no code was sent and that no code is correct.
-	NoCode      bool       `json:"no_code,omitempty"`
-	CodeHash    []byte     `json:"code_hash,omitempty"`
-	CodeExpires *time.Time `json:"code_expires_at,omitempty"`
-	CodeSentAt  *time.Time `json:"code_sent_at,omitempty"`
-	Resends     int        `json:"resends,omitempty"`
-	Attempts    int        `json:"attempts,omitempty"`
+	NoCode bool `json:"no_code,omitempty"`
+	// AccountExists is the identity of a known address in the registration flow of
+	// the sign-in form uniform. The flow sends the email account_exists in place of
+	// each code, and no code is correct (NoCode).
+	AccountExists string     `json:"account_exists,omitempty"`
+	CodeHash      []byte     `json:"code_hash,omitempty"`
+	CodeExpires   *time.Time `json:"code_expires_at,omitempty"`
+	CodeSentAt    *time.Time `json:"code_sent_at,omitempty"`
+	Resends       int        `json:"resends,omitempty"`
+	Attempts      int        `json:"attempts,omitempty"`
 
 	PasskeyGet           *webauthn.SessionData `json:"passkey_get,omitempty"`
 	PasskeyGetOptions    json.RawMessage       `json:"passkey_get_options,omitempty"`

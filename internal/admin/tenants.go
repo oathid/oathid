@@ -50,6 +50,8 @@ type settingsDoc struct {
 	PasswordMinLength *int `json:"password_min_length,omitempty"`
 	// ModuleConfig gives the configuration of the module of a slot.
 	ModuleConfig map[string]json.RawMessage `json:"module_config,omitempty"`
+	// SignInForm is combined (the default) or uniform (issue #41).
+	SignInForm string `json:"sign_in_form,omitempty"`
 	// stored holds the stored modules of the tenant for an update. The validation
 	// does not examine a module that does not change: thus a tenant whose module is
 	// not in the binary stays editable.
@@ -103,6 +105,7 @@ func settingsDocOf(s store.TenantSettings) settingsDoc {
 		Modules:                       s.Modules,
 		PasswordMinLength:             intPtr(s.PasswordMinLength),
 		ModuleConfig:                  s.ModuleConfig,
+		SignInForm:                    s.SignInForm,
 	}
 }
 
@@ -122,6 +125,7 @@ func (d settingsDoc) store() store.TenantSettings {
 		Modules:                       d.Modules,
 		PasswordMinLength:             intOr0(d.PasswordMinLength),
 		ModuleConfig:                  d.ModuleConfig,
+		SignInForm:                    d.SignInForm,
 	}
 }
 
@@ -151,6 +155,9 @@ func (d *settingsDoc) validate(e *fieldErrs) {
 	}
 	if len(d.EmailFrom) > 320 {
 		e.add("/settings/email_from", "too_long", "")
+	}
+	if f := d.SignInForm; f != "" && f != store.SignInFormCombined && f != store.SignInFormUniform {
+		e.add("/settings/sign_in_form", "invalid_enum", "the value must be combined or uniform")
 	}
 	d.validateLocales(e)
 	d.validateModuleConfig(e, d.validateModules(e))
@@ -450,6 +457,7 @@ type settingsOut struct {
 	Modules                       map[string]string          `json:"modules"`
 	PasswordMinLength             int                        `json:"password_min_length"`
 	ModuleConfig                  map[string]json.RawMessage `json:"module_config"`
+	SignInForm                    string                     `json:"sign_in_form"`
 }
 
 type tenantOut struct {
@@ -501,6 +509,15 @@ func moduleConfigView(cfg map[string]json.RawMessage) map[string]json.RawMessage
 
 func secs(d time.Duration) int { return int(d / time.Second) }
 
+// signInFormView returns the sign-in form of the tenant: the stored value, or
+// combined.
+func signInFormView(v string) string {
+	if v == "" {
+		return store.SignInFormCombined
+	}
+	return v
+}
+
 func tenantView(t *store.Tenant) tenantOut {
 	s := t.Settings
 	return tenantOut{
@@ -524,6 +541,7 @@ func tenantView(t *store.Tenant) tenantOut {
 			Modules:           modulesView(s.Modules),
 			PasswordMinLength: s.MinPasswordLength(),
 			ModuleConfig:      moduleConfigView(s.ModuleConfig),
+			SignInForm:        signInFormView(s.SignInForm),
 		},
 		CreatedAt: utc(t.CreatedAt), UpdatedAt: utc(t.UpdatedAt),
 	}

@@ -86,7 +86,10 @@ func sixDigits() (string, error) {
 }
 
 // issueCode makes a new code and keeps its hash. If send is true, it writes the
-// email to the outbox, in the locale of the flow.
+// email to the outbox, in the locale of the flow. After a known address in the
+// registration flow of the sign-in form uniform, it writes the email account_exists
+// in place of the code. With the sign-in form uniform, a code that it does not send
+// writes a decoy entry, after the same render of the template (uniform.go).
 func (o *op) issueCode(send bool) error {
 	code, err := sixDigits()
 	if err != nil {
@@ -97,7 +100,7 @@ func (o *op) issueCode(send bool) error {
 	sent := o.now
 	o.d.CodeHash = id.Hash(o.f.ID + ":" + code)
 	o.d.CodeExpires, o.d.CodeSentAt = &exp, &sent
-	if !send {
+	if !send && o.d.AccountExists == "" && !o.uniform() {
 		return nil
 	}
 	from := o.t.Settings.EmailFrom
@@ -108,17 +111,31 @@ func (o *op) issueCode(send bool) error {
 	if k := flowKinds[o.f.Type]; k.codeEmail != "" {
 		kind = k.codeEmail
 	}
-	msg, err := i18n.Render(i18n.ChannelEmail, kind, o.d.Locale, i18n.CodeData{
-		Code: code, Minutes: int(math.Ceil(ttl.Minutes())),
-	})
+	var data any = i18n.CodeData{Code: code, Minutes: int(math.Ceil(ttl.Minutes()))}
+	if o.d.AccountExists != "" {
+		kind, data = i18n.KindAccountExists, nil
+	}
+	msg, err := renderEmail(i18n.ChannelEmail, kind, o.d.Locale, data)
 	if err != nil {
 		return err
+	}
+	switch {
+	case o.d.AccountExists != "":
+		return events.SendEmail(o.ctx, o.q, o.t.ID, events.Email{
+			From: from, To: o.d.codeAddress(), Subject: msg.Subject, Text: msg.Text, Kind: kind,
+			IdentityID: o.d.AccountExists,
+		})
+	case !send:
+		return events.SendDecoy(o.ctx, o.q, o.t.ID, o.now)
 	}
 	return events.SendEmail(o.ctx, o.q, o.t.ID, events.Email{
 		From: from, To: o.d.codeAddress(), Subject: msg.Subject, Text: msg.Text, Code: code,
 		Kind: kind, IdentityID: o.d.IdentityID,
 	})
 }
+
+// renderEmail renders the email of a code. Tests replace it to count the renders.
+var renderEmail = i18n.Render
 
 // resend makes a new code, at most maxResends times and after resendInterval.
 func (o *op) resend() error {

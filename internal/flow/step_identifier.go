@@ -89,7 +89,8 @@ func buildIdentifier(f *store.Flow, d *flowData, s *step) {
 }
 
 // identifier processes the identifier step with an email code. The response is the
-// same for a known and an unknown identifier.
+// same for a known and an unknown identifier. With the sign-in form uniform, the
+// time is also the same (uniform.go).
 func (o *op) identifier(raw, name string) error {
 	email, err := identity.NormalizeEmail(raw)
 	if err != nil {
@@ -102,18 +103,17 @@ func (o *op) identifier(raw, name string) error {
 		o.fb.node("name", msgNameInvalid)
 		return nil
 	}
-	var ident *store.Identity
 	idf, err := o.q.FindIdentifier(o.ctx, o.t.ID, "email", email)
+	known := ""
 	switch {
 	case err == nil:
-		ident, err = o.q.GetIdentity(o.ctx, o.t.ID, idf.IdentityID)
-		if errors.Is(err, store.ErrNotFound) {
-			ident = nil
-		} else if err != nil {
-			return err
-		}
-	case errors.Is(err, store.ErrNotFound):
-	default:
+		known = idf.IdentityID
+	case !errors.Is(err, store.ErrNotFound):
+		return err
+	}
+	// An unknown identifier does the same reads as a known identifier.
+	ident, err := o.readIdentity(known)
+	if err != nil {
 		return err
 	}
 	// No lock stops the email codes of an identifier (record 0023). Thus the response
@@ -133,13 +133,19 @@ func (o *op) identifier(raw, name string) error {
 	o.d.Identifier = email
 	send := false
 	verifiedOnly := flowKinds[o.f.Type].verifiedOnly
+	// With the sign-in form uniform, the sign_in flow does not register.
+	uniform := o.uniform()
 	switch {
+	case uniform && o.f.Type == typeRegistration && ident != nil && ident.State == "active":
+		// A known address gets the email account_exists in place of a code. A
+		// disabled identity gets no email, as in the sign_in flow (a decoy entry).
+		o.d.NoCode, o.d.AccountExists = true, ident.ID
 	case ident != nil && ident.State == "active" && (!verifiedOnly || idf.Verified):
 		o.d.IdentityID = ident.ID
 		send = true
 	case ident != nil:
 		o.d.NoCode = true
-	case !verifiedOnly && o.f.Type != typeVerification && (o.d.Def.RegistrationEnabled || o.f.Type == typeRegistration):
+	case !verifiedOnly && o.f.Type != typeVerification && (o.f.Type == typeRegistration || (o.d.Def.RegistrationEnabled && !uniform)):
 		o.d.Registration = true
 		o.d.Name = name
 		send = true
