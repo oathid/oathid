@@ -66,6 +66,10 @@ var (
 		Name: "oathid_forwarded_header_ignored_total",
 		Help: "The number of requests with X-Forwarded-For from a loopback, private or link-local peer that is not in OATHID_TRUSTED_PROXIES, by listener.",
 	}, []string{"listener"})
+	hookBreakers = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "oathid_hook_breaker_state",
+		Help: "The state of the circuit breaker of each hook, by hook and tenant ID: 0 closed, 1 half-open, 2 open.",
+	}, []string{"hook", "tenant"})
 )
 
 func init() {
@@ -134,6 +138,13 @@ func OutboxDelivered(kind string) { outboxDelivered.WithLabelValues(kind).Inc() 
 
 // OutboxFailed counts one failed delivery attempt of the kind.
 func OutboxFailed(kind string) { outboxFailures.WithLabelValues(kind).Inc() }
+
+// HookBreaker sets the state of the circuit breaker of a hook for a tenant: 0
+// closed, 1 half-open, 2 open. The labels are the hook name and the tenant ID only.
+// A series appears after the first call of the hook in the process.
+func HookBreaker(hook, tenantID string, state int) {
+	hookBreakers.WithLabelValues(hook, tenantID).Set(float64(state))
+}
 
 // BuildInfo identifies the binary.
 type BuildInfo struct {

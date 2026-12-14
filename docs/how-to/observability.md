@@ -9,7 +9,7 @@ OathID.
 
 | Signal | Where | Contents |
 |---|---|---|
-| Metrics | `GET /metrics` on the admin listener (`:8081`) | Prometheus series with the prefix `oathid_`: requests, latency, errors, flow steps, risk decisions, tokens, outbox, database pool, build information |
+| Metrics | `GET /metrics` on the admin listener (`:8081`) | Prometheus series with the prefix `oathid_`: requests, latency, errors, flow steps, risk decisions, tokens, outbox, hook circuit breakers, database pool, build information |
 | Traces | OTLP over HTTP, if `OTEL_EXPORTER_OTLP_ENDPOINT` is set | A span for each HTTP request, database query, outbox delivery, hook call and webhook call |
 | Logs | JSON on stderr | One line `"msg":"http request"` for each request, with the route, the status, the duration, the tenant, `trace_id` and `span_id` |
 
@@ -51,6 +51,14 @@ requests to the Flow API, to the OAuth endpoints and to the userinfo endpoint.
   - a spike of risk blocks
   - an outbox backlog, or outbox failures
   - a full database pool
+- **Hook circuit breakers.** `oathid_hook_breaker_state` gives the state of the
+  circuit breaker of each hook, with the labels `hook` and `tenant` (the tenant ID).
+  The values are 0 (closed), 1 (half-open) and 2 (open). After 5 failures in a row,
+  the breaker opens. Then, for 30 seconds, OathID does not call the hook and applies
+  the failure policy of the hook immediately. After this time, one trial call goes to
+  the hook. A success closes the breaker. A failure opens it again. Each process of
+  OathID has its own breakers. The metric has a series for a hook after the first
+  call of the hook in the process.
 - **Traces.** Open Jaeger at <http://localhost:16686>, select the service `oathid`,
   and click **Find Traces**.
 - **Logs.** Show the request lines of oathid:
