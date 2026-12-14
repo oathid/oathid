@@ -119,6 +119,10 @@ type flowData struct {
 	// Locale is the locale of the flow (BCP 47). The flow selects it at the start.
 	Locale string `json:"locale,omitempty"`
 
+	// EmailChange is the state of a change of the email address in the settings
+	// flow.
+	EmailChange *emailChange `json:"email_change,omitempty"`
+
 	Identifier   string `json:"identifier,omitempty"`
 	IdentityID   string `json:"identity_id,omitempty"`
 	Name         string `json:"name,omitempty"`

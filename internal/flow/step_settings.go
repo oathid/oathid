@@ -23,16 +23,19 @@ func init() {
 // store it.
 type settingsView struct {
 	creds []*store.Credential
+	// account is the data of the profile and email groups.
+	account *accountView
 }
 
-// viewSettings reads the credentials of the identity.
+// viewSettings reads the credentials of the identity and the data of the profile
+// and email groups.
 func viewSettings(v *viewCtx) error {
 	creds, err := v.e.d.Store.Q().ListCredentials(v.ctx, v.t.ID, v.d.IdentityID)
 	if err != nil {
 		return err
 	}
 	v.d.settings = &settingsView{creds: creds}
-	return nil
+	return viewAccount(v)
 }
 
 // credentialName returns the name of a credential, or the default name of its type.
@@ -64,9 +67,10 @@ func credentialNodes(c *store.Credential, group string) []node {
 	return []node{text, remove}
 }
 
-// buildSettings adds the nodes of the settings step: the groups passkey,
-// security_key, totp and recovery_codes, and the done button.
+// buildSettings adds the nodes of the settings step: the groups profile, email,
+// passkey, security_key, totp and recovery_codes, and the done button.
 func buildSettings(f *store.Flow, d *flowData, s *step) {
+	buildAccountGroups(d, s)
 	var creds []*store.Credential
 	if d.settings != nil {
 		creds = d.settings.creds
@@ -129,6 +133,13 @@ func handleSettings(o *op, values map[string]json.RawMessage) error {
 		switch a {
 		case "done":
 			return o.complete()
+		case "save_profile":
+			// A change of the traits does not have to have a recent authentication.
+			return o.saveProfile(values)
+		case "change_email":
+			if done, err := o.checkEmailChange(values); done || err != nil {
+				return err
+			}
 		case "add_totp":
 			if !o.d.has(methodTOTP) {
 				return invalidValue("action")
@@ -161,6 +172,9 @@ func handleSettings(o *op, values map[string]json.RawMessage) error {
 // applySettings applies a change of the settings step. The caller made sure that
 // the authentication of the session is recent.
 func applySettings(o *op, values map[string]json.RawMessage) error {
+	if a, _ := str(values, "action"); a == "change_email" {
+		return o.startEmailChange(values)
+	}
 	if raw, found := values["passkey"]; found {
 		return o.addSettingsWebAuthn(raw, store.CredentialPasskey)
 	}

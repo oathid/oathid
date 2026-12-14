@@ -21,6 +21,9 @@ const (
 const (
 	// KindCode is the message with a one-time code. Its data is CodeData.
 	KindCode = "code"
+	// KindEmailChanged is the notice to the old address after a change of the email
+	// address. Its data is EmailChangedData.
+	KindEmailChanged = "email_changed"
 )
 
 // The names of the templates in a template file.
@@ -39,6 +42,12 @@ type CodeData struct {
 	Code string
 	// Minutes is the lifetime of the code in minutes.
 	Minutes int
+}
+
+// EmailChangedData is the data of a KindEmailChanged message.
+type EmailChangedData struct {
+	// NewAddress is the new email address, with most of the local part hidden.
+	NewAddress string
 }
 
 // Message is a rendered message.

@@ -9,6 +9,16 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+### Added
+
+- The `settings` flow changes the profile and the email address. The group `profile`
+  has one input for each trait of the identity schema that is not an identifier. The
+  identity schema validates the new traits. A change of the email address must have a
+  recent sign-in. OathID sends a code to the new address, and it changes the address
+  only after the correct code. The previous address then gets a notice email. Each
+  change writes the event `oathid.identity.updated` and the audit event
+  `identity.updated`.
+
 ### Fixed
 
 - The authorization endpoint accepts POST with a form body, as OpenID Connect Core 1.0,
