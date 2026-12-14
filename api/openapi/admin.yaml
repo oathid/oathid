@@ -57,6 +57,8 @@ tags:
     description: The risk policy and the locks of the risk engine.
   - name: connections
     description: Upstream providers for social sign-in, OIDC and SAML 2.0.
+  - name: secrets
+    description: Secret values of a tenant for the modules. No response gives a value.
   - name: keys
     description: The signing keys of a tenant.
   - name: webhooks
@@ -1218,6 +1220,9 @@ paths:
         Adds an upstream provider. The response gives `callback_url`: give it to the
         provider as the redirect URI. The schema `ConnectionFields` gives the rules for
         the URLs that OathID calls.
+
+        A connection must have `button` = `true` or one or more domains. A domain of a
+        different connection of the tenant gets `409` with the problem `conflict`.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1276,7 +1281,10 @@ paths:
       operationId: updateConnection
       x-oathid-roles: [owner, tenant_admin]
       summary: Update a connection
-      description: A JSON Merge Patch (RFC 7396). The request must send `If-Match`.
+      description: |
+        A JSON Merge Patch (RFC 7396). The request must send `If-Match`. A connection
+        must have `button` = `true` or one or more domains. A domain of a different
+        connection of the tenant gets `409` with the problem `conflict`.
       parameters:
         - $ref: '#/components/parameters/IfMatch'
       requestBody:
@@ -1314,6 +1322,97 @@ paths:
       responses:
         '204':
           description: The connection is deleted.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/secrets:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [secrets]
+      operationId: listSecrets
+      x-oathid-roles: [owner, tenant_admin, auditor]
+      summary: List the secrets of a tenant
+      description: |
+        Gives the name and the times of each secret. No response gives the value of a
+        secret.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of secrets, without their values.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantSecretList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/secrets/{name}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - name: name
+        in: path
+        required: true
+        description: The name of the secret. The configuration of a module refers to the secret by this name.
+        schema:
+          type: string
+        example: sms_api_token
+    put:
+      tags: [secrets]
+      operationId: putSecret
+      x-oathid-roles: [owner, tenant_admin]
+      summary: Set the value of a secret
+      description: |
+        Sets the value of the secret with the name. OathID encrypts the value with the
+        master key. The value is write only: no response gives it.
+
+        The configuration of a module holds no secret value. It refers to a secret by
+        its name. A module reads a secret only through the core, and only a secret
+        that its configuration names.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantSecretWrite'
+      responses:
+        '200':
+          description: The secret, without its value.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantSecret'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags: [secrets]
+      operationId: deleteSecret
+      x-oathid-roles: [owner, tenant_admin]
+      summary: Delete a secret
+      responses:
+        '204':
+          description: The secret is deleted.
           headers:
             RateLimit:
               $ref: '#/components/headers/RateLimit'
@@ -2180,6 +2279,29 @@ components:
           example: http://localhost:8000
         settings:
           $ref: '#/components/schemas/TenantSettings'
+        warnings:
+          type: array
+          readOnly: true
+          description: |
+            Read only. `GET /tenants/{tenant_id}` gives this member: the codes of the
+            problems of the configuration of the tenant. The admin UI shows each code
+            with the key `warning.<code>`.
+
+            - `breached_passwords_missing`: a flow definition of the tenant has the
+              method `password`, and no bundle of the type `breached_passwords` is
+              loaded. Key `warning.breached_passwords_missing`: "Passwords are on, but
+              no list of breached passwords is loaded."
+            - `migrate_credential_timing`: the tenant has the hook `migrate_credential`
+              and the tenant setting `sign_in_form` = `uniform`. The time of the hook call can
+              show that an identifier is not in the store. Key
+              `warning.migrate_credential_timing`: "The migrate_credential hook can
+              show that an account does not exist, because the sign-in form is
+              uniform."
+
+            Other codes can occur in a subsequent release.
+          items:
+            type: string
+          example: [breached_passwords_missing]
         created_at:
           type: string
           format: date-time
@@ -2930,7 +3052,10 @@ components:
           type: object
           description: |
             A JSON Schema (draft 2020-12) for the traits. A string property with
-            `"x-oathid": {"identifier": "email"}` is an identifier.
+            `"x-oathid": {"identifier": "email"}` is an identifier. The keyword
+            `required` of the schema marks the necessary traits. The step `profile` of
+            the Flow API shows an input for each necessary trait that the identity does
+            not have.
           additionalProperties: true
     IdentitySchema:
       allOf:
@@ -2961,16 +3086,35 @@ components:
           type: array
           description: |
             The sign-in methods of the flow, in the sequence of the UI: `passkey`,
-            `email_code`, `password` and `sms_code`. A tenant enables a method when it
-            adds the method, thus `password` and `sms_code` are off by default. While
-            the tenant setting `sms_countries` is empty, the method `sms_code` gets
-            `400` with the problem `validation_failed`. For the `settings` flow: the
-            credentials that a person can manage, `passkey`, `security_key`, `totp` and
-            `recovery_code`. For the `recovery` flow: the recovery methods,
-            `email_code` and `recovery_code`.
+            `email_code`, `password`, `sms_code` and `magic_link`. A tenant enables a
+            method when it adds the method, thus `password`, `sms_code` and
+            `magic_link` are off by default. While the tenant setting `sms_countries` is
+            empty, the method `sms_code` gets `400` with the problem
+            `validation_failed`. The method `magic_link` sends an email with a sign-in
+            link and a code. For the `settings` flow: the credentials that a person can
+            manage, `passkey`, `security_key`, `totp` and `recovery_code`. For the
+            `recovery` flow: the recovery methods, `email_code` and `recovery_code`.
           items:
             type: string
-            enum: [passkey, email_code, security_key, totp, recovery_code, password, sms_code]
+            enum: [passkey, email_code, security_key, totp, recovery_code, password, sms_code, magic_link]
+        profile_step:
+          type: string
+          enum: [missing_traits, registration]
+          default: missing_traits
+          description: |
+            `sign_in` and `registration` only. When the step `profile` occurs. The
+            keyword `required` of the identity schema marks the necessary traits.
+
+            - `missing_traits`: after each sign-in and each registration, if the
+              identity does not have a necessary trait of the schema of the flow
+              definition.
+            - `registration`: after a registration only.
+
+            An upstream registration that does not give a necessary trait always gets
+            the step. The step supports a trait of the type `string` (also with
+            `format: email` or `format: phone`) or `boolean`. The Admin API refuses a
+            flow definition with `profile_step` if its schema has a necessary trait of
+            a different type.
         registration_enabled:
           type: boolean
           description: '`sign_in` only. If `true`, an unknown identifier starts a registration.'
@@ -3204,10 +3348,30 @@ components:
         enabled:
           type: boolean
           description: |
-            Each enabled connection occurs in the `sign_in` and `registration` flows of
-            the tenant. No member of a flow definition selects connections. A disabled
-            connection gives no `redirect` node, and its callback gives
-            `error.connection_failed`.
+            Each enabled connection with `button` = `true` occurs in the `sign_in` and
+            `registration` flows of the tenant. No member of a flow definition selects
+            connections. A disabled connection gives no `redirect` node, and its
+            callback gives `error.connection_failed`.
+        button:
+          type: boolean
+          default: true
+          description: |
+            If `true`, the step `identifier` of the Flow API has a `redirect` node for
+            the connection. If `false`, only the email domains of `domains` go to the
+            connection. A connection must have `button` = `true` or one or more domains.
+        domains:
+          type: array
+          default: []
+          items:
+            type: string
+          description: |
+            Email domains in lowercase. In the step `identifier` of the Flow API, an
+            email address with one of these domains goes to this connection, for each
+            method. OathID matches the domain exactly, without subdomains. A domain
+            belongs to one connection of the tenant only: a domain of a different
+            connection gets `409` with the problem `conflict`. Only the Admin API can
+            add a domain.
+          example: [example.com]
         trust_email_verified:
           type: boolean
           description: |
@@ -3329,7 +3493,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/ConnectionFields'
         - type: object
-          required: [id, type, preset, name, enabled, trust_email_verified, client_secret_set, callback_url, created_at, updated_at]
+          required: [id, type, preset, name, enabled, button, domains, trust_email_verified, client_secret_set, callback_url, created_at, updated_at]
           properties:
             id:
               type: string
@@ -3379,6 +3543,39 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Connection'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+    TenantSecretWrite:
+      type: object
+      required: [value]
+      properties:
+        value:
+          type: string
+          writeOnly: true
+          description: The secret value. OathID encrypts it with the master key and never returns it.
+    TenantSecret:
+      type: object
+      description: A secret of the tenant, without its value.
+      required: [name, created_at, updated_at]
+      properties:
+        name:
+          type: string
+          example: sms_api_token
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+          description: The time of the last change of the value.
+    TenantSecretList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/TenantSecret'
         next_cursor:
           $ref: '#/components/schemas/NextCursor'
     SigningKey:

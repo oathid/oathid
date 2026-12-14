@@ -120,6 +120,9 @@ func TestCompatGuards(t *testing.T) {
 //   - The server makes a sample with the ID of the case.
 //   - The flow of the case is not valid.
 //   - The url of a redirect node is not the start URL of its connection in the flow.
+//   - The url of a redirect node of a native flow does not have the query parameter
+//     start only, or the url of a browser flow has a query or a fragment.
+//   - A native flow with a redirect node has no return_to.
 func TestContractGuards(t *testing.T) {
 	s := loadTestSpec(t)
 	samples, err := flow.ContractSamples()
@@ -133,11 +136,29 @@ func TestContractGuards(t *testing.T) {
 	otherFlow["url"] = contractIssuer + "/v1/flows/flw_other/connections/con_01"
 	otherValue := redirectNode("con_01", "google", "Google")
 	otherValue["value"] = "con_02"
+	browserQuery := nativeRedirectNode("con_01", "google", "Google")
+	native := nativeRedirectNode("con_01", "google", "Google")
+	nativeOther := nativeRedirectNode("con_01", "google", "Google")
+	nativeOther["url"] = nativeOther["url"].(string) + "&x=1"
+	nativeTwice := nativeRedirectNode("con_01", "google", "Google")
+	nativeTwice["url"] = nativeTwice["url"].(string) + "&start=b"
+	emptyQuery := redirectNode("con_01", "google", "Google")
+	emptyQuery["url"] = emptyQuery["url"].(string) + "?"
+	emptyFragment := redirectNode("con_01", "google", "Google")
+	emptyFragment["url"] = emptyFragment["url"].(string) + "#"
+	returnTo := patch{"replace", "/return_to", contractReturnTo}
 	for _, c := range []contractCase{
 		{id: "sign_in.native.code", base: "sign_in.native.code"},
 		{id: "no url", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", noURL}}},
 		{id: "other flow", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", otherFlow}}},
 		{id: "other value", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", otherValue}}},
+		{id: "browser query", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", browserQuery}}},
+		{id: "browser empty query", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", emptyQuery}}},
+		{id: "browser empty fragment", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", emptyFragment}}},
+		{id: "native no start", base: "sign_in.native.identifier", ops: []patch{returnTo, {"add", "/step/nodes/3", node}}},
+		{id: "native other parameter", base: "sign_in.native.identifier", ops: []patch{returnTo, {"add", "/step/nodes/3", nativeOther}}},
+		{id: "native start twice", base: "sign_in.native.identifier", ops: []patch{returnTo, {"add", "/step/nodes/3", nativeTwice}}},
+		{id: "native no return_to", base: "sign_in.native.identifier", ops: []patch{{"add", "/step/nodes/3", native}}},
 		{id: "no sample", base: "nothing"},
 	} {
 		if _, err := contractVectors(s, samples, []contractCase{c}); err == nil {
@@ -150,6 +171,10 @@ func TestContractGuards(t *testing.T) {
 	}
 	if _, err := contractVectors(s, samples, []contractCase{twice, twice}); err == nil {
 		t.Error("two cases with the same ID passed")
+	}
+	start := contractCase{id: "native", base: "sign_in.native.identifier", ops: []patch{returnTo, {"add", "/step/nodes/3", native}}}
+	if _, err := contractVectors(s, samples, []contractCase{start}); err != nil {
+		t.Errorf("a valid native case failed: %v", err)
 	}
 }
 

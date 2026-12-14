@@ -23,7 +23,8 @@ info:
 
     The browser opens the paths of the tag `connections` as top-level pages. A UI does
     not call them with `fetch`. They send the browser to an upstream provider and back
-    to the UI.
+    to the UI, or in native mode back to the app. The browser also opens the link of
+    a sign-in email (`GET /v1/links/{token}`) as a top-level page.
   license:
     name: Apache 2.0
     identifier: Apache-2.0
@@ -39,7 +40,9 @@ tags:
   - name: connections
     description: |
       The sign-in through an upstream provider: social sign-in, OIDC and SAML 2.0.
-      Browser mode only.
+      In native mode, the app opens the start URL in the system browser.
+  - name: links
+    description: The magic link of a sign-in email (the method `magic_link`).
   - name: session
     description: The session of the current browser or app.
   - name: devices
@@ -305,28 +308,60 @@ paths:
       operationId: startConnection
       summary: Start the sign-in through an upstream provider
       description: |
-        The `url` of a `redirect` node. Browser mode only. The UI opens this URL in the
-        same window (a top-level `GET`). The URL has the issuer URL of the tenant as its
-        base. The origin of the issuer URL set the flow cookie, thus the browser sends
-        the cookie with this request.
+        The `url` of a `redirect` node. The URL has the issuer URL of the tenant as its
+        base.
 
-        OathID makes sure that the flow cookie agrees with the flow. Then it keeps
-        `state`, `nonce` and the PKCE verifier in the flow (for SAML 2.0: the ID of the
-        AuthnRequest), and sends the browser to the provider with `303`.
+        Browser mode: the UI opens this URL in the same window (a top-level `GET`). The
+        origin of the issuer URL set the flow cookie, thus the browser sends the cookie
+        with this request. OathID makes sure that the flow cookie agrees with the flow.
 
-        Without the flow cookie of the flow, the response is `403` with the problem
-        `forbidden`. If the flow has no `redirect` node for the connection, the response
-        is `404` with the problem `not_found`. A completed or failed flow gives `409`
-        with the problem `flow_not_active`. An expired flow gives `410` with the problem
-        `flow_expired`.
+        Native mode: the URL has the query parameter `start`. The app opens the URL in
+        the system browser (for example `ASWebAuthenticationSession` or Custom Tabs).
+        The system browser has no flow cookie, thus OathID examines the `start` value.
+        The flow goes to the step `connection_return`.
+
+        Then OathID keeps `state`, `nonce` and the PKCE verifier in the flow (for SAML
+        2.0: the ID of the AuthnRequest), and sends the browser to the provider with
+        `303`.
+
+        The `redirect` node `link_connection` of the `settings` flow also has this URL.
+        The request then also sends the session of the flow, as each request of a
+        session flow. The recent sign-in rule of record 0023 applies to a link. If the
+        last authentication of the session is older than the tenant value
+        `reauthentication_max_age_seconds`, OathID does not send the browser to the
+        provider. The flow goes to the step `step_up`, and OathID sends the browser to
+        `{ui_url}/account?flow={flow_id}` with `303`. After the authentication, the flow
+        returns to the step `settings`, and the person selects the link again.
+
+        In browser mode, a request without the flow cookie of the flow gets `403` with
+        the problem `forbidden`. If the flow has no `redirect` node for the connection,
+        the response is `404` with the problem `not_found`. A completed or failed flow
+        gives `409` with the problem `flow_not_active`. An expired flow gives `410` with
+        the problem `flow_expired`.
       security:
         - flowCookie: []
+        - flowCookie: []
+          sessionCookie: []
+        - {}
+      parameters:
+        - name: start
+          in: query
+          required: false
+          description: |
+            Native mode only, and then it is necessary. A random value that OathID
+            accepts one time only. The `url` of the `redirect` node gives it. Only a
+            holder of the flow token can read the flow and its `url`.
+          schema:
+            type: string
       responses:
         '303':
           description: Send the browser to the provider.
           headers:
             Location:
-              description: The authorization endpoint of the provider, or the SAML 2.0 AuthnRequest.
+              description: |
+                The authorization endpoint of the provider, or the SAML 2.0
+                AuthnRequest. For a link in the `settings` flow without a recent
+                sign-in: `{ui_url}/account?flow={flow_id}`.
               schema:
                 type: string
                 format: uri
@@ -363,25 +398,45 @@ paths:
         provider sends the browser to this URL with its response, in the query
         parameters (RFC 6749, section 4.1.2).
 
-        OathID examines `state` (for SAML 2.0: `RelayState` and `InResponseTo`) and the
-        flow cookie. The flow of `state` must be the flow of the cookie. If one check is
-        not correct, the upstream sign-in stops with the step message
-        `error.connection_failed`. The cookie check stops a login CSRF: an attacker
-        cannot send the callback URL of an account of the attacker to a different person.
+        Browser mode: OathID examines `state` (for SAML 2.0: `RelayState` and
+        `InResponseTo`) and the flow cookie. The flow of `state` must be the flow of the
+        cookie. If one check is not correct, the upstream sign-in stops with the step
+        message `error.connection_failed`. The cookie check stops a login CSRF: an
+        attacker cannot send the callback URL of an account of the attacker to a
+        different person.
+
+        Native mode: the system browser has no flow cookie, thus OathID does not do the
+        cookie check. OathID examines `state` (for SAML 2.0: `RelayState` and
+        `InResponseTo`), the `start` value of the flow and the response of the
+        provider.
 
         With the parameter `resume`, the request continues a `POST` callback. OathID
-        does the cookie check, and then uses the values that the `POST` kept.
+        does the checks of the mode (in browser mode, the cookie check), and then uses
+        the values that the `POST` kept.
 
-        After the callback, OathID sends the browser to the UI path of the flow type
-        with `303`:
+        After the callback in browser mode, OathID sends the browser to the UI path of
+        the flow type with `303`:
 
         - `sign_in`: `{ui_url}/sign-in?flow={flow_id}`
         - `registration`: `{ui_url}/registration?flow={flow_id}`
+        - `settings` (a link of a connection): `{ui_url}/account?flow={flow_id}`
 
         The UI reads the flow and continues with the next step or the result. If the
         flow completes at the callback, the `303` sets the session cookie. A failure at
         the provider or at the callback gives the step message
         `error.connection_failed`.
+
+        After the callback in native mode, OathID sends the browser to the `return_to`
+        of the flow with `303`. OathID keeps the query of `return_to` and adds the
+        query parameters `flow` (the flow ID) and `code` (a one-time code). OathID
+        accepts the code one time only, for a maximum of 5 minutes. The app sends the
+        code in the step `connection_return`. After a failure at the provider, the
+        parameters are `flow` and `error` = `connection_failed`. The flow returns to
+        the step `identifier` with the step message `error.connection_failed`.
+
+        A link in the `settings` flow: if the subject of the provider belongs to a
+        different identity, the step `settings` gets the step message
+        `error.connection_linked_other`.
 
         SAML 2.0: OathID refuses a response that does not agree with an AuthnRequest of
         the flow, for example an IdP-initiated response or an incorrect `InResponseTo`.
@@ -392,6 +447,7 @@ paths:
         `303` to the UI. An unknown connection gives `404` with the problem `not_found`.
       security:
         - flowCookie: []
+        - {}
       parameters:
         - name: resume
           in: query
@@ -403,7 +459,9 @@ paths:
             type: string
       responses:
         '303':
-          description: Send the browser to the UI path of the flow type.
+          description: |
+            Browser mode: send the browser to the UI path of the flow type. Native
+            mode: send the browser to `return_to` with `flow`, and `code` or `error`.
           headers:
             Location:
               schema:
@@ -486,6 +544,128 @@ paths:
                 type: string
         '404':
           $ref: '#/components/responses/Problem404'
+        default:
+          $ref: '#/components/responses/ProblemDefault'
+  /v1/links/{token}:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        description: |
+          The token of the link: a random value of 256 bits. OathID keeps only its
+          hash. The token has the lifetime of the code of the same email.
+        schema:
+          type: string
+    get:
+      tags: [links]
+      operationId: openLink
+      summary: Open the magic link of a sign-in email
+      description: |
+        The link of the email of the method `magic_link`. The browser opens it as a
+        top-level page. Mail security gateways open each link of an email before the
+        person does. Thus this request does not use the token, and OathID does not
+        examine it. OathID sends the browser to `{ui_url}/link#token={token}` with
+        `303`.
+
+        The token is in the fragment, thus the browser does not send it to a server or
+        in a `Referer` header. The link page of the UI shows the text
+        `info.link_confirm` ("Sign in on this device?") and one button,
+        `button.link_continue` ("Continue the sign-in"). The button sends
+        `POST /v1/links` with the token.
+      security: []
+      responses:
+        '303':
+          description: Send the browser to the link page of the UI.
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+              example: http://localhost:3000/link#token=c2FtcGxlLWxpbmstdG9rZW4
+        default:
+          $ref: '#/components/responses/ProblemDefault'
+  /v1/links:
+    post:
+      tags: [links]
+      operationId: useLink
+      summary: Use the token of a magic link
+      description: |
+        The button `button.link_continue` of the link page of the UI sends this request
+        with the token from the fragment of the page URL. The request sends the
+        credentials of the browser. The body is JSON with the content type
+        `application/json`. That content type makes the browser send a CORS preflight.
+        CORS accepts only the origins of the tenant.
+
+        The device that sends this request gets the session. The response sets a new
+        flow cookie. The flow cookie of the first device then does not agree with the
+        flow. The risk engine evaluates the request as a code submit. The link and the
+        code of the email are one credential: when the person uses one, the other
+        stops.
+
+        After the response, the UI goes to the UI path of the flow type:
+
+        - `sign_in`: `{ui_url}/sign-in?flow={flow_id}`
+        - `registration`: `{ui_url}/registration?flow={flow_id}`
+
+        The flow continues after the step `code`: `second_factor`, `consent` or the
+        result.
+
+        The flow can keep the result of an upstream sign-in for a link (the step
+        `link_connection`). When the magic link moves the flow to a different browser,
+        OathID removes that result. Thus a person who opens the link cannot link the
+        provider account of a different person.
+
+        An expired or used token, or a token of an expired flow, gives `410` with the
+        problem `flow_expired`. If OathID knows the flow of the token, the problem has
+        the members `client_id` and `return_to` of that flow. The UI then goes to
+        `{ui_url}/sign-in?link_error=expired`, with `client_id` and `return_to` if it
+        has them. That page shows `error.link_expired` ("The sign-in link is not valid.
+        It expired, or someone used it. Start the sign-in again.") and a button that
+        starts a new sign-in.
+
+        A native flow has no link. Its email has the code only, because the browser
+        that opens a link does not have the PKCE verifier of the app.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LinkRequest'
+      responses:
+        '200':
+          description: The flow of the token. The response sets the flow cookie of the flow.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+            Set-Cookie:
+              description: The cookie `__Host-oathid_flow` of the flow.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LinkResult'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '410':
+          description: |
+            Problem `flow_expired`. The token expired, someone used it, or its flow
+            expired. If OathID knows the flow of the token, the problem has the members
+            `client_id` and `return_to`.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          $ref: '#/components/responses/Problem429'
         default:
           $ref: '#/components/responses/ProblemDefault'
   /v1/session:
@@ -1090,6 +1270,17 @@ components:
             `reauthentication_max_age_seconds`). Start a `step_up` flow with this
             `max_age`.
           example: 900
+        client_id:
+          type: string
+          description: |
+            Only in the problem `flow_expired` of `POST /v1/links`, if OathID knows the
+            flow of the token: the client of that flow.
+          example: cli_sample
+        return_to:
+          type: [string, 'null']
+          description: |
+            Only in the problem `flow_expired` of `POST /v1/links`, if OathID knows the
+            flow of the token: the `return_to` of that flow.
     FieldError:
       type: object
       required: [pointer, code]
@@ -1136,7 +1327,16 @@ components:
         return_to:
           type: string
           format: uri
-          description: Browser mode. The URL for the `redirect_to` of the result. Its origin must be an allowed origin or a redirect URI of the client.
+          description: |
+            Browser mode: the URL for the `redirect_to` of the result. Its origin must
+            be an allowed origin or a redirect URI of the client.
+
+            Native mode: the return URI of an upstream sign-in (a `redirect` node).
+            After the callback of the provider, OathID sends the system browser to this
+            URI with a one-time code. It must be one of the `redirect_uris` of the
+            client: a claimed `https` URI or a private-use URI scheme (RFC 8252,
+            sections 7.1 and 7.2). OathID compares the URI exactly. A native flow with
+            connections must have `return_to`.
         locale:
           type: string
           maxLength: 35
@@ -1273,12 +1473,14 @@ components:
 
         Steps of the `sign_in`, `registration` and `verification` flows:
 
-        - `identifier`: values `identifier` and `method` (`email_code`, `password` or
-          `sms_code`), or `passkey`. The button of a method occurs only if the flow
-          definition has the method. In the `registration` flow, the key of the button
-          `method` = `password` is `button.password_register`. In browser mode, the step
-          of the `sign_in` and `registration` flows also has one `redirect` node for
-          each enabled connection of the tenant. The methods of the flow give the input
+        - `identifier`: values `identifier` and `method` (`email_code`, `password`,
+          `sms_code` or `magic_link`), or `passkey`. The button of a method occurs only
+          if the flow definition has the method. In the `registration` flow, the key of
+          the button `method` = `password` is `button.password_register`. The key of
+          the button `method` = `magic_link` is `button.magic_link`. The step of
+          the `sign_in` and `registration` flows also has one `redirect` node for each
+          enabled connection of the tenant with `button` = `true`. Browser mode and
+          native mode have these nodes. The methods of the flow give the input
           `identifier`:
           - Email methods only: `input_type` `email`, label `field.identifier`, node
             message `error.identifier_invalid`.
@@ -1296,10 +1498,81 @@ components:
           the tenant setting `sms_countries` gets the node message
           `error.phone_country`.
 
+          Domain routing: an email address with a domain of a connection (the
+          connection member `domains`) goes to that connection, for each method. The
+          flow then goes to the step `connection`. OathID normalizes the email address
+          first (lowercase), then matches its domain exactly, without subdomains. The
+          routing also applies with `sign_in_form` =
+          `uniform`: the step shows the domain rule, not the account.
+
           After an upstream sign-in that did not complete, the step can have one of
-          these step messages: `error.connection_account_exists`,
-          `error.connection_traits_missing` or `error.connection_failed`. The last two
-          have the context value `name`, the name of the connection.
+          these step messages. Each has the context value `name`, the name of the
+          connection.
+          - `error.connection_account_exists`: an identity with the email address
+            exists. OathID never links an account automatically. In the `sign_in`
+            flow, the flow keeps the result of the upstream sign-in, and the step also
+            has the text node `connection_link_hint` (`info.connection_link_hint`,
+            context `name`). After a sign-in with a method of the identity (and the
+            second factor, if the identity has one), the step `link_connection`
+            follows. After this message from the connection of an email domain, the
+            domain routing does not apply in this flow. Thus the person can sign in
+            with a method of the identity.
+          - `error.connection_failed`: a failure at the provider or at the callback.
+          - `error.connection_traits_missing`: the releases with the step `profile` do
+            not send it. The key stays, because UIs of earlier releases know it.
+        - `connection`: the domain routing, after the submit of the step
+          `identifier`. Nodes: the text node `connection_domain`
+          (`info.connection_domain`, context `name`), the `redirect` node `connection`
+          of the connection, and the button `action` = `back`
+          (`button.change_identifier`). Value `action` = `back`. The UI opens the `url`
+          of the `redirect` node without a click only in the response of the submit of
+          the step `identifier`. When the UI reads the flow at this step at a
+          different time (for example after the "Back" button of the browser), it
+          shows the step and waits for a click. If the browser does not open the URL,
+          the person can click the node.
+        - `connection_return`: native mode only. The start URL of a `redirect` node
+          sets this step, and the app waits for the return URI with `flow` and `code`
+          (see `GET /v1/connections/{connection_id}/callback`). Nodes: the text node
+          `connection_wait` (`info.connection_wait`, context `name`), the hidden
+          inputs `code` (label `field.code`) and `code_verifier` (label
+          `field.code_verifier`), and the button `action` = `cancel`
+          (`button.use_other_method`). Values `code` and `code_verifier`, or `action`
+          = `cancel`. `code_verifier` is the PKCE verifier of the `code_challenge` of
+          the start of the flow. OathID compares the verifier with the challenge
+          (S256). If the two values are correct, the flow continues: the next step, or
+          the result `authorization_code`. Else the flow returns to the step
+          `identifier` with the step message `error.connection_failed`. After `action`
+          = `cancel`, the flow returns to the step `identifier`. A different app cannot
+          use a stolen code, because it does not have the verifier.
+        - `profile`: in the `sign_in` and `registration` flows, after a sign-in or a
+          registration. The step occurs if the identity does not have a necessary trait
+          of the identity schema of the flow definition. The keyword
+          `required` of the schema gives the necessary traits. The member
+          `profile_step` of the flow definition sets when the step occurs. An upstream
+          registration with a missing trait always gets the step: OathID makes the
+          identity only after the step. Nodes: the text node `profile_intro`
+          (`info.profile`), one input `traits.<name>` for each missing necessary trait,
+          and the button `action` = `submit` (`button.continue`). Values: the
+          `traits.*` inputs (with `action` = `submit`).
+
+          The label key of the input `traits.<name>` is `field.<name>`, as in the
+          settings group `profile`. Its text is the `title` of the trait in the schema,
+          else the name. The schema of the trait gives the `input_type`: `string`
+          gives `text`, `format: email` gives `email`, `format: phone` gives `tel`, and
+          `boolean` gives `checkbox`. The identity schema validates the values. An
+          incorrect value gets the node message `error.traits_invalid`. A trait of
+          this step can be an identifier, for example a second email address. That
+          identifier stays unverified until the person proves it with a code.
+        - `link_connection`: in the `sign_in` flow, after the message
+          `error.connection_account_exists` and a sign-in with a method of the
+          identity. Nodes: the text node `link_connection` (`info.connection_link`,
+          context `name` and `account`), the button `action` = `link`
+          (`button.connection_link`, context `name`) and the button `action` = `skip`
+          (`button.skip`). `account` is the email address or the user name that the
+          provider gave for the provider account. Values `action` = `link` or `action`
+          = `skip`. After `link`, the identity gets the credential of the type
+          `connection`, and the flow continues with the success message
+          `success.connection_linked` (context `name`).
         - `password`: after `method` = `password`, for a known identifier. An unknown
           identifier also gets this step with the tenant setting `sign_in_form` =
           `uniform`, or if the tenant has the hook `migrate_credential`. Nodes: the
@@ -1338,7 +1611,11 @@ components:
           `action` with the value `resend`. For an SMS code, the text node
           `info.code_sent` has the masked phone number in the context value `address`.
           It shows the country code and the last two digits only, for example
-          `+44 •••••••• 00`.
+          `+44 •••••••• 00`. For the method `magic_link`, the text node uses
+          `info.link_sent` (context `address`): the email has a sign-in link and the
+          code. The link and the code are one credential: when the person uses one,
+          the other stops (see `POST /v1/links`). In native mode, the email has the
+          code only.
         - `passkey_enroll`: values `passkey`, or `action` with the value `skip`.
         - `second_factor`: after a first factor, if the identity has a second
           factor (an authenticator app or a security key), or if the flow must get a
@@ -1364,8 +1641,8 @@ components:
         Steps of the `settings` flow:
 
         - `settings`: the overview. Groups `profile`, `email`, `passkey`,
-          `security_key`, `totp`, `recovery_codes`, `password`, `consent` and
-          `delete`. The values are one of these:
+          `security_key`, `totp`, `recovery_codes`, `password`, `connection`, `consent`
+          and `delete`. The values are one of these:
           - `action` = `save_profile` with the `traits.*` inputs
           - `action` = `change_email` with `email`
           - `passkey` or `security_key` (a new credential)
@@ -1384,10 +1661,29 @@ components:
           identity has no password) or `action` = `change_password`, and the button
           `remove_credential`. After a new password, the message is
           `success.password_saved`.
-        - `step_up`: before a change of a credential or an identifier, and before
-          the deletion of the account, if the last authentication of the session is
-          older than the maximum age of the tenant. The nodes of the `step_up` flow.
-          After the authentication, OathID applies the change.
+
+          The group `connection` has the text node of each credential of the type
+          `connection` (`info.credential`) with its button `remove_credential`. It
+          also has one `redirect` node `link_connection` (`button.connection_link`,
+          context `name`) for each enabled connection with `button` = `true` that the
+          identity does not have. That node opens the start URL of the connection. The
+          recent sign-in rule of record 0023 applies to a link and a removal. After
+          the callback of the provider, OathID sends the browser to
+          `{ui_url}/account?flow={flow_id}`. If the subject of the provider belongs to
+          a different identity, the step gets the step message
+          `error.connection_linked_other` (context `name`). The removal of the last
+          sign-in method gets `error.last_method`. A removed link stops the sign-in
+          through that provider for the identity. The next sign-in with the same
+          subject is a new registration.
+        - `step_up`: if the last authentication of the session is older than the
+          maximum age of the tenant. The step comes before these actions:
+          - A change of a credential or an identifier
+          - The link of a connection
+          - The deletion of the account
+
+          The nodes of the `step_up` flow. After the authentication, OathID applies the
+          change. For a link, the flow returns to the step `settings`, and the person
+          selects the link again.
         - `totp_enroll`: an `image` node with the QR code, the key as text, and the
           input `totp_code`. Values `totp_code` (with `action` = `submit`), or
           `action` = `cancel`.
@@ -1448,8 +1744,8 @@ components:
         Optional. The group of the node. A UI can show each group as one section, for
         example in the `settings` step. A node without a group belongs to the default
         group. Values: `profile`, `email`, `passkey`, `security_key`, `totp`,
-        `recovery_code`, `recovery_codes`, `password`, `consent`, `delete`. Other
-        values can occur in a subsequent release.
+        `recovery_code`, `recovery_codes`, `password`, `connection`, `consent`,
+        `delete`. Other values can occur in a subsequent release.
       example: totp
     InputNode:
       type: object
@@ -1604,11 +1900,18 @@ components:
     RedirectNode:
       type: object
       description: |
-        A link to an upstream provider: social sign-in, OIDC or SAML 2.0. The
-        `identifier` step of the `sign_in` and `registration` flows has one `redirect`
-        node for each enabled connection of the tenant, in browser mode only. A native flow has
-        no `redirect` nodes. The UI opens `url` in the same window, as a top-level
-        `GET`. The node is not a value of a submit.
+        A link to an upstream provider: social sign-in, OIDC or SAML 2.0. These steps
+        have `redirect` nodes, in browser mode and in native mode:
+
+        - `identifier` of the `sign_in` and `registration` flows: one node `connection`
+          for each enabled connection of the tenant with `button` = `true`.
+        - `connection` (the domain routing): one node `connection`.
+        - `settings`, group `connection`: one node `link_connection` for each enabled
+          connection with `button` = `true` that the identity does not have.
+
+        In browser mode, the UI opens `url` in the same window, as a top-level `GET`.
+        In native mode, the app opens `url` in the system browser (RFC 8252). The node
+        is not a value of a submit.
       required: [type, name, value, url, provider, label]
       properties:
         type:
@@ -1616,6 +1919,7 @@ components:
           const: redirect
         name:
           type: string
+          description: '`connection`, or `link_connection` in the `settings` flow.'
           example: connection
         group:
           $ref: '#/components/schemas/NodeGroup'
@@ -1628,8 +1932,9 @@ components:
           format: uri
           description: |
             The start URL, an `https` URL with the issuer URL of the tenant as its base:
-            `{issuer}/v1/flows/{flow_id}/connections/{connection_id}`. The UI accepts
-            only an `https` URL, and `http` on `localhost`.
+            `{issuer}/v1/flows/{flow_id}/connections/{connection_id}`. In native mode,
+            the URL also has the query parameter `start`. The UI accepts only an
+            `https` URL, and `http` on `localhost`.
           example: https://login.example.com/v1/flows/flw_01JF6R/connections/con_01JF7A
         provider:
           type: string
@@ -1638,8 +1943,9 @@ components:
         label:
           $ref: '#/components/schemas/Label'
           description: |
-            The key `button.connection` ("Continue with {name}"), with the name of the
-            connection in the context value `name`.
+            The node `connection`: the key `button.connection` ("Continue with
+            {name}"). The node `link_connection`: the key `button.connection_link`
+            ("Link {name}"). The context value `name` is the name of the connection.
     Label:
       type: object
       required: [key, text]
@@ -1693,6 +1999,23 @@ components:
           example:
             identifier: ada@example.com
             method: email_code
+    LinkRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          description: The token from the fragment of the URL of the link page (`#token=`).
+    LinkResult:
+      type: object
+      description: The flow of the token. Read the flow at the UI path of its type.
+      required: [flow_id, flow_type]
+      properties:
+        flow_id:
+          type: string
+          example: flw_01JF6R
+        flow_type:
+          $ref: '#/components/schemas/FlowType'
     Result:
       oneOf:
         - $ref: '#/components/schemas/RedirectResult'

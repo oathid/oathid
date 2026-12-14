@@ -8,7 +8,7 @@
     {
       "name": "flows.json",
       "kind": "response",
-      "vectors": 55
+      "vectors": 60
     },
     {
       "name": "compat.json",
