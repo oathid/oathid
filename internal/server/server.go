@@ -63,11 +63,21 @@ type App struct {
 	OIDC     *oidc.Provider
 	Admin    *admin.API
 	Worker   *events.Worker
+	// FlowLimit is the rate limit of the Flow API. Nil means no limit.
+	FlowLimit *httpx.RateLimiter
 	// Build is the build information of the oathid_build_info metric.
 	Build telemetry.BuildInfo
 	// metrics has the collectors that read the store.
 	metrics *prometheus.Registry
 }
+
+// The names of the rate limit policies in the RateLimit and RateLimit-Policy
+// fields.
+const (
+	PolicyFlow  = "flow"
+	PolicyOAuth = "oauth"
+	PolicyAdmin = "admin"
+)
 
 // BuildInfo identifies the binary: the values of main.version, main.commit and
 // main.date.
@@ -80,6 +90,8 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 		fallback = tenant.DevSlug
 	}
 	a := &App{Cfg: cfg, Store: s, Keys: km, Build: BuildInfo{Version: "dev", Commit: "none", Date: "unknown"}}
+	rl := cfg.RateLimits
+	a.FlowLimit = httpx.NewRateLimiter(PolicyFlow, rl.Flow, rl.Window)
 	a.metrics = telemetry.NewRegistry(s, func() telemetry.BuildInfo { return a.Build })
 	a.Tenants = tenant.NewResolver(s, fallback)
 	a.Sessions = session.New(s)
@@ -90,6 +102,7 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	})
 	p, err := oidc.New(oidc.Deps{
 		Store: s, Tenants: a.Tenants, Sessions: a.Sessions, Keys: km, Risk: a.Risk, Hooks: a.Hooks, Flows: a.Flows,
+		RateLimit: httpx.NewRateLimiter(PolicyOAuth, rl.OAuth, rl.Window),
 	})
 	if err != nil {
 		return nil, err
@@ -98,6 +111,7 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	a.Flows.SetCodeIssuer(p)
 	a.Admin = admin.New(admin.Deps{
 		Store: s, Keys: km, Tenants: a.Tenants, Sessions: a.Sessions, Risk: a.Risk,
+		RateLimit: httpx.NewRateLimiter(PolicyAdmin, rl.Admin, rl.Window),
 	})
 	a.Worker = events.NewWorker(events.WorkerConfig{
 		Store: s, MasterKey: km.MasterKey(), SMTPURL: cfg.SMTPURL, Console: consoleEmail(cfg),
@@ -120,7 +134,14 @@ func (a *App) publicRouter() chi.Router {
 	r.NotFound(httpx.NotFound)
 	r.MethodNotAllowed(httpx.MethodNotAllowed)
 	a.healthRoutes(r)
-	r.Route("/v1", func(r chi.Router) { a.Flows.Routes(r) })
+	r.Route("/v1", func(r chi.Router) {
+		// In a group, the limit applies after the routing, thus the metrics of a
+		// refused request have the route of the request.
+		r.Group(func(r chi.Router) {
+			r.Use(a.FlowLimit.Middleware(tenant.RateKey, nil))
+			a.Flows.Routes(r)
+		})
+	})
 	a.OIDC.Routes(r)
 	return r
 }

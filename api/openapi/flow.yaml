@@ -69,6 +69,10 @@ paths:
         '201':
           description: The flow started.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             Set-Cookie:
               description: Browser mode only. The cookie `__Host-oathid_flow`.
               schema:
@@ -100,6 +104,11 @@ paths:
       responses:
         '200':
           description: The flow.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -124,6 +133,11 @@ paths:
       responses:
         '204':
           description: The flow is cancelled. Its state is `failed`.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '403':
           $ref: '#/components/responses/Problem403'
         '404':
@@ -157,6 +171,10 @@ paths:
         '200':
           description: The step is done. The flow has the next step, or a `result`.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             Set-Cookie:
               description: Browser mode only. The session cookie `__Host-oathid_session` when the flow makes a session.
               schema:
@@ -167,6 +185,11 @@ paths:
                 $ref: '#/components/schemas/Flow'
         '400':
           description: The values are not correct. The nodes have the messages.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -180,6 +203,11 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           description: Problem `step_mismatch`. The `step` is not the current step. Read the flow again.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/problem+json:
               schema:
@@ -204,6 +232,11 @@ paths:
       responses:
         '200':
           description: The current session.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -228,6 +261,11 @@ paths:
       responses:
         '204':
           description: The session is revoked.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '401':
           $ref: '#/components/responses/Problem401'
         '403':
@@ -268,6 +306,10 @@ paths:
         '200':
           description: The sessions.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             Cache-Control:
               schema:
                 type: string
@@ -304,6 +346,11 @@ paths:
       responses:
         '204':
           description: The session is revoked.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '401':
           $ref: '#/components/responses/Problem401'
         '403':
@@ -338,6 +385,10 @@ paths:
         '200':
           description: The theme.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               schema:
                 type: string
@@ -412,6 +463,48 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: An access token that the session issued.
+  headers:
+    RateLimit-Policy:
+      description: |
+        The rate limit of the endpoint. The syntax is from the IETF draft
+        `draft-ietf-httpapi-ratelimit-headers-12`: the policy name, the quota `q` (a
+        number of requests) and the window `w` (in seconds).
+
+        - The Flow API (`/v1/*`) has the policy `flow`.
+        - The OAuth endpoints `/oauth2/authorize`, `/oauth2/token`,
+          `/oauth2/userinfo`, `/oauth2/revoke` and `/oauth2/end_session` have the
+          policy `oauth`.
+
+        The quota applies to each tenant and client address. For an IPv6 address, the
+        client address is its /64 prefix. The operator sets the quota and the window in
+        the configuration of the process, and they do not change at runtime. This
+        header never gives the thresholds of the risk engine.
+
+        Each api process has its own counters. Thus, with more than one api process,
+        the header gives the limit of the process that sent the response. The health
+        endpoints, the discovery document, the JWKS and the 3xx responses do not have
+        this header. If the operator sets no limit, the responses do not have it.
+      schema:
+        type: string
+      example: '"flow";q=300;w=60'
+    RateLimit:
+      description: |
+        The rate limit of the client at the time of the response. The syntax is
+        from the IETF draft `draft-ietf-httpapi-ratelimit-headers-12`: the policy name,
+        the available quota `a` (the number of requests that stay in the current
+        window) and the effective window `w` (the number of seconds to the end of the
+        current window). The header is on the same responses as `RateLimit-Policy`.
+
+        A request over the quota gets `429` with the `Retry-After` header and `a=0`.
+        The Flow API, the authorize endpoint and the end session endpoint send the
+        problem `rate_limited`. The token, userinfo and revocation endpoints send the
+        OAuth error `rate_limited` (RFC 6749, section 5.2).
+        The risk engine can also refuse a request with `429` and `Retry-After`. Its
+        decisions do not change this header, and this header never gives its
+        thresholds. If a response has `Retry-After`, obey `Retry-After`.
+      schema:
+        type: string
+      example: '"flow";a=299;w=60'
   parameters:
     FlowId:
       name: flow_id
@@ -449,40 +542,70 @@ components:
   responses:
     Problem400:
       description: The request is not correct.
+      headers:
+        RateLimit:
+          $ref: '#/components/headers/RateLimit'
+        RateLimit-Policy:
+          $ref: '#/components/headers/RateLimit-Policy'
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
     Problem401:
       description: Problem `unauthenticated`. No valid session.
+      headers:
+        RateLimit:
+          $ref: '#/components/headers/RateLimit'
+        RateLimit-Policy:
+          $ref: '#/components/headers/RateLimit-Policy'
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
     Problem403:
       description: The request is not permitted, for example problem `csrf_invalid` or `first_party_required`.
+      headers:
+        RateLimit:
+          $ref: '#/components/headers/RateLimit'
+        RateLimit-Policy:
+          $ref: '#/components/headers/RateLimit-Policy'
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
     Problem404:
       description: Problem `not_found`.
+      headers:
+        RateLimit:
+          $ref: '#/components/headers/RateLimit'
+        RateLimit-Policy:
+          $ref: '#/components/headers/RateLimit-Policy'
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
     Problem410:
       description: Problem `flow_expired`. Start a new flow.
+      headers:
+        RateLimit:
+          $ref: '#/components/headers/RateLimit'
+        RateLimit-Policy:
+          $ref: '#/components/headers/RateLimit-Policy'
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
     Problem429:
       description: |
-        Problem `rate_limited`: the risk engine or a rate limit stopped the request.
+        Problem `rate_limited`: the request is over the rate limit (then the
+        `RateLimit` header has `a=0`), or the risk engine stopped the request.
         Problem `email_code_locked`: too many incorrect codes for the identifier. The
         email-code method is locked for it, and a passkey sign-in stays possible.
       headers:
+        RateLimit:
+          $ref: '#/components/headers/RateLimit'
+        RateLimit-Policy:
+          $ref: '#/components/headers/RateLimit-Policy'
         Retry-After:
           schema:
             type: integer
@@ -492,6 +615,11 @@ components:
             $ref: '#/components/schemas/Problem'
     ProblemDefault:
       description: An error.
+      headers:
+        RateLimit:
+          $ref: '#/components/headers/RateLimit'
+        RateLimit-Policy:
+          $ref: '#/components/headers/RateLimit-Policy'
       content:
         application/problem+json:
           schema:

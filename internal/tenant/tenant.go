@@ -157,6 +157,17 @@ func (r *Resolver) Middleware(next http.Handler) http.Handler {
 	})
 }
 
+// RateKey returns the key of the rate limits of the public listener: the
+// tenant and the network of the client (see httpx.ClientNetwork). It returns "" if
+// the request has no tenant.
+func RateKey(req *http.Request) string {
+	t := FromContext(req.Context())
+	if t == nil {
+		return ""
+	}
+	return t.ID + " " + httpx.ClientNetwork(req)
+}
+
 // AllowedOrigin tells if the origin is an allowed origin of a client of the tenant,
 // or the origin of the issuer or of the UI.
 func (r *Resolver) AllowedOrigin(ctx context.Context, t *store.Tenant, origin string) bool {
