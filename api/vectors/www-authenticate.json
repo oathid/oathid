@@ -1,0 +1,210 @@
+{
+  "format": 1,
+  "kind": "www-authenticate",
+  "description": "WWW-Authenticate headers and the result of the parse for the step-up challenge (RFC 9470).",
+  "vectors": [
+    {
+      "id": "www.acr_values",
+      "description": "The step-up challenge with acr_values.",
+      "headers": [
+        "Bearer error=\"insufficient_user_authentication\", error_description=\"A different authentication level is required\", acr_values=\"urn:oathid:aal2\""
+      ],
+      "expect": {
+        "step_up": true,
+        "acr_values": "urn:oathid:aal2",
+        "max_age": null
+      }
+    },
+    {
+      "id": "www.max_age.quoted",
+      "description": "The example of RFC 9470, section 3: max_age as a quoted string.",
+      "headers": [
+        "Bearer error=\"insufficient_user_authentication\", error_description=\"More recent authentication is required\", max_age=\"5\""
+      ],
+      "expect": {
+        "step_up": true,
+        "acr_values": null,
+        "max_age": 5
+      }
+    },
+    {
+      "id": "www.max_age.token",
+      "description": "max_age as a token.",
+      "headers": [
+        "Bearer error=\"insufficient_user_authentication\", max_age=300"
+      ],
+      "expect": {
+        "step_up": true,
+        "acr_values": null,
+        "max_age": 300
+      }
+    },
+    {
+      "id": "www.both",
+      "description": "acr_values with two values, and max_age 0.",
+      "headers": [
+        "Bearer error=\"insufficient_user_authentication\", acr_values=\"urn:oathid:aal2 urn:oathid:aal1\", max_age=\"0\""
+      ],
+      "expect": {
+        "step_up": true,
+        "acr_values": "urn:oathid:aal2 urn:oathid:aal1",
+        "max_age": 0
+      }
+    },
+    {
+      "id": "www.only_error",
+      "description": "The step-up challenge without acr_values and max_age.",
+      "headers": [
+        "Bearer error=\"insufficient_user_authentication\""
+      ],
+      "expect": {
+        "step_up": true,
+        "acr_values": null,
+        "max_age": null
+      }
+    },
+    {
+      "id": "www.case",
+      "description": "The scheme and the parameter names are not case-sensitive.",
+      "headers": [
+        "bearer ERROR=\"insufficient_user_authentication\", Acr_Values=\"urn:oathid:aal2\""
+      ],
+      "expect": {
+        "step_up": true,
+        "acr_values": "urn:oathid:aal2",
+        "max_age": null
+      }
+    },
+    {
+      "id": "www.spaces",
+      "description": "Spaces around the equals signs and before the commas.",
+      "headers": [
+        "Bearer error = \"insufficient_user_authentication\" , max_age = 120"
+      ],
+      "expect": {
+        "step_up": true,
+        "acr_values": null,
+        "max_age": 120
+      }
+    },
+    {
+      "id": "www.escaped",
+      "description": "A quoted string with an escaped quote and a comma.",
+      "headers": [
+        "Bearer error_description=\"The \\\"aal2\\\" level, or a higher level, is necessary\", error=\"insufficient_user_authentication\", acr_values=\"urn:oathid:aal2\""
+      ],
+      "expect": {
+        "step_up": true,
+        "acr_values": "urn:oathid:aal2",
+        "max_age": null
+      }
+    },
+    {
+      "id": "www.two_challenges",
+      "description": "A DPoP challenge, then the Bearer challenge, in one header.",
+      "headers": [
+        "DPoP algs=\"ES256 PS256\", error=\"invalid_token\", Bearer error=\"insufficient_user_authentication\", max_age=60"
+      ],
+      "expect": {
+        "step_up": true,
+        "acr_values": null,
+        "max_age": 60
+      }
+    },
+    {
+      "id": "www.token68",
+      "description": "A challenge with a token68, then the Bearer challenge.",
+      "headers": [
+        "Negotiate a87421000492aa874209af8bc028==, Bearer error=\"insufficient_user_authentication\", max_age=10"
+      ],
+      "expect": {
+        "step_up": true,
+        "acr_values": null,
+        "max_age": 10
+      }
+    },
+    {
+      "id": "www.two_lines",
+      "description": "Two header lines. The SDK reads them as one list.",
+      "headers": [
+        "Basic realm=\"api\"",
+        "Bearer error=\"insufficient_user_authentication\", acr_values=\"urn:oathid:aal2\""
+      ],
+      "expect": {
+        "step_up": true,
+        "acr_values": "urn:oathid:aal2",
+        "max_age": null
+      }
+    },
+    {
+      "id": "www.max_age.not_number",
+      "description": "A max_age that is not a number: no max_age.",
+      "headers": [
+        "Bearer error=\"insufficient_user_authentication\", max_age=\"ten\""
+      ],
+      "expect": {
+        "step_up": true,
+        "acr_values": null,
+        "max_age": null
+      }
+    },
+    {
+      "id": "www.max_age.negative",
+      "description": "A negative max_age: no max_age.",
+      "headers": [
+        "Bearer error=\"insufficient_user_authentication\", max_age=\"-5\""
+      ],
+      "expect": {
+        "step_up": true,
+        "acr_values": null,
+        "max_age": null
+      }
+    },
+    {
+      "id": "www.invalid_token",
+      "description": "A different error: no step-up challenge.",
+      "headers": [
+        "Bearer error=\"invalid_token\", error_description=\"The access token expired\""
+      ],
+      "expect": {
+        "step_up": false,
+        "acr_values": null,
+        "max_age": null
+      }
+    },
+    {
+      "id": "www.no_error",
+      "description": "A Bearer challenge without an error: no step-up challenge.",
+      "headers": [
+        "Bearer realm=\"api\""
+      ],
+      "expect": {
+        "step_up": false,
+        "acr_values": null,
+        "max_age": null
+      }
+    },
+    {
+      "id": "www.other_scheme",
+      "description": "The error in a challenge of a different scheme: no step-up challenge.",
+      "headers": [
+        "DPoP error=\"insufficient_user_authentication\", max_age=60"
+      ],
+      "expect": {
+        "step_up": false,
+        "acr_values": null,
+        "max_age": null
+      }
+    },
+    {
+      "id": "www.none",
+      "description": "No WWW-Authenticate header: no step-up challenge.",
+      "headers": [],
+      "expect": {
+        "step_up": false,
+        "acr_values": null,
+        "max_age": null
+      }
+    }
+  ]
+}

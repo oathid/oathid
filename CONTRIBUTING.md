@@ -33,6 +33,10 @@ the end-to-end gates are in the repository `oathid/sdk-node`. A change of the AP
 two commits: the OpenAPI documents here, then the copy and the generated types in
 `oathid/sdk-node`.
 
+The contract test vectors in `api/vectors/` change in the same commit as the OpenAPI
+documents. Run `go run ./scripts/vectors` to make them again. All SDKs run the vectors
+in their unit tests. [`api/vectors/README.md`](api/vectors/README.md) gives the format.
+
 ## Development environment
 
 1. Install Go (the version in `go.mod`) and Docker with Compose.
@@ -52,6 +56,7 @@ two commits: the OpenAPI documents here, then the copy and the generated types i
 | Build, vet and test | `go build ./... && go vet ./... && go test ./...` |
 | Short tests (no PostgreSQL) | `go test -short ./...` |
 | OpenAPI lint | `scripts/hooks/openapi-lint.sh` |
+| Contract test vectors | `go run ./scripts/vectors -check` |
 | License scan | `scripts/hooks/license-scan.sh` |
 
 ## Git hooks

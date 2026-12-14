@@ -1,0 +1,840 @@
+{
+  "format": 1,
+  "kind": "request",
+  "description": "Requests of native mode: the start, the submit bodies, the reads and the cancel, with their headers.",
+  "vectors": [
+    {
+      "id": "start.sign_in",
+      "description": "The start of a native sign-in, with PKCE, state, nonce, the scope offline_access and the locale of the device.",
+      "operation": "startFlow",
+      "params": {
+        "client_id": "cli_sample",
+        "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+        "locale": "fr-CA",
+        "nonce": "n-0S6_WzA2Mj",
+        "redirect_uri": "dev.oathid.sample:/callback",
+        "scope": "openid offline_access",
+        "state": "af0ifjsldkj",
+        "type": "sign_in"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Cookie",
+          "X-OathID-CSRF",
+          "X-OathID-Flow-Token"
+        ],
+        "body": {
+          "client_id": "cli_sample",
+          "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+          "code_challenge_method": "S256",
+          "locale": "fr-CA",
+          "mode": "native",
+          "nonce": "n-0S6_WzA2Mj",
+          "redirect_uri": "dev.oathid.sample:/callback",
+          "scope": "openid offline_access",
+          "state": "af0ifjsldkj",
+          "type": "sign_in"
+        }
+      }
+    },
+    {
+      "id": "start.registration",
+      "description": "The start of a native registration.",
+      "operation": "startFlow",
+      "params": {
+        "client_id": "cli_sample",
+        "code_verifier": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "nonce": "bm9uY2UtcmVnaXN0cmF0aW9u",
+        "scope": "openid",
+        "state": "c3RhdGUtcmVnaXN0cmF0aW9u",
+        "type": "registration"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Cookie",
+          "X-OathID-CSRF",
+          "X-OathID-Flow-Token"
+        ],
+        "body": {
+          "client_id": "cli_sample",
+          "code_challenge": "6oZqdX5MOLq_qBJ8vppAnT4fk6AP8UiP9zX8-Rev_9A",
+          "code_challenge_method": "S256",
+          "mode": "native",
+          "nonce": "bm9uY2UtcmVnaXN0cmF0aW9u",
+          "scope": "openid",
+          "state": "c3RhdGUtcmVnaXN0cmF0aW9u",
+          "type": "registration"
+        }
+      }
+    },
+    {
+      "id": "start.verification",
+      "description": "The start of a native verification. A native flow without a session must have PKCE.",
+      "operation": "startFlow",
+      "params": {
+        "client_id": "cli_sample",
+        "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+        "type": "verification"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Cookie",
+          "X-OathID-CSRF",
+          "X-OathID-Flow-Token"
+        ],
+        "body": {
+          "client_id": "cli_sample",
+          "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+          "code_challenge_method": "S256",
+          "mode": "native",
+          "type": "verification"
+        }
+      }
+    },
+    {
+      "id": "start.recovery",
+      "description": "The start of a native recovery.",
+      "operation": "startFlow",
+      "params": {
+        "client_id": "cli_sample",
+        "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+        "nonce": "bm9uY2UtcmVjb3Zlcnk",
+        "scope": "openid offline_access",
+        "state": "c3RhdGUtcmVjb3Zlcnk",
+        "type": "recovery"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Cookie",
+          "X-OathID-CSRF",
+          "X-OathID-Flow-Token"
+        ],
+        "body": {
+          "client_id": "cli_sample",
+          "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+          "code_challenge_method": "S256",
+          "mode": "native",
+          "nonce": "bm9uY2UtcmVjb3Zlcnk",
+          "scope": "openid offline_access",
+          "state": "c3RhdGUtcmVjb3Zlcnk",
+          "type": "recovery"
+        }
+      }
+    },
+    {
+      "id": "start.settings",
+      "description": "The start of a settings flow with the access token of the session. The flow gives no code, thus the request has no PKCE.",
+      "operation": "startFlow",
+      "params": {
+        "access_token": "c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA",
+        "client_id": "cli_sample",
+        "type": "settings"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Authorization": {
+            "value": "Bearer c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Cookie",
+          "X-OathID-CSRF",
+          "X-OathID-Flow-Token"
+        ],
+        "body": {
+          "client_id": "cli_sample",
+          "mode": "native",
+          "type": "settings"
+        }
+      }
+    },
+    {
+      "id": "start.step_up",
+      "description": "The start of a step-up flow for an acr value, with the access token of the session and PKCE for the new code.",
+      "operation": "startFlow",
+      "params": {
+        "access_token": "c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA",
+        "acr_values": "urn:oathid:aal2",
+        "client_id": "cli_sample",
+        "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+        "nonce": "bm9uY2Utc3RlcC11cA",
+        "scope": "openid offline_access",
+        "state": "c3RhdGUtc3RlcC11cA",
+        "type": "step_up"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Authorization": {
+            "value": "Bearer c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Cookie",
+          "X-OathID-CSRF",
+          "X-OathID-Flow-Token"
+        ],
+        "body": {
+          "acr_values": "urn:oathid:aal2",
+          "client_id": "cli_sample",
+          "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+          "code_challenge_method": "S256",
+          "mode": "native",
+          "nonce": "bm9uY2Utc3RlcC11cA",
+          "scope": "openid offline_access",
+          "state": "c3RhdGUtc3RlcC11cA",
+          "type": "step_up"
+        }
+      }
+    },
+    {
+      "id": "get.flow",
+      "description": "A read of the flow with the flow token.",
+      "operation": "getFlow",
+      "params": {
+        "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "X-OathID-Flow-Token": {
+            "value": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Content-Type",
+          "Cookie",
+          "X-OathID-CSRF"
+        ],
+        "body": null
+      }
+    },
+    {
+      "id": "submit.identifier",
+      "description": "The identifier and the method email_code.",
+      "operation": "submitFlow",
+      "params": {
+        "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/submit",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "X-OathID-Flow-Token": {
+            "value": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Cookie",
+          "X-OathID-CSRF"
+        ],
+        "body": {
+          "step": "identifier",
+          "values": {
+            "identifier": "ada@example.com",
+            "method": "email_code"
+          }
+        }
+      }
+    },
+    {
+      "id": "submit.identifier.passkey",
+      "description": "A passkey sign-in at the identifier step: the JSON form of the assertion.",
+      "operation": "submitFlow",
+      "params": {
+        "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/submit",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "X-OathID-Flow-Token": {
+            "value": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Cookie",
+          "X-OathID-CSRF"
+        ],
+        "body": {
+          "step": "identifier",
+          "values": {
+            "passkey": {
+              "authenticatorAttachment": "platform",
+              "clientExtensionResults": {},
+              "id": "QEFCQ0RFRkdISUpLTE1OTw",
+              "rawId": "QEFCQ0RFRkdISUpLTE1OTw",
+              "response": {
+                "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAQ",
+                "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUFoSWlNa0pTWW5LQ2txS3l3dExpOCIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6ODAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+                "signature": "MEUCIQDAwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3wIg4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3-Pn6-_z9_v8",
+                "userHandle": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF"
+              },
+              "type": "public-key"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "submit.code",
+      "description": "The email code with the button action = submit.",
+      "operation": "submitFlow",
+      "params": {
+        "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/submit",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "X-OathID-Flow-Token": {
+            "value": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Cookie",
+          "X-OathID-CSRF"
+        ],
+        "body": {
+          "step": "code",
+          "values": {
+            "action": "submit",
+            "code": "123456"
+          }
+        }
+      }
+    },
+    {
+      "id": "submit.code.resend",
+      "description": "A request for a new code.",
+      "operation": "submitFlow",
+      "params": {
+        "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/submit",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "X-OathID-Flow-Token": {
+            "value": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Cookie",
+          "X-OathID-CSRF"
+        ],
+        "body": {
+          "step": "code",
+          "values": {
+            "action": "resend"
+          }
+        }
+      }
+    },
+    {
+      "id": "submit.passkey_enroll",
+      "description": "A new passkey: the JSON form of the new credential.",
+      "operation": "submitFlow",
+      "params": {
+        "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/submit",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "X-OathID-Flow-Token": {
+            "value": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Cookie",
+          "X-OathID-CSRF"
+        ],
+        "body": {
+          "step": "passkey_enroll",
+          "values": {
+            "passkey": {
+              "authenticatorAttachment": "platform",
+              "clientExtensionResults": {},
+              "id": "QEFCQ0RFRkdISUpLTE1OTw",
+              "rawId": "QEFCQ0RFRkdISUpLTE1OTw",
+              "response": {
+                "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVglSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAQ",
+                "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiTURFeU16UTFOamM0T1RvN1BEMC1QMEJCUWtORVJVWkhTRWxLUzB4TlRrOCIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6ODAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+                "transports": [
+                  "internal",
+                  "hybrid"
+                ]
+              },
+              "type": "public-key"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "submit.passkey_enroll.skip",
+      "description": "No new passkey.",
+      "operation": "submitFlow",
+      "params": {
+        "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/submit",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "X-OathID-Flow-Token": {
+            "value": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Cookie",
+          "X-OathID-CSRF"
+        ],
+        "body": {
+          "step": "passkey_enroll",
+          "values": {
+            "action": "skip"
+          }
+        }
+      }
+    },
+    {
+      "id": "submit.second_factor.totp",
+      "description": "A TOTP code as the second factor.",
+      "operation": "submitFlow",
+      "params": {
+        "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/submit",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "X-OathID-Flow-Token": {
+            "value": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Cookie",
+          "X-OathID-CSRF"
+        ],
+        "body": {
+          "step": "second_factor",
+          "values": {
+            "method": "totp",
+            "totp_code": "123456"
+          }
+        }
+      }
+    },
+    {
+      "id": "submit.recovery_code",
+      "description": "A recovery code.",
+      "operation": "submitFlow",
+      "params": {
+        "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/submit",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "X-OathID-Flow-Token": {
+            "value": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Cookie",
+          "X-OathID-CSRF"
+        ],
+        "body": {
+          "step": "recovery_code",
+          "values": {
+            "action": "submit",
+            "recovery_code": "4F7K-2M9Q"
+          }
+        }
+      }
+    },
+    {
+      "id": "submit.settings.save_profile",
+      "description": "A change of the profile: the button and the traits inputs.",
+      "operation": "submitFlow",
+      "params": {
+        "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/submit",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "X-OathID-Flow-Token": {
+            "value": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Cookie",
+          "X-OathID-CSRF"
+        ],
+        "body": {
+          "step": "settings",
+          "values": {
+            "action": "save_profile",
+            "traits.name": "Ada King"
+          }
+        }
+      }
+    },
+    {
+      "id": "submit.settings.remove_credential",
+      "description": "The removal of a credential: the button value is the credential ID.",
+      "operation": "submitFlow",
+      "params": {
+        "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/submit",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "X-OathID-Flow-Token": {
+            "value": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Cookie",
+          "X-OathID-CSRF"
+        ],
+        "body": {
+          "step": "settings",
+          "values": {
+            "remove_credential": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH"
+          }
+        }
+      }
+    },
+    {
+      "id": "submit.delete_account",
+      "description": "The account deletion: the checkbox confirm as the JSON value true.",
+      "operation": "submitFlow",
+      "params": {
+        "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/submit",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "X-OathID-Flow-Token": {
+            "value": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Cookie",
+          "X-OathID-CSRF"
+        ],
+        "body": {
+          "step": "delete_account",
+          "values": {
+            "action": "delete",
+            "confirm": true
+          }
+        }
+      }
+    },
+    {
+      "id": "cancel.flow",
+      "description": "The cancel of the flow.",
+      "operation": "cancelFlow",
+      "params": {
+        "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+      },
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "X-OathID-Flow-Token": {
+            "value": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Authorization",
+          "Content-Type",
+          "Cookie",
+          "X-OathID-CSRF"
+        ],
+        "body": null
+      }
+    },
+    {
+      "id": "session.get",
+      "description": "A read of the session with the access token.",
+      "operation": "getSession",
+      "params": {
+        "access_token": "c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA"
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v1/session",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Authorization": {
+            "value": "Bearer c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Content-Type",
+          "Cookie",
+          "X-OathID-CSRF",
+          "X-OathID-Flow-Token"
+        ],
+        "body": null
+      }
+    },
+    {
+      "id": "session.delete",
+      "description": "A sign-out with the access token. Native mode sends no CSRF header.",
+      "operation": "deleteSession",
+      "params": {
+        "access_token": "c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA"
+      },
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/session",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Authorization": {
+            "value": "Bearer c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Content-Type",
+          "Cookie",
+          "X-OathID-CSRF",
+          "X-OathID-Flow-Token"
+        ],
+        "body": null
+      }
+    }
+  ]
+}

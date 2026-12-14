@@ -1,0 +1,77 @@
+{
+  "format": 1,
+  "kind": "base64url",
+  "description": "base64url values without padding (RFC 4648, section 5), as WebAuthn uses them.",
+  "vectors": [
+    {
+      "id": "base64url.empty",
+      "description": "No bytes.",
+      "valid": true,
+      "bytes": "",
+      "base64url": ""
+    },
+    {
+      "id": "base64url.one",
+      "description": "One byte: two characters, no padding.",
+      "valid": true,
+      "bytes": "00",
+      "base64url": "AA"
+    },
+    {
+      "id": "base64url.two",
+      "description": "Two bytes: three characters, no padding.",
+      "valid": true,
+      "bytes": "0001",
+      "base64url": "AAE"
+    },
+    {
+      "id": "base64url.three",
+      "description": "Three bytes: four characters.",
+      "valid": true,
+      "bytes": "000102",
+      "base64url": "AAEC"
+    },
+    {
+      "id": "base64url.minus_underscore",
+      "description": "Bytes that give - and _, not + and /.",
+      "valid": true,
+      "bytes": "fbff",
+      "base64url": "-_8"
+    },
+    {
+      "id": "base64url.high",
+      "description": "Bytes with the high bit.",
+      "valid": true,
+      "bytes": "ffefbe",
+      "base64url": "_---"
+    },
+    {
+      "id": "base64url.challenge",
+      "description": "A challenge of 32 bytes.",
+      "valid": true,
+      "bytes": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "base64url": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8"
+    },
+    {
+      "id": "base64url.user_handle",
+      "description": "A user handle: the bytes of an identity ID.",
+      "valid": true,
+      "bytes": "69646e5f30314b4351305a34473856364d335439523242374e3557315845",
+      "base64url": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF"
+    },
+    {
+      "id": "base64url.invalid.length",
+      "description": "Five characters: no bytes give this length. The decode fails.",
+      "valid": false,
+      "bytes": "",
+      "base64url": "AAAAA"
+    },
+    {
+      "id": "base64url.invalid.character",
+      "description": "A character that is not in the alphabet. The decode fails.",
+      "valid": false,
+      "bytes": "",
+      "base64url": "AB*D"
+    }
+  ]
+}

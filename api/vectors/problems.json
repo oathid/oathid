@@ -1,0 +1,1205 @@
+{
+  "format": 1,
+  "kind": "response",
+  "description": "Error responses: each problem code of the server, OAuth errors of the token endpoint and the step-up challenge of RFC 9470.",
+  "vectors": [
+    {
+      "id": "problem.invalid_request",
+      "description": "The problem invalid_request of the server: The request is not correct.",
+      "source": "flow_api",
+      "response": {
+        "status": 400,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "invalid_request",
+          "status": 400,
+          "title": "The request is not correct.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/invalid_request"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "invalid_request",
+        "status": 400,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.validation_failed",
+      "description": "The problem validation_failed of the server: One or more fields are not correct.",
+      "source": "flow_api",
+      "response": {
+        "status": 400,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "validation_failed",
+          "errors": [
+            {
+              "code": "invalid",
+              "pointer": "/traits/name"
+            }
+          ],
+          "status": 400,
+          "title": "One or more fields are not correct.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/validation_failed"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "validation_failed",
+        "status": 400,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.invalid_client",
+      "description": "The problem invalid_client of the server: The client is not known or not permitted.",
+      "source": "flow_api",
+      "response": {
+        "status": 400,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "invalid_client",
+          "status": 400,
+          "title": "The client is not known or not permitted.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/invalid_client"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "invalid_client",
+        "status": 400,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.invalid_return_to",
+      "description": "The problem invalid_return_to of the server: The return URL is not permitted for the client.",
+      "source": "flow_api",
+      "response": {
+        "status": 400,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "invalid_return_to",
+          "status": 400,
+          "title": "The return URL is not permitted for the client.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/invalid_return_to"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "invalid_return_to",
+        "status": 400,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.pkce_required",
+      "description": "The problem pkce_required of the server: The request must contain a PKCE code challenge with the method S256.",
+      "source": "flow_api",
+      "response": {
+        "status": 400,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "pkce_required",
+          "status": 400,
+          "title": "The request must contain a PKCE code challenge with the method S256.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/pkce_required"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "pkce_required",
+        "status": 400,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.unauthenticated",
+      "description": "The problem unauthenticated of the server: The request has no valid credentials.",
+      "source": "flow_api",
+      "response": {
+        "status": 401,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "unauthenticated",
+          "status": 401,
+          "title": "The request has no valid credentials.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/unauthenticated"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "SessionEndedError",
+          "browser": "SessionEndedError"
+        },
+        "code": "unauthenticated",
+        "status": 401,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": true
+      }
+    },
+    {
+      "id": "problem.forbidden",
+      "description": "The problem forbidden of the server: The credentials do not let the client do this operation.",
+      "source": "flow_api",
+      "response": {
+        "status": 403,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "forbidden",
+          "status": 403,
+          "title": "The credentials do not let the client do this operation.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/forbidden"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "forbidden",
+        "status": 403,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.csrf_invalid",
+      "description": "The problem csrf_invalid of the server: The CSRF token of the flow is missing or not correct.",
+      "source": "flow_api",
+      "response": {
+        "status": 403,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "csrf_invalid",
+          "status": 403,
+          "title": "The CSRF token of the flow is missing or not correct.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/csrf_invalid"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "CsrfInvalidError"
+        },
+        "code": "csrf_invalid",
+        "status": 403,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.first_party_required",
+      "description": "The problem first_party_required of the server: Only a first-party client can start a native flow.",
+      "source": "flow_api",
+      "response": {
+        "status": 403,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "first_party_required",
+          "status": 403,
+          "title": "Only a first-party client can start a native flow.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/first_party_required"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "first_party_required",
+        "status": 403,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.flow_disabled",
+      "description": "The problem flow_disabled of the server: The tenant does not let clients use this flow type.",
+      "source": "flow_api",
+      "response": {
+        "status": 403,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "flow_disabled",
+          "status": 403,
+          "title": "The tenant does not let clients use this flow type.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/flow_disabled"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "flow_disabled",
+        "status": 403,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.not_found",
+      "description": "The problem not_found of the server: The resource does not exist.",
+      "source": "flow_api",
+      "response": {
+        "status": 404,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "not_found",
+          "status": 404,
+          "title": "The resource does not exist.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/not_found"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "not_found",
+        "status": 404,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.method_not_allowed",
+      "description": "The problem method_not_allowed of the server: The resource does not accept this HTTP method.",
+      "source": "flow_api",
+      "response": {
+        "status": 405,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "method_not_allowed",
+          "status": 405,
+          "title": "The resource does not accept this HTTP method.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/method_not_allowed"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "method_not_allowed",
+        "status": 405,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.step_mismatch",
+      "description": "The problem step_mismatch of the server: The step is not the current step of the flow.",
+      "source": "flow_api",
+      "response": {
+        "status": 409,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "step_mismatch",
+          "detail": "the current step is code",
+          "status": 409,
+          "title": "The step is not the current step of the flow.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/step_mismatch"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "StepMismatchError",
+          "browser": "StepMismatchError"
+        },
+        "code": "step_mismatch",
+        "status": 409,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.flow_not_active",
+      "description": "The problem flow_not_active of the server: The flow is completed or failed.",
+      "source": "flow_api",
+      "response": {
+        "status": 409,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "flow_not_active",
+          "status": 409,
+          "title": "The flow is completed or failed.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/flow_not_active"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "flow_not_active",
+        "status": 409,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.identifier_taken",
+      "description": "The problem identifier_taken of the server: The identifier is already in use.",
+      "source": "flow_api",
+      "response": {
+        "status": 409,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "identifier_taken",
+          "status": 409,
+          "title": "The identifier is already in use.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/identifier_taken"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "identifier_taken",
+        "status": 409,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.conflict",
+      "description": "The problem conflict of the server: The state of the resource does not let the client do this operation.",
+      "source": "flow_api",
+      "response": {
+        "status": 409,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "conflict",
+          "status": 409,
+          "title": "The state of the resource does not let the client do this operation.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/conflict"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "conflict",
+        "status": 409,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.flow_expired",
+      "description": "The problem flow_expired of the server: The flow expired.",
+      "source": "flow_api",
+      "response": {
+        "status": 410,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "flow_expired",
+          "status": 410,
+          "title": "The flow expired.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/flow_expired"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "FlowExpiredError",
+          "browser": "FlowExpiredError"
+        },
+        "code": "flow_expired",
+        "status": 410,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.precondition_failed",
+      "description": "The problem precondition_failed of the server: The resource changed. Read it again.",
+      "source": "flow_api",
+      "response": {
+        "status": 412,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "precondition_failed",
+          "status": 412,
+          "title": "The resource changed. Read it again.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/precondition_failed"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "precondition_failed",
+        "status": 412,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.unsupported_media_type",
+      "description": "The problem unsupported_media_type of the server: The media type of the request is not supported.",
+      "source": "flow_api",
+      "response": {
+        "status": 415,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "unsupported_media_type",
+          "status": 415,
+          "title": "The media type of the request is not supported.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/unsupported_media_type"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "unsupported_media_type",
+        "status": 415,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.idempotency_key_reused",
+      "description": "The problem idempotency_key_reused of the server: The idempotency key was used with a different request.",
+      "source": "flow_api",
+      "response": {
+        "status": 422,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "idempotency_key_reused",
+          "status": 422,
+          "title": "The idempotency key was used with a different request.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/idempotency_key_reused"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "idempotency_key_reused",
+        "status": 422,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.precondition_required",
+      "description": "The problem precondition_required of the server: The request must send the If-Match header.",
+      "source": "flow_api",
+      "response": {
+        "status": 428,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "precondition_required",
+          "status": 428,
+          "title": "The request must send the If-Match header.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/precondition_required"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "precondition_required",
+        "status": 428,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.rate_limited",
+      "description": "The problem rate_limited of the server: Too many requests. Try again after some time.",
+      "source": "flow_api",
+      "response": {
+        "status": 429,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json",
+          "Retry-After": "30"
+        },
+        "body": {
+          "code": "rate_limited",
+          "status": 429,
+          "title": "Too many requests. Try again after some time.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/rate_limited"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "RateLimitedError",
+          "browser": "RateLimitedError"
+        },
+        "code": "rate_limited",
+        "status": 429,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": 30,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.internal_error",
+      "description": "The problem internal_error of the server: An internal error occurred.",
+      "source": "flow_api",
+      "response": {
+        "status": 500,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "internal_error",
+          "status": 500,
+          "title": "An internal error occurred.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/internal_error"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "internal_error",
+        "status": 500,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.service_unavailable",
+      "description": "The problem service_unavailable of the server: The service is not available at this time.",
+      "source": "flow_api",
+      "response": {
+        "status": 503,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "service_unavailable",
+          "status": 503,
+          "title": "The service is not available at this time.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/service_unavailable"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "service_unavailable",
+        "status": 503,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.consent_not_supported",
+      "description": "The problem consent_not_supported of the server: Only a first-party client can get an authorization code, because release 0.1 has no consent screen.",
+      "source": "flow_api",
+      "response": {
+        "status": 403,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "consent_not_supported",
+          "status": 403,
+          "title": "Only a first-party client can get an authorization code, because release 0.1 has no consent screen.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/consent_not_supported"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "consent_not_supported",
+        "status": 403,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.email_code_locked",
+      "description": "The problem email_code_locked of the server: Too many incorrect codes for this email address. Sign in with a passkey, or try again after some time.",
+      "source": "flow_api",
+      "response": {
+        "status": 429,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json",
+          "Retry-After": "30"
+        },
+        "body": {
+          "code": "email_code_locked",
+          "status": 429,
+          "title": "Too many incorrect codes for this email address. Sign in with a passkey, or try again after some time.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/email_code_locked"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "EmailCodeLockedError",
+          "browser": "EmailCodeLockedError"
+        },
+        "code": "email_code_locked",
+        "status": 429,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": 30,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.reauthentication_required",
+      "description": "The problem reauthentication_required of the server: The session must have a more recent sign-in for this operation.",
+      "source": "flow_api",
+      "response": {
+        "status": 403,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "reauthentication_required",
+          "max_age": 900,
+          "status": 403,
+          "title": "The session must have a more recent sign-in for this operation.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/reauthentication_required"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ReauthenticationRequiredError",
+          "browser": "ReauthenticationRequiredError"
+        },
+        "code": "reauthentication_required",
+        "status": 403,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": 900,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.unknown_code",
+      "description": "A problem code that the SDK does not know: ProblemError with the code.",
+      "source": "flow_api",
+      "response": {
+        "status": 400,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "organization_required",
+          "status": 400,
+          "title": "The flow must have an organization.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/organization_required"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "organization_required",
+        "status": 400,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.unknown_member",
+      "description": "A problem with an unknown member. The SDK ignores the member.",
+      "source": "flow_api",
+      "response": {
+        "status": 410,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "flow_expired",
+          "expired_at": "2026-12-14T09:15:00Z",
+          "status": 410,
+          "title": "The flow expired.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/flow_expired"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "FlowExpiredError",
+          "browser": "FlowExpiredError"
+        },
+        "code": "flow_expired",
+        "status": 410,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.without_code.410",
+      "description": "A response 410 without the member code, for example from a proxy. The status selects FlowExpiredError, and the code is http_ with the status.",
+      "source": "flow_api",
+      "response": {
+        "status": 410,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "status": 410,
+          "title": "Gone"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "FlowExpiredError",
+          "browser": "FlowExpiredError"
+        },
+        "code": "http_410",
+        "status": 410,
+        "trace_id": null,
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.without_code.429",
+      "description": "A response 429 without the member code, with Retry-After. The status selects RateLimitedError.",
+      "source": "flow_api",
+      "response": {
+        "status": 429,
+        "headers": {
+          "Content-Type": "application/problem+json",
+          "Retry-After": "12"
+        },
+        "body": {
+          "status": 429,
+          "title": "Too Many Requests"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "RateLimitedError",
+          "browser": "RateLimitedError"
+        },
+        "code": "http_429",
+        "status": 429,
+        "trace_id": null,
+        "retry_after": 12,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "problem.not_json.502",
+      "description": "A response that is not JSON, for example an error page of a gateway: ProblemError with the code http_ and the status.",
+      "source": "flow_api",
+      "response": {
+        "status": 502,
+        "headers": {
+          "Content-Type": "text/html"
+        },
+        "body": null,
+        "body_text": "<html><body><h1>502 Bad Gateway</h1></body></html>"
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "http_502",
+        "status": 502,
+        "trace_id": null,
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "oauth.invalid_grant",
+      "description": "The token endpoint refuses the code or the refresh token. The SDK removes the tokens from the store and gives SessionEndedError.",
+      "source": "token_endpoint",
+      "response": {
+        "status": 400,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": "invalid_grant",
+          "error_description": "The refresh token is not valid."
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "SessionEndedError",
+          "browser": "SessionEndedError"
+        },
+        "code": "invalid_grant",
+        "status": 400,
+        "trace_id": null,
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "oauth.rate_limited",
+      "description": "The token endpoint is over the rate limit: RateLimitedError with the wait time of Retry-After.",
+      "source": "token_endpoint",
+      "response": {
+        "status": 429,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/json",
+          "Retry-After": "30"
+        },
+        "body": {
+          "error": "rate_limited",
+          "error_description": "Too many requests. Try again after some time."
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "RateLimitedError",
+          "browser": "RateLimitedError"
+        },
+        "code": "rate_limited",
+        "status": 429,
+        "trace_id": null,
+        "retry_after": 30,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "oauth.invalid_client",
+      "description": "Another OAuth error: ProblemError with the error as the code.",
+      "source": "token_endpoint",
+      "response": {
+        "status": 401,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": "invalid_client",
+          "error_description": "The client is not known."
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "invalid_client",
+        "status": 401,
+        "trace_id": null,
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "stepup.acr_values",
+      "description": "An API of the enterprise asks for a higher acr value (RFC 9470): StepUpRequiredError with acr_values.",
+      "source": "resource_server",
+      "response": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": "Bearer error=\"insufficient_user_authentication\", error_description=\"A different authentication level is required\", acr_values=\"urn:oathid:aal2\""
+        },
+        "body": null
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "StepUpRequiredError",
+          "browser": "StepUpRequiredError"
+        },
+        "code": "insufficient_user_authentication",
+        "status": 401,
+        "trace_id": null,
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": "urn:oathid:aal2",
+        "refresh_first": false
+      }
+    },
+    {
+      "id": "stepup.max_age",
+      "description": "An API of the enterprise asks for a more recent authentication (RFC 9470): StepUpRequiredError with max_age.",
+      "source": "resource_server",
+      "response": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": "Bearer error=\"insufficient_user_authentication\", error_description=\"More recent authentication is required\", max_age=\"300\""
+        },
+        "body": null
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "StepUpRequiredError",
+          "browser": "StepUpRequiredError"
+        },
+        "code": "insufficient_user_authentication",
+        "status": 401,
+        "trace_id": null,
+        "retry_after": null,
+        "max_age": 300,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    }
+  ]
+}
