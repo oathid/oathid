@@ -103,8 +103,15 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The risk engine evaluates the submit before the engine reads the values.
-	ident := d.Identifier
+	ident := d.codeAddress()
 	if raw, ok := str(req.Values, "identifier"); ok && *f.Step == stepIdentifier {
+		if v, err := identity.NormalizeEmail(raw); err == nil {
+			ident = v
+		}
+	}
+	// A change of the email address sends a code to the new address. Thus the
+	// velocity rules count the submit for the new address, as a sign-in for it.
+	if raw, ok := str(req.Values, "email"); ok && *f.Step == stepSettings {
 		if v, err := identity.NormalizeEmail(raw); err == nil {
 			ident = v
 		}
