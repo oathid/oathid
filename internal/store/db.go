@@ -83,6 +83,28 @@ func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 
 // Migrate applies the migrations that are not applied.
 func (s *Store) Migrate(ctx context.Context) ([]string, error) {
+	return s.MigrateTo(ctx, "")
+}
+
+// MigrateTo applies the migrations that are not applied, from the first migration
+// to the migration with the number last (for example "0002"). If last is empty, it
+// applies all migrations. Tests use it to make the schema of a previous release.
+func (s *Store) MigrateTo(ctx context.Context, last string) ([]string, error) {
+	names, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(names)
+	if last != "" {
+		n := 0
+		for n < len(names) && migrationNumber(names[n]) <= last {
+			n++
+		}
+		if n == 0 || migrationNumber(names[n-1]) != last {
+			return nil, fmt.Errorf("no migration has the number %q", last)
+		}
+		names = names[:n]
+	}
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -97,11 +119,6 @@ func (s *Store) Migrate(ctx context.Context) ([]string, error) {
 		version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		return nil, err
 	}
-	names, err := fs.Glob(migrations.FS, "*.sql")
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(names)
 	var applied []string
 	for _, name := range names {
 		version := strings.TrimSuffix(name, ".sql")
@@ -129,6 +146,13 @@ func (s *Store) Migrate(ctx context.Context) ([]string, error) {
 		applied = append(applied, version)
 	}
 	return applied, nil
+}
+
+// migrationNumber returns the number of a migration file: "0002" for
+// "0002_client_assertions.sql".
+func migrationNumber(name string) string {
+	n, _, _ := strings.Cut(strings.TrimSuffix(name, ".sql"), "_")
+	return n
 }
 
 // maxSQLAttr is the maximum length of the SQL text in a span.

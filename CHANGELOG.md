@@ -26,6 +26,18 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
   `proxy`. `account-ui` on port 8000 has the account app and the public API paths.
   `admin-ui` on port 8001 has the admin app and the Admin API.
 
+### Fixed
+
+- The lists of the Admin API use the primary key index on each database collation.
+  Before this change, on a database with a linguistic default collation (for example
+  `en_US.UTF-8`), the database sorted all rows of the tenant for each page. The
+  migration `0003_id_collation` sets the collation "C" on the text ID columns. It
+  builds each index of these columns again, and it locks each table until it
+  commits. If it cannot get a lock in 5 seconds, it stops and changes nothing. Then
+  apply it again. During the upgrade, a process of release 0.1.0 can return an error
+  (SQLSTATE `0A000`) one time for each query on each database connection. To prevent
+  these errors, stop the processes of release 0.1.0 before the migration.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added
