@@ -19,7 +19,7 @@
 # date of the oathid image, set these variables before the build:
 #   OATHID_VERSION="$(git describe --tags --always)" \
 #   OATHID_COMMIT="$(git rev-parse HEAD)" \
-#   OATHID_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+#   OATHID_DATE="$(git log -1 --format=%cI)" \
 #     docker compose -f deploy/compose.yaml up --build
 #
 # Observability (record 0020): the profile "observability" adds the

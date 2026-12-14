@@ -11,7 +11,10 @@
 #   docker build -f deploy/oathid.Dockerfile -t oathid:dev \
 #     --build-arg VERSION="$(git describe --tags --always)" \
 #     --build-arg COMMIT="$(git rev-parse HEAD)" \
-#     --build-arg DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" .
+#     --build-arg DATE="$(git log -1 --format=%cI)" .
+#
+# DATE is an RFC 3339 date. The commit date keeps the Docker cache: a new
+# DATE makes Docker build the binary again.
 #
 # The release image does not use this file. GoReleaser builds it with
 # deploy/goreleaser.Dockerfile and sets the same values from the tag.
@@ -35,7 +38,7 @@ ARG DATE=
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux go build -trimpath \
-      -ldflags="-s -w -X main.version=${VERSION:-dev} -X main.commit=${COMMIT:-none} -X main.date=${DATE:-unknown}" \
+      -ldflags="-s -w -X 'main.version=${VERSION:-dev}' -X 'main.commit=${COMMIT:-none}' -X 'main.date=${DATE:-unknown}'" \
       -o /out/oathid ./cmd/oathid
 
 FROM gcr.io/distroless/static-debian13:nonroot
