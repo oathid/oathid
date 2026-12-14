@@ -28,6 +28,12 @@ sample app with one command, and signs in with an email code and with a passkey.
 
 To monitor the server, see the [observability guide](docs/how-to/observability.md).
 
+## Verify a release
+
+A signed release has cosign signatures for the image, the archives and
+`checksums.txt`. To examine them offline, for example at an air-gapped site, follow
+[Examine the signatures of a release](docs/how-to/verify-signatures.md).
+
 ## Contribute
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md). Each commit obeys Conventional Commits and has
