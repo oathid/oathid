@@ -14,10 +14,9 @@ Report each vulnerability privately through GitHub private vulnerability reporti
    problem, and its effect.
 3. Submit the report. Only the maintainers can read it.
 
-During the developer preview, the repository is private. If you cannot open the link,
-send a private message to a maintainer in [MAINTAINERS.md](MAINTAINERS.md). In the
-message, tell the maintainer that you have a security report. Do not send the details
-in that message.
+If you cannot open the link, send a private message to a maintainer in
+[MAINTAINERS.md](MAINTAINERS.md). In the message, tell the maintainer that you have a
+security report. Do not send the details in that message.
 
 ## What occurs after a report
 
@@ -34,9 +33,12 @@ Do not disclose the vulnerability before the advisory is public.
 
 | Version | Supported |
 |---|---|
-| 0.1.x (developer preview) | Yes. Corrections go into the next 0.1 or 0.2 release. |
+| The most recent 0.x minor release (developer preview) | Yes. Corrections go into the next release. |
+| Earlier 0.x releases | No. Install the most recent release. |
 
-A developer preview is not for production use.
+A developer preview is not for production use. Each merge to `main` can make a release.
+Thus a correction comes in a new patch or minor release, not in an earlier minor
+release.
 
 ## Scope
 
