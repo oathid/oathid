@@ -9,6 +9,19 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-14
+
+### Fixed
+
+- The cleanup of the worker deletes in batches of 1,000 rows. It waits 50 milliseconds
+  between two batches of one table, and each batch has a time limit of 30 seconds.
+  Thus one long statement does not hold locks or write much WAL on a large database.
+  One run deletes at most 1,000 batches for each table. Thus the first cleanup after
+  the upgrade deletes the expired rows of all earlier runs in batches, over one or
+  more runs. An error of one table does not stop the cleanup of the other tables. The
+  cleanup stops when the process stops. The repair of the signing keys runs before the
+  deletes.
+
 ## [0.9.0] - 2026-12-14
 
 ### Added
@@ -464,7 +477,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/oathid/oathid/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/oathid/oathid/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/oathid/oathid/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/oathid/oathid/compare/v0.6.0...v0.7.0
