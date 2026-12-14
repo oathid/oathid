@@ -50,8 +50,8 @@ paths:
         can start a flow, the request must contain a PKCE `code_challenge` with the
         method `S256`, and the response contains a `flow_token`.
 
-        The `settings` and `step_up` flows start only with the current session. In browser mode,
-        send the session cookie. In native mode, send an access token of the session
+        The `settings` and `step_up` flows start only with the current session. In
+        browser mode, send the session cookie. In native mode, send an access token of the session
         in the `Authorization` header. The token must be from a first-party client.
         Without a session, the response is `401` with the problem `unauthenticated`.
         The flow then belongs to that session.
@@ -503,8 +503,9 @@ components:
             separated by spaces, in the sequence of preference, as the OIDC parameter
             `acr_values`. Examples: `urn:oathid:aal1`, `urn:oathid:aal2`. The flow adds
             the steps that give the first value that the person can get. If the
-            person cannot get a value, the step `step_up` has the message
-            `error.acr_unavailable` and the button `action` = `cancel`.
+            person cannot get a value, the step (`second_factor` in a `sign_in`
+            flow, `step_up` in a `step_up` flow) has only the text node with the
+            message `error.acr_unavailable` and the button `action` = `cancel`.
           example: urn:oathid:aal2
         max_age:
           type: integer
@@ -607,7 +608,9 @@ components:
           factor (an authenticator app or a security key), or if the flow must get a
           higher `acr` value. Values `passkey` (a passkey or a security key), or
           `method` = `totp` with `totp_code`, or `method` = `recovery_code`, or
-          `method` = `email_code`. Each method is a group of nodes.
+          `method` = `email_code`. Each method is a group of nodes. If no method can
+          give the requested `acr`, the step has only a text node with the message
+          `error.acr_unavailable` and the button `action` = `cancel`.
         - `recovery_code`: values `recovery_code` (with `action` = `submit`), or
           `action` = `back`.
         - `consent`: an authorization request of a client without the first-party
@@ -795,6 +798,7 @@ components:
         src:
           type: string
           description: A `data:` URL of a PNG image.
+          pattern: '^data:image/png;base64,'
           example: data:image/png;base64,iVBORw0KGgo=
         width:
           type: integer
