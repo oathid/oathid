@@ -94,7 +94,7 @@ func build(root string) (map[string][]byte, error) {
 		make             func(*spec) (any, int, error)
 	}
 	parts := []part{
-		{"flows.json", "response", "Flow objects from the step builders of the server: each step of each flow type, and the completed and ended flows.", buildFlows},
+		{"flows.json", "response", "Flow objects from the step builders of the server: each step of each flow type, and the completed and ended flows. It also has the flows of the contract that the server does not make at this time (the contract cases).", buildFlows},
 		{"compat.json", "response", "Responses with fields and values that the contract does not have. Each SDK must accept them.", buildCompat},
 		{"problems.json", "response", "Error responses: each problem code of the server, OAuth errors of the token endpoint and the step-up challenge of RFC 9470.", buildProblems},
 		{"requests.json", "request", "Requests of native mode: the start, the submit bodies, the reads and the cancel, with their headers.", buildRequests},

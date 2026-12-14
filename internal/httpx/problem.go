@@ -69,6 +69,7 @@ var (
 	ErrConflict             = Code{"conflict", 409, "The state of the resource does not let the client do this operation."}
 	ErrFlowExpired          = Code{"flow_expired", 410, "The flow expired."}
 	ErrPreconditionFailed   = Code{"precondition_failed", 412, "The resource changed. Read it again."}
+	ErrPayloadTooLarge      = Code{"payload_too_large", 413, "The request body is larger than the maximum of the endpoint."}
 	ErrUnsupportedMediaType = Code{"unsupported_media_type", 415, "The media type of the request is not supported."}
 	ErrIdempotencyKeyReused = Code{"idempotency_key_reused", 422, "The idempotency key was used with a different request."}
 	ErrPreconditionRequired = Code{"precondition_required", 428, "The request must send the If-Match header."}
@@ -87,7 +88,7 @@ var AllCodes = []Code{
 	ErrInvalidRequest, ErrValidationFailed, ErrInvalidClient, ErrInvalidReturnTo, ErrPKCERequired,
 	ErrUnauthenticated, ErrForbidden, ErrCSRFInvalid, ErrFirstPartyRequired, ErrFlowDisabled,
 	ErrNotFound, ErrMethodNotAllowed, ErrStepMismatch, ErrFlowNotActive, ErrIdentifierTaken,
-	ErrConflict, ErrFlowExpired, ErrPreconditionFailed, ErrUnsupportedMediaType,
+	ErrConflict, ErrFlowExpired, ErrPreconditionFailed, ErrPayloadTooLarge, ErrUnsupportedMediaType,
 	ErrIdempotencyKeyReused, ErrPreconditionRequired, ErrRateLimited, ErrInternal, ErrUnavailable,
 	ErrConsentNotSupported, ErrEmailCodeLocked, ErrReauthenticationRequired,
 }

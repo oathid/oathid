@@ -100,6 +100,27 @@ func specOperations(t *testing.T, doc map[string]any) []specOperation {
 
 var pathParamRe = regexp.MustCompile(`\{([a-z_]+)\}`)
 
+// contractOnly are the operations of admin.yaml that the server does not serve at
+// this time. The contract change of a milestone adds them before the server code
+// (record 0032). TestOperationRoles does not compare their x-oathid-roles with the
+// router, because the router gives 404 to each role.
+//
+// Each server PR that adds a route removes its operations from this list and from
+// the list contractOnly in internal/server/openapi_test.go. The test stops in two
+// conditions:
+//   - A listed operation gets a response other than 404 not_found.
+//   - The list has an operation that admin.yaml does not have.
+var contractOnly = map[string]bool{
+	"GET /tenants/{tenant_id}/connections":                    true,
+	"POST /tenants/{tenant_id}/connections":                   true,
+	"GET /tenants/{tenant_id}/connections/{connection_id}":    true,
+	"PATCH /tenants/{tenant_id}/connections/{connection_id}":  true,
+	"DELETE /tenants/{tenant_id}/connections/{connection_id}": true,
+	"GET /tenants/{tenant_id}/identity-imports":               true,
+	"POST /tenants/{tenant_id}/identity-imports":              true,
+	"GET /tenants/{tenant_id}/identity-imports/{import_id}":   true,
+}
+
 // TestOperationRoles compares the extension x-oathid-roles of each operation of
 // admin.yaml with the role checks of the router. For each operation and each role,
 // the response must be 403 forbidden exactly when the role is not in the list.
@@ -141,7 +162,10 @@ func TestOperationRoles(t *testing.T) {
 		keys[role], _ = h.key(role, nil)
 	}
 	n := 0
+	listed := map[string]bool{}
 	for _, op := range ops {
+		key := op.method + " " + op.path
+		listed[key] = contractOnly[key]
 		tid := ""
 		if strings.Contains(op.path, "{tenant_id}") {
 			n++
@@ -168,6 +192,13 @@ func TestOperationRoles(t *testing.T) {
 			if r.status >= 400 {
 				r.decode(t, &p)
 			}
+			if contractOnly[key] {
+				if r.status != 404 || p.Code != "not_found" {
+					t.Errorf("%s (%s): the server gives the role %s the status %d. Remove the operation from contractOnly: %s",
+						op.id, key, role, r.status, r.body)
+				}
+				continue
+			}
 			forbidden := r.status == 403 && p.Code == "forbidden"
 			// A refusal before the role check does not show if the router lets the
 			// role use the operation.
@@ -183,6 +214,11 @@ func TestOperationRoles(t *testing.T) {
 				t.Errorf("%s (%s %s): x-oathid-roles does not have %s, but the router does not give 403 forbidden: %d %s",
 					op.id, op.method, op.path, role, r.status, r.body)
 			}
+		}
+	}
+	for key := range contractOnly {
+		if !listed[key] {
+			t.Errorf("contractOnly has %s, but admin.yaml does not", key)
 		}
 	}
 }

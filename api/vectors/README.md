@@ -14,6 +14,11 @@ sources:
 - The step builders of the server (`ContractSamples` in `internal/flow`)
 - The cases in `scripts/vectors/cases.go`
 
+The contract can have a step or a node before the server makes it. For such a flow,
+`cases.go` has a contract case: a flow sample of the server with changes. The flow is
+in `flows.json`, with the ID that the sample of the server will have. When the server
+makes the sample, the contract case goes away and the ID does not change.
+
 The program validates each vector against the schemas of `flow.yaml`. To make the files
 again, run this command from the root of the repository:
 
@@ -41,7 +46,7 @@ again in the same commit.
 | File | Vectors |
 |---|---|
 | `index.json` | The format, the version of `flow.yaml` and the list of files |
-| `flows.json` | A flow object for each step of each flow type, and the completed and ended flows |
+| `flows.json` | A flow object for each step of each flow type and each node type, and the completed and ended flows |
 | `compat.json` | Flows with optional members, unknown members and unknown values |
 | `problems.json` | Each problem code of the server, OAuth errors and the step-up challenge |
 | `requests.json` | The requests of native mode: the start, the submits, the reads and the cancel |

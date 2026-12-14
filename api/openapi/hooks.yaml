@@ -97,6 +97,40 @@ webhooks:
             application/json:
               schema:
                 $ref: '#/components/schemas/BeforeTokenResponse'
+  migrate_credential:
+    post:
+      operationId: migrateCredential
+      summary: Before a password sign-in with an identifier that is not in the store
+      description: |
+        OathID calls this hook only for the method `password`, and only when the
+        identifier is not in the store. The risk engine evaluates the attempt before
+        the call. The extension does a check of the password in an earlier store.
+
+        - `migrate`: OathID makes the identity from `identity`, with an Argon2id hash
+          of the password, and the sign-in continues.
+        - `reject`: OathID refuses the sign-in, as for an incorrect password.
+        - `not_found`: OathID refuses the sign-in, as for an unknown identifier.
+
+        The failure policy and the circuit breaker of the hook apply. The request
+        contains a password, thus the URL of the hook must use `https`. No log of
+        OathID contains the request body.
+      parameters:
+        - $ref: '#/components/parameters/WebhookId'
+        - $ref: '#/components/parameters/WebhookTimestamp'
+        - $ref: '#/components/parameters/WebhookSignature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MigrateCredentialRequest'
+      responses:
+        '200':
+          description: The decision of the extension.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MigrateCredentialResponse'
 components:
   securitySchemes:
     webhookSignature:
@@ -133,7 +167,7 @@ components:
       properties:
         hook:
           type: string
-          enum: [before_registration, after_registration, before_token]
+          enum: [before_registration, after_registration, before_token, migrate_credential]
         tenant_id:
           type: string
           example: ten_01JF6P
@@ -255,3 +289,53 @@ components:
               type: string
             text:
               type: string
+    MigrateCredentialRequest:
+      allOf:
+        - $ref: '#/components/schemas/HookEnvelope'
+        - type: object
+          required: [identifier, password]
+          properties:
+            identifier:
+              type: object
+              required: [type, value]
+              properties:
+                type:
+                  type: string
+                  enum: [email, phone]
+                value:
+                  type: string
+                  example: ada@example.com
+            password:
+              type: string
+              format: password
+              description: |
+                The password of the sign-in attempt. Do not keep it, and do not write
+                it to a log.
+    MigrateCredentialResponse:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [migrate, reject, not_found]
+        identity:
+          type: object
+          description: '`migrate` only, and then it is necessary. The identity schema validates the traits.'
+          required: [traits, identifiers]
+          properties:
+            traits:
+              type: object
+              additionalProperties: true
+            identifiers:
+              type: array
+              items:
+                type: object
+                required: [type, value, verified]
+                properties:
+                  type:
+                    type: string
+                    enum: [email, phone]
+                  value:
+                    type: string
+                  verified:
+                    type: boolean

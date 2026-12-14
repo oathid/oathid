@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/oathid/oathid/internal/flow"
 )
@@ -38,8 +40,8 @@ var compatCases = []compatCase{
 		base: "sign_in.native.completed", ops: []patch{{"add", "/result/code_expires_in", 60}}, ignored: []string{"/result/code_expires_in"}},
 	{id: "compat.node_type", desc: "An unknown node type, for example a node of a subsequent release. The SDK keeps the node as an unknown node with its type and its name.",
 		base: "sign_in.native.identifier", ops: []patch{{"add", "/step/nodes/2", map[string]any{
-			"type": "redirect", "name": "provider", "provider": "google", "url": "https://accounts.example.com/authorize",
-			"label": map[string]any{"key": "button.provider", "text": "Continue with Google"}, "messages": []any{},
+			"type": "select", "name": "organization", "options": []any{map[string]any{"value": "org_01", "text": "Example Ltd"}},
+			"label": map[string]any{"key": "field.organization", "text": "Organization"}, "messages": []any{},
 		}}}, unknown: []string{"/step/nodes/2/type"}},
 	{id: "compat.result_type", desc: "An unknown result type. The SDK keeps the result as an unknown result with its type.",
 		base: "sign_in.native.completed", ops: []patch{{"replace", "/result", map[string]any{"type": "device_authorization", "user_code": "WDJB-MJHT"}}},
@@ -64,6 +66,105 @@ var compatCases = []compatCase{
 		base: "sign_in.native.identifier", ops: []patch{{"replace", "/step/name", "select_organization"}}},
 	{id: "compat.optional.label_context", desc: "A label with the optional member context.",
 		base: "sign_in.native.identifier", ops: []patch{{"add", "/step/nodes/2/label/context", map[string]any{"client_name": "OathID"}}}},
+}
+
+// contractCase is a flow of the contract that the step builders of the server do not
+// make at this time. An example is a step of a method that a subsequent change of the
+// server adds. The program makes the flow from a sample of the server with patches.
+// It validates the flow against flow.yaml and adds it to flows.json. If status is
+// not 0, it replaces the status of the sample. When the server makes a sample with
+// the same ID, remove the case: the program stops if the two exist.
+type contractCase struct {
+	id, desc string
+	base     string
+	status   int
+	ops      []patch
+}
+
+// The values of the contract cases.
+const (
+	contractIssuer    = "http://localhost:8000"
+	contractFlowID    = "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC"
+	contractEmail     = "ada@example.com"
+	contractMinLength = 15
+	contractMaxLength = 128
+)
+
+// label returns a label, and a context if ctx is not nil.
+func label(key, text string, ctx map[string]any) map[string]any {
+	l := map[string]any{"key": key, "text": text}
+	if ctx != nil {
+		l["context"] = ctx
+	}
+	return l
+}
+
+func button(name, value, key, text string) map[string]any {
+	return map[string]any{"type": "button", "name": name, "value": value, "label": label(key, text, nil), "messages": []any{}}
+}
+
+// redirectNode returns the redirect node of a connection of the flow contractFlowID.
+func redirectNode(id, provider, name string) map[string]any {
+	return map[string]any{
+		"type": "redirect", "name": "connection", "value": id,
+		"url":      contractIssuer + "/v1/flows/" + contractFlowID + "/connections/" + id,
+		"provider": provider,
+		"label":    label("button.connection", "Continue with "+name, map[string]any{"name": name}),
+	}
+}
+
+// hiddenIdentifier is the hidden input identifier of the steps password and
+// password_create. It lets a password manager keep the identifier and the password
+// as a pair.
+func hiddenIdentifier() map[string]any {
+	return map[string]any{
+		"type": "input", "name": "identifier", "input_type": "hidden", "required": false, "value": contractEmail,
+		"label": label("field.identifier", "Email address", nil), "attributes": map[string]any{"autocomplete": "username"},
+		"messages": []any{},
+	}
+}
+
+var contractCases = []contractCase{
+	{id: "sign_in.browser.identifier.connections", desc: "A browser sign-in with the method password and two connections: the password button, and a redirect node for each connection with its start URL.",
+		base: "sign_in.browser.identifier", ops: []patch{
+			{"add", "/step/nodes/3", button("method", "password", "button.password", "Sign in with a password")},
+			{"add", "/step/nodes/4", redirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XN", "google", "Google")},
+			{"add", "/step/nodes/5", redirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XP", "saml", "Example Corp")},
+		}},
+	{id: "sign_in.native.password", desc: "The password step: the hidden input identifier for the password manager, the password, and the buttons submit and back.",
+		base: "sign_in.native.code", ops: []patch{{"replace", "/step", map[string]any{
+			"name": "password",
+			"nodes": []any{
+				hiddenIdentifier(),
+				map[string]any{
+					"type": "input", "name": "password", "input_type": "password", "required": true,
+					"label": label("field.password", "Password", nil), "attributes": map[string]any{"autocomplete": "current-password"},
+					"messages": []any{},
+				},
+				button("action", "submit", "button.sign_in", "Sign in"),
+				button("action", "back", "button.use_other_method", "Use a different method"),
+			},
+			"messages": []any{},
+		}}}},
+	{id: "registration.native.password_create", desc: "A new password after the code of a registration: the hidden input identifier, and the password with the length limits and the hint.",
+		base: "registration.native.code", ops: []patch{{"replace", "/step", map[string]any{
+			"name": "password_create",
+			"nodes": []any{
+				hiddenIdentifier(),
+				map[string]any{
+					"type": "input", "name": "password", "input_type": "password", "required": true,
+					"label": label("field.new_password", "New password", nil),
+					"hint": label("hint.password_length", fmt.Sprintf("Use %d to %d characters.", contractMinLength, contractMaxLength),
+						map[string]any{"min": contractMinLength, "max": contractMaxLength}),
+					"attributes": map[string]any{
+						"autocomplete": "new-password", "minlength": strconv.Itoa(contractMinLength), "maxlength": strconv.Itoa(contractMaxLength),
+					},
+					"messages": []any{},
+				},
+				button("action", "submit", "button.continue", "Continue"),
+			},
+			"messages": []any{},
+		}}}},
 }
 
 // errorRule is the typed error of a problem code.

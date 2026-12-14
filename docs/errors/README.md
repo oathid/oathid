@@ -22,6 +22,7 @@ Each problem (RFC 9457) of OathID has a stable `code`. Each code has a page here
 | [`conflict`](conflict.md) | 409 | The state of the resource does not let the client do this operation. |
 | [`flow_expired`](flow_expired.md) | 410 | The flow expired. |
 | [`precondition_failed`](precondition_failed.md) | 412 | The resource changed. Read it again. |
+| [`payload_too_large`](payload_too_large.md) | 413 | The request body is larger than the maximum of the endpoint. |
 | [`unsupported_media_type`](unsupported_media_type.md) | 415 | The media type of the request is not supported. |
 | [`idempotency_key_reused`](idempotency_key_reused.md) | 422 | The idempotency key was used with a different request. |
 | [`precondition_required`](precondition_required.md) | 428 | The request must send the If-Match header. |
