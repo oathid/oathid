@@ -13,6 +13,9 @@ An identity of the tenant has this identifier, for example this email address. E
 ## Causes
 
 - A different identity has the same email address.
+- In an identity import, a line has an identifier of a different identity. The response
+  is not this problem: the job adds the line to the count `failed`, and the error of the
+  line has the code `identifier_taken`. See [Import identities](../how-to/import-identities.md).
 
 ## What to do
 

@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/mail"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -154,7 +156,10 @@ func Identifiers(s *store.IdentitySchema, traits json.RawMessage) ([]store.Ident
 		return nil, httpx.Invalid(httpx.FieldError{Pointer: "/traits", Code: "invalid_json"})
 	}
 	var out []store.Identifier
-	for name, prop := range doc.Properties {
+	// The sequence of the names makes the result and the first error the same at
+	// each call.
+	for _, name := range slices.Sorted(maps.Keys(doc.Properties)) {
+		prop := doc.Properties[name]
 		if prop.Ext == nil || prop.Ext.Identifier == "" {
 			continue
 		}
@@ -213,15 +218,29 @@ func Create(ctx context.Context, q *store.Q, tenantID string, p CreateParams) (*
 	if p.SchemaID == "" {
 		p.SchemaID = store.DefaultSchemaID
 	}
-	if p.State == "" {
-		p.State = "active"
-	}
 	sch, err := q.GetSchema(ctx, tenantID, p.SchemaID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, httpx.Invalid(httpx.FieldError{Pointer: "/schema_id", Code: "not_found"})
 	}
 	if err != nil {
 		return nil, err
+	}
+	ident, err := Prepare(sch, p)
+	if err != nil {
+		return nil, err
+	}
+	if err := Insert(ctx, q, ident, nil); err != nil {
+		return nil, err
+	}
+	return ident, nil
+}
+
+// Prepare validates the traits with the schema sch. It returns a new identity of the
+// tenant of the schema, with the normalized traits and the identifiers of the traits.
+// It does not write to the store: Insert does.
+func Prepare(sch *store.IdentitySchema, p CreateParams) (*store.Identity, error) {
+	if p.State == "" {
+		p.State = "active"
 	}
 	traits, err := NormalizeTraits(sch, p.Traits)
 	if err != nil {
@@ -240,26 +259,30 @@ func Create(ctx context.Context, q *store.Q, tenantID string, p CreateParams) (*
 			idents[i].Verified, idents[i].VerifiedAt = true, &now
 		}
 	}
-	ident := &store.Identity{
-		TenantID: tenantID, ID: id.New(id.Identity), SchemaID: p.SchemaID, State: p.State, Traits: traits,
+	return &store.Identity{
+		TenantID: sch.TenantID, ID: id.New(id.Identity), SchemaID: sch.ID, State: p.State, Traits: traits,
 		Identifiers: idents,
-	}
+	}, nil
+}
+
+// Insert writes an identity of Prepare and its identifiers to the store. It also
+// writes the audit event (with details) and the event oathid.identity.created. A
+// taken identifier gives the identifier_taken error. Call it in a transaction.
+func Insert(ctx context.Context, q *store.Q, ident *store.Identity, details map[string]any) error {
 	if err := q.CreateIdentity(ctx, ident); err != nil {
 		if errors.Is(err, store.ErrDuplicate) {
-			return nil, &httpx.Error{Code: httpx.ErrIdentifierTaken, Fields: []httpx.FieldError{{Pointer: "/traits", Code: "identifier_taken"}}}
+			return &httpx.Error{Code: httpx.ErrIdentifierTaken, Fields: []httpx.FieldError{{Pointer: "/traits", Code: "identifier_taken"}}}
 		}
-		return nil, err
+		return err
 	}
-	if err := audit.Write(ctx, q, tenantID, audit.Entry{Action: "identity.created", TargetType: "identity", TargetID: ident.ID}); err != nil {
-		return nil, err
+	if err := audit.Write(ctx, q, ident.TenantID, audit.Entry{Action: "identity.created", TargetType: "identity", TargetID: ident.ID,
+		Details: details}); err != nil {
+		return err
 	}
 	actor := audit.ActorFrom(ctx)
-	if err := events.Emit(ctx, q, tenantID, events.IdentityCreated, ident.ID, map[string]any{
+	return events.Emit(ctx, q, ident.TenantID, events.IdentityCreated, ident.ID, map[string]any{
 		"identity_id": ident.ID, "state": ident.State, "actor": map[string]any{"type": actor.Type, "id": nilIfEmpty(actor.ID)},
-	}); err != nil {
-		return nil, err
-	}
-	return ident, nil
+	})
 }
 
 // Update validates the new traits and writes the identity with its identifiers, its

@@ -96,7 +96,7 @@ func TestVerifyReadsTheParameters(t *testing.T) {
 	if !NeedsRehash(h) {
 		t.Fatal("a hash with other parameters needs no rehash")
 	}
-	for _, h := range []string{"$2b$12$abcdefghijklmnopqrstuuJ0hp0pZ2iQ5jkGq9aE7zcPj4Y3bQ1Wm", "$pbkdf2-sha256$29000$c2FsdA$aGFzaA", "plain", ""} {
+	for _, h := range []string{"$2b$12$abcdefghijklmnopqrstuuJ0hp0pZ2iQ5jkGq9aE7zcPj4Y3bQ1W", "$pbkdf2-sha256$29000$c2FsdA$aGFzaA", "plain", ""} {
 		if _, err := Verify(context.Background(), "x", h); !errors.Is(err, ErrMalformed) {
 			t.Fatalf("Verify(%q) err %v", h, err)
 		}
