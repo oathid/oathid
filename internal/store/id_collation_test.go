@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/store"
@@ -221,6 +223,43 @@ func TestIDColumnsUseCollationC(t *testing.T) {
 	}
 	if cols := idColumnsWithoutC(t, ctx, s); len(cols) > 0 {
 		t.Fatalf("text ID columns without COLLATE \"C\": %v", cols)
+	}
+}
+
+// TestIDCollationMigrationLockTimeout makes sure that migration 0003 does not wait
+// long for a lock while a running process holds one. Then the migration must stop
+// with the error lock_not_available and change nothing. After the lock is released,
+// the migration applies.
+func TestIDCollationMigrationLockTimeout(t *testing.T) {
+	ctx := context.Background()
+	s := storetest.NewWith(t, storetest.Options{MigrateTo: previousSchema})
+	// An open read transaction holds an ACCESS SHARE lock on audit_events.
+	tx, err := s.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `SELECT count(*) FROM audit_events`); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err = s.Migrate(ctx)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+		t.Fatalf("migrate with a held lock: error %v, want lock_not_available (55P03)", err)
+	}
+	if d := time.Since(start); d > 30*time.Second {
+		t.Fatalf("the migration waited %v for the lock", d)
+	}
+	if cols := idColumnsWithoutC(t, ctx, s); len(cols) == 0 {
+		t.Fatal("the migration that stopped changed the columns")
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := s.Migrate(ctx)
+	if err != nil || !slices.Contains(applied, "0003_id_collation") {
+		t.Fatalf("migrate after the lock: applied %v, error %v", applied, err)
 	}
 }
 

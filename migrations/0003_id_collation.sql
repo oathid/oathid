@@ -17,20 +17,35 @@
 -- Effect on the database: the tables do not change on disk, because "C" and each
 -- deterministic collation have the same equality. For the same cause, the foreign
 -- keys stay valid without a new check. PostgreSQL builds each index that contains
--- one of these columns again. The migration holds an ACCESS EXCLUSIVE lock on each
--- table until it commits. On a large database, the index build can take some time.
+-- one of these columns again. On a large database, the index build can take some
+-- time.
+--
+-- Locks: first, the migration locks all these tables (ACCESS EXCLUSIVE). It holds
+-- the locks until it commits. During this time, the queries on these tables wait.
+-- If the migration cannot get a lock in 5 seconds, it stops with the error
+-- lock_not_available (SQLSTATE 55P03) and changes nothing. Then apply it again. A
+-- deadlock with a transaction of a running process has the same result.
 --
 -- Effect on the processes of the previous release: the migration changes the
 -- result type of the queries that return these columns. A database connection that
 -- prepared such a query before the migration gets the error "cached plan must not
 -- change result type" (SQLSTATE 0A000) one time for that query. Then the driver
--- prepares the query again.
+-- prepares the query again. The processes of this release apply the migrations
+-- before they use the database, thus they do not get this error.
 --
 -- Compatibility: the queries of this release keep the explicit COLLATE "C". Thus
 -- this release gives the correct order on the schema of the previous release too.
 -- On this schema the explicit collation is the collation of the index, and the
 -- planner uses the index. A subsequent release removes the explicit COLLATE "C"
 -- from the queries (contract step).
+
+SET LOCAL lock_timeout = '5s';
+
+LOCK TABLE tenants, api_keys, identity_schemas, themes, clients, flow_definitions,
+    risk_policies, identities, identifiers, credentials, sessions, flows,
+    auth_requests, refresh_tokens, signing_keys, webhooks, outbox, audit_events,
+    risk_signals, client_assertions
+    IN ACCESS EXCLUSIVE MODE;
 
 ALTER TABLE tenants
     ALTER COLUMN id TYPE text COLLATE "C";
