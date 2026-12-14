@@ -131,6 +131,9 @@ type flowData struct {
 
 	// Auth is the authentication state of the flow.
 	Auth authState `json:"auth"`
+	// Methods is a copy of the methods of Auth. A flow of an earlier release has
+	// only this field. Remove it in a release after Preview 2.
+	Methods []string `json:"methods,omitempty"`
 }
 
 func (d *flowData) has(method string) bool {
@@ -219,7 +222,7 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := flowKinds[req.Type]; !ok {
-		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/type", Code: "invalid", Detail: "use sign_in, registration or verification"}))
+		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/type", Code: "invalid", Detail: "use " + flowKindList()}))
 		return
 	}
 	if req.Mode == "" {
@@ -540,6 +543,9 @@ func failFlow(ctx context.Context, q *store.Q, t *store.Tenant, f *store.Flow, d
 // flowEventData returns the data of an oathid.flow.* event.
 func flowEventData(f *store.Flow, d *flowData, failure string) map[string]any {
 	methods := d.Auth.methods()
+	if len(methods) == 0 && len(d.Methods) > 0 {
+		methods = d.Methods
+	}
 	m := map[string]any{
 		"flow_id": f.ID, "flow_type": f.Type, "mode": f.Mode, "client_id": nilIfEmpty(f.ClientID),
 		"identity_id": nilIfEmpty(d.IdentityID), "registered": d.Registered, "methods": methods,

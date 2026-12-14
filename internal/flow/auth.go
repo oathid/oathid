@@ -76,6 +76,7 @@ func (a *authState) authenticated() bool { return len(a.Factors) > 0 }
 // addFactor records a completed factor of the flow.
 func (o *op) addFactor(method string, amr []string, userVerified bool) {
 	o.d.Auth.add(factor{Method: method, AMR: amr, UserVerified: userVerified, At: o.now})
+	o.d.Methods = o.d.Auth.methods()
 	o.dirty = true
 }
 

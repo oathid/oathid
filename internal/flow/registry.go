@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/oathid/oathid/internal/store"
 )
@@ -54,4 +56,18 @@ func registerFlowKind(name string, k flowKind) {
 		panic(fmt.Sprintf("flow: flow type %q is registered two times", name))
 	}
 	flowKinds[name] = k
+}
+
+// flowKindList returns the names of the flow types in sorted sequence, for an error
+// detail: "a, b or c".
+func flowKindList() string {
+	names := make([]string, 0, len(flowKinds))
+	for n := range flowKinds {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
 }
