@@ -477,3 +477,63 @@ func TestStepUpPasswordLowerTarget(t *testing.T) {
 		t.Fatalf("session acr %s authenticated at %s", s.ACR, s.AuthenticatedAt)
 	}
 }
+
+// TestPasswordAndEmailCodeAAL1: a password and an email code together give AAL1 and no
+// "mfa" in the AMR values, because NIST SP 800-63B-4 does not accept email as an
+// out-of-band authenticator. A password with TOTP or with a security key gives AAL2
+// and "mfa".
+func TestPasswordAndEmailCodeAAL1(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		name    string
+		factors []factor
+		acr     string
+		amr     []string
+	}{
+		{"password and email code", []factor{{Method: methodPassword, AMR: []string{"pwd"}}, {Method: methodEmailCode, AMR: []string{"otp"}}},
+			session.AAL1, []string{"pwd", "otp"}},
+		{"email code and password", []factor{{Method: methodEmailCode, AMR: []string{"otp"}}, {Method: methodPassword, AMR: []string{"pwd"}}},
+			session.AAL1, []string{"otp", "pwd"}},
+		{"password and TOTP", []factor{{Method: methodPassword, AMR: []string{"pwd"}}, {Method: methodTOTP, AMR: []string{"otp"}}},
+			session.AAL2, []string{"pwd", "otp", "mfa"}},
+		{"password and security key", []factor{{Method: methodPassword, AMR: []string{"pwd"}}, {Method: methodSecurityKey, AMR: []string{"hwk"}}},
+			session.AAL2, []string{"pwd", "hwk", "mfa"}},
+		{"password, email code and TOTP", []factor{{Method: methodPassword, AMR: []string{"pwd"}}, {Method: methodEmailCode, AMR: []string{"otp"}},
+			{Method: methodTOTP, AMR: []string{"otp"}}}, session.AAL2, []string{"pwd", "otp", "mfa"}},
+		{"email code and TOTP", []factor{{Method: methodEmailCode, AMR: []string{"otp"}}, {Method: methodTOTP, AMR: []string{"otp"}}},
+			session.AAL2, []string{"otp", "mfa"}},
+	} {
+		a := authState{}
+		for _, f := range c.factors {
+			f.At = now
+			a.add(f)
+		}
+		if got := a.acr(); got != c.acr {
+			t.Errorf("%s: acr %s, want %s", c.name, got, c.acr)
+		}
+		if got := a.amr(); !slices.Equal(got, c.amr) {
+			t.Errorf("%s: amr %v, want %v", c.name, got, c.amr)
+		}
+	}
+}
+
+// TestPasswordSignInAAL2: a sign-in for AAL2 of an identity with a password and an
+// email address, without a second factor, cannot use the email code after the
+// password: the second_factor step shows that the person cannot get the level.
+func TestPasswordSignInAAL2(t *testing.T) {
+	h := newHarness(t)
+	h.enablePasswords(false, methodEmailCode, methodPassword)
+	h.createWithPassword("ada@example.com", "the first password")
+	b := h.browser()
+	res := b.start(map[string]any{"type": "sign_in", "client_id": "cli_app", "acr_values": session.AAL2})
+	expectStatus(t, res, http.StatusCreated, "")
+	flowID := res.body["id"].(string)
+	expectPasswordStep(t, b.submit(flowID, "identifier", map[string]any{"identifier": "ada@example.com", "method": "password"}), "ada@example.com")
+	res = b.submit(flowID, stepPassword, map[string]any{"password": "the first password"})
+	expectStatus(t, res, http.StatusOK, "")
+	name, nodes := stepOf(t, res)
+	if got := strings.Join(stepUpNodes(nodes), " "); name != stepSecondFactor || got != "step_up_unavailable action=cancel" {
+		t.Fatalf("second_factor %s %q: %s", name, got, res.raw)
+	}
+	expectStatus(t, b.submit(flowID, stepSecondFactor, map[string]any{"method": "email_code"}), http.StatusBadRequest, "validation_failed")
+}
