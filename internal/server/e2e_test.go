@@ -29,6 +29,7 @@ type e2e struct {
 	adm    *httptest.Server
 	client *http.Client
 	tn     *store.Tenant
+	km     *keys.Manager
 }
 
 func newE2E(t *testing.T) *e2e {
@@ -52,7 +53,7 @@ func newE2E(t *testing.T) *e2e {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &e2e{t: t, s: s, pub: pub, adm: adm, client: c, tn: tn}
+	return &e2e{t: t, s: s, pub: pub, adm: adm, client: c, tn: tn, km: km}
 }
 
 // local changes a URL of the dev issuer into a URL of the test server.

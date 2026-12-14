@@ -98,6 +98,15 @@ jobs:
         run: go test -race -count=1 ./...
       - name: "o11y gate: the /metrics series and the log redaction (record 0020)"
         run: go test -count=1 -run 'TestMetricsSeries|TestRedaction|TestFlowStepMetric' -v ./internal/server/... ./internal/telemetry/... ./internal/flow/...
+      - name: "RFC 9068 gate: the claims of the access tokens and the sample API"
+        run: |
+          # The tests need the database. A skip or a missing test stops the job.
+          go test -count=1 -v -run 'TestAccessTokenRFC9068|TestSampleAPIValidatesAccessTokens' ./internal/server/ > rfc9068.log 2>&1 || { cat rfc9068.log; exit 1; }
+          grep -E -- '--- (PASS|FAIL|SKIP)' rfc9068.log
+          if grep -q -- '--- SKIP' rfc9068.log; then echo "::error::An RFC 9068 test skipped."; exit 1; fi
+          for t in TestAccessTokenRFC9068 TestSampleAPIValidatesAccessTokens; do
+            grep -q -- "^--- PASS: $t " rfc9068.log || { echo "::error::$t did not run."; exit 1; }
+          done
 
   openapi:
     name: OpenAPI lint and breaking changes
