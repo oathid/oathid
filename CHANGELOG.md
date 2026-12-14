@@ -9,6 +9,16 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-14
+
+### Fixed
+
+- The Flow API contract gives the real rule of the `settings` and `step_up` flows. Each
+  read, submit and cancel of these flows must also send the session of the flow. In
+  native mode, this is the bearer access token, together with the flow token. A flow
+  token alone never changes an account. `flow.yaml` gives the rule and the `401`
+  response. The contract test vectors send the bearer token for these flows.
+
 ## [0.11.0] - 2026-12-14
 
 ### Added
@@ -508,7 +518,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/oathid/oathid/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/oathid/oathid/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/oathid/oathid/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/oathid/oathid/compare/v0.9.1...v0.9.2
