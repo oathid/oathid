@@ -380,7 +380,28 @@ type Identifier struct {
 	Verified   bool
 	VerifiedAt *time.Time
 	CreatedAt  time.Time
+	// Source is the origin of the identifier: one of the IdentifierSource values.
+	// An empty Source is unknown: a row from before migration 0009. AddIdentifier
+	// writes it. Only FindSignInIdentifier fills it in: ListIdentifiers and
+	// FindIdentifier leave it empty. Use FindSignInIdentifier and
+	// ListIdentityAddresses for a decision that depends on the source.
+	Source string
 }
+
+// The origins of an identifier (migration 0009). An unverified identifier from a
+// hook or a connection gives no sign-in (record 0032, item 12).
+const (
+	// IdentifierSourcePerson: the person gave the identifier in a flow.
+	IdentifierSourcePerson = "person"
+	// IdentifierSourceHook: a hook added the identifier to the traits.
+	IdentifierSourceHook = "hook"
+	// IdentifierSourceConnection: an upstream provider gave the identifier.
+	IdentifierSourceConnection = "connection"
+	// IdentifierSourceAdmin: an operator set the identifier with the Admin API.
+	IdentifierSourceAdmin = "admin"
+	// IdentifierSourceImport: an import gave the identifier.
+	IdentifierSourceImport = "import"
+)
 
 // The types of credentials.
 const (

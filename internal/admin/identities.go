@@ -141,6 +141,7 @@ func (a *API) createIdentity(w http.ResponseWriter, r *http.Request) {
 		}
 		ident, err = identity.Create(ctx, q, tid, identity.CreateParams{
 			SchemaID: body.SchemaID, State: body.State, Traits: body.Traits, Verified: verified,
+			Source: store.IdentifierSourceAdmin,
 		})
 		return err
 	})
@@ -209,7 +210,7 @@ func (a *API) updateIdentity(w http.ResponseWriter, r *http.Request) {
 		if hasTraits {
 			cur.Traits = traits
 		}
-		if err := identity.Update(ctx, q, cur, cur.Version); err != nil {
+		if err := identity.Update(ctx, q, cur, cur.Version, store.IdentifierSourceAdmin); err != nil {
 			return err
 		}
 		if before != "disabled" && cur.State == "disabled" {

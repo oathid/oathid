@@ -97,7 +97,7 @@ func (o *op) recoveryIdentifier(raw string) error {
 		return nil
 	}
 	identityID := ""
-	idf, err := o.q.FindIdentifier(o.ctx, o.t.ID, "email", email)
+	idf, err := o.q.FindSignInIdentifier(o.ctx, o.t.ID, "email", email)
 	switch {
 	case err == nil:
 		ident, err := o.q.GetIdentity(o.ctx, o.t.ID, idf.IdentityID)

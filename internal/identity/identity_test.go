@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/oathid/oathid/internal/httpx"
@@ -114,5 +115,137 @@ func TestCreateVerified(t *testing.T) {
 		if !errors.As(err, &he) || he.Code != httpx.ErrValidationFailed {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// sourceOf reads the source column of an identifier: "NULL" for NULL.
+func sourceOf(t *testing.T, s *store.Store, tenantID, value string) string {
+	t.Helper()
+	var src *string
+	if err := s.Pool().QueryRow(context.Background(), `SELECT source FROM identifiers WHERE tenant_id = $1 AND type = 'email'
+		AND value = $2`, tenantID, value).Scan(&src); err != nil {
+		t.Fatal(err)
+	}
+	if src == nil {
+		return "NULL"
+	}
+	return *src
+}
+
+// TestIdentifierSources makes sure that Create and Update write the source of each
+// new identifier, and that an identifier that stays keeps its source. Then
+// RemoveUnproved removes only an unverified identifier from a hook, with its trait,
+// an audit event and an oathid.identity.updated event.
+func TestIdentifierSources(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	ten := &store.Tenant{Slug: "acme", Name: "Acme", Issuer: "http://localhost:8000", UIURL: "http://localhost:8000"}
+	err := s.Tx(ctx, func(q *store.Q) error {
+		if err := tenant.Create(ctx, q, keys.NewManager(s, storetest.MasterKey(t)), ten); err != nil {
+			return err
+		}
+		return q.CreateSchema(ctx, &store.IdentitySchema{TenantID: ten.ID, ID: "sch_two", Name: "Two", Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"email": {"type": "string", "format": "email", "x-oathid": {"identifier": "email"}},
+				"backup_email": {"type": "string", "format": "email", "x-oathid": {"identifier": "email"}},
+				"name": {"type": "string"}
+			},
+			"required": ["email", "backup_email"]
+		}`)})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := func(fn func(q *store.Q) error) {
+		t.Helper()
+		if err := s.Tx(ctx, fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var mallory, ada *store.Identity
+	tx(func(q *store.Q) error {
+		var err error
+		proved := IdentifierRef{Type: "email", Value: "Mallory@Example.com"}
+		mallory, err = Create(ctx, q, ten.ID, CreateParams{SchemaID: "sch_two",
+			Traits:   json.RawMessage(`{"email":"mallory@example.com","backup_email":"Victim@Example.com","name":"M"}`),
+			Verified: []IdentifierRef{proved}, Source: store.IdentifierSourceHook,
+			Sources: map[IdentifierRef]string{proved: store.IdentifierSourcePerson}})
+		if err != nil {
+			return err
+		}
+		ada, err = Create(ctx, q, ten.ID, CreateParams{Traits: json.RawMessage(`{"email":"ada@example.com"}`)})
+		return err
+	})
+	for v, want := range map[string]string{"mallory@example.com": "person", "victim@example.com": "hook", "ada@example.com": "NULL"} {
+		if got := sourceOf(t, s, ten.ID, v); got != want {
+			t.Errorf("%s: source %s, want %s", v, got, want)
+		}
+	}
+
+	// Update: the identifiers that stay keep their source, a new one gets the source
+	// of the update.
+	tx(func(q *store.Q) error {
+		cur, err := q.GetIdentityForUpdate(ctx, ten.ID, mallory.ID)
+		if err != nil {
+			return err
+		}
+		cur.Traits = json.RawMessage(`{"email":"mallory@example.com","backup_email":"victim@example.com","name":"Mallory"}`)
+		if err := Update(ctx, q, cur, cur.Version, store.IdentifierSourcePerson); err != nil {
+			return err
+		}
+		cur, err = q.GetIdentityForUpdate(ctx, ten.ID, ada.ID)
+		if err != nil {
+			return err
+		}
+		cur.Traits = json.RawMessage(`{"email":"ada@example.com","name":"Ada"}`)
+		return Update(ctx, q, cur, cur.Version, store.IdentifierSourceAdmin)
+	})
+	for v, want := range map[string]string{"mallory@example.com": "person", "victim@example.com": "hook", "ada@example.com": "NULL"} {
+		if got := sourceOf(t, s, ten.ID, v); got != want {
+			t.Errorf("after the update, %s: source %s, want %s", v, got, want)
+		}
+	}
+
+	// RemoveUnproved does nothing for an unknown address, a verified identifier and
+	// an identifier of a different source.
+	for _, v := range []string{"nobody@example.com", "mallory@example.com", "ada@example.com"} {
+		tx(func(q *store.Q) error {
+			got, err := RemoveUnproved(ctx, q, ten.ID, "email", v, "flw_test")
+			if err == nil && got != "" {
+				t.Errorf("%s: removed from %s", v, got)
+			}
+			return err
+		})
+	}
+	tx(func(q *store.Q) error {
+		got, err := RemoveUnproved(ctx, q, ten.ID, "email", "victim@example.com", "flw_test")
+		if err == nil && got != mallory.ID {
+			t.Errorf("removed from %q, want %s", got, mallory.ID)
+		}
+		return err
+	})
+	got, err := s.Q().GetIdentity(ctx, ten.ID, mallory.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var traits map[string]any
+	if err := json.Unmarshal(got.Traits, &traits); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Identifiers) != 1 || got.Identifiers[0].Value != "mallory@example.com" || traits["backup_email"] != nil ||
+		traits["name"] != "Mallory" || got.Version != mallory.Version+2 {
+		t.Fatalf("identity after the removal: %+v %s", got, got.Traits)
+	}
+	evs, _, err := s.Q().ListAuditEvents(ctx, ten.ID, store.AuditFilter{Action: "identifier.removed", Target: mallory.ID}, store.Page{Limit: 10})
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("audit events: %+v %v", evs, err)
+	}
+	var details map[string]any
+	if err := json.Unmarshal(evs[0].Details, &details); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(details, map[string]any{"flow_id": "flw_test", "source": "hook", "identifier_type": "email"}) {
+		t.Errorf("audit details: %s", evs[0].Details)
 	}
 }

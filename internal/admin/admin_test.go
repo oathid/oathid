@@ -695,6 +695,13 @@ func TestIdentityCreateVerified(t *testing.T) {
 		}
 	}
 
+	// Each identifier from the Admin API has the source admin.
+	var other int
+	if err := h.s.Pool().QueryRow(context.Background(), `SELECT count(*) FROM identifiers WHERE tenant_id = $1
+		AND source IS DISTINCT FROM 'admin'`, tid).Scan(&other); err != nil || other != 0 {
+		t.Fatalf("identifiers without the source admin: %d %v", other, err)
+	}
+
 	// With "verified": true, the errors of the traits stay the same.
 	h.expect(h.do("POST", base, h.owner, map[string]any{"verified": true, "schema_id": "sch_none", "traits": map[string]any{"email": "gus@example.com"}}),
 		400, "validation_failed")

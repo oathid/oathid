@@ -17,6 +17,11 @@ import (
 //     change)
 //   - the emails of the identity and the emails to its addresses in the outbox
 //
+// An unverified identifier from a hook or a connection is not an address of the
+// identity for the flows, the risk signals and the outbox: these rows stay until
+// their cleanup (1 day for the flows and the risk signals, 7 days for the outbox),
+// also if the address is an address of the person.
+//
 // A previous address that is an identifier of a different identity at this time
 // belongs to that identity: its rows stay. The outbox keeps the notices for 7 days, and the
 // risk signals stay for 1 day, thus the notices find each previous address that
@@ -28,18 +33,21 @@ import (
 // (an API key as the actor) keep their IP addresses. The flow keepFlowID stays, and
 // the caller removes its personal data. Call it in a transaction.
 func (q *Q) EraseIdentity(ctx context.Context, tenantID, identityID, keepFlowID string) error {
-	idents, err := q.ListIdentifiers(ctx, tenantID, identityID)
+	// The addresses of the identity. An unverified identifier from a hook or a
+	// connection can be the address of a different person, who did not register
+	// (record 0032, item 12). The flows, the risk signals and the emails of that
+	// address stay.
+	values, err := q.ListIdentityAddresses(ctx, tenantID, identityID)
 	if err != nil {
 		return err
 	}
-	values := make([]string, 0, len(idents))
-	for _, i := range idents {
-		values = append(values, i.Value)
-	}
+	// A previous address that is an address of a different identity stays. An
+	// unverified identifier from a hook or a connection does not make it an address
+	// of that identity.
 	rows, err := q.db.Query(ctx, `SELECT DISTINCT o.payload->>'to' FROM outbox o WHERE o.tenant_id = $1 AND o.kind = 'email'
 		AND o.payload->>'identity_id' = $2 AND o.payload->>'kind' = 'email_changed'
 		AND NOT EXISTS (SELECT 1 FROM identifiers i WHERE i.tenant_id = o.tenant_id AND i.type = 'email'
-			AND i.value = o.payload->>'to' AND i.identity_id <> $2)`, tenantID, identityID)
+			AND i.value = o.payload->>'to' AND i.identity_id <> $2 AND `+ownedIdentifier("i.")+`)`, tenantID, identityID)
 	if err != nil {
 		return err
 	}

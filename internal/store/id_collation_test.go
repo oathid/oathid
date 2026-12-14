@@ -363,10 +363,13 @@ func seedMixed(t *testing.T, s *store.Store) {
 		must(q.CreateSchema(ctx, &store.IdentitySchema{TenantID: mixedTenant, ID: "sch_" + m, Name: m, Schema: empty}))
 		must(q.CreateTheme(ctx, &store.Theme{TenantID: mixedTenant, ID: "thm_" + m, Name: m, Document: empty}))
 		i := &store.Identity{TenantID: mixedTenant, ID: "idn_" + m, SchemaID: "sch_alpha", State: "active", Traits: empty}
-		if i.ID == mixedIdentity {
-			i.Identifiers = []store.Identifier{{Type: "email", Value: mixedEmail}}
-		}
 		must(q.CreateIdentity(ctx, i))
+		if i.ID == mixedIdentity {
+			// The INSERT of the previous release: it names no column of a subsequent migration.
+			_, err := s.Pool().Exec(ctx, `INSERT INTO identifiers (tenant_id, type, value, identity_id, verified, verified_at)
+				VALUES ($1, 'email', $2, $3, false, NULL)`, mixedTenant, mixedEmail, mixedIdentity)
+			must(err)
+		}
 		must(q.CreateWebhook(ctx, &store.Webhook{TenantID: mixedTenant, ID: "whk_" + m, URL: "https://example.com/" + m,
 			EventTypes: []string{"identity.created"}, Enabled: true, SecretEnc: []byte("test-only")}))
 		must(q.InsertAuditEvent(ctx, &store.AuditEvent{TenantID: mixedTenant, ID: "aud_" + m, Action: "test",

@@ -21,8 +21,10 @@ func init() {
 // register makes the identity of a registration after a correct code. passwordHash is
 // the hash of the new password of the identity, or an empty string.
 func (o *op) register(passwordHash string) error {
-	// A different flow can take the identifier after the identifier step.
-	if _, err := o.q.FindIdentifier(o.ctx, o.t.ID, "email", o.d.Identifier); err == nil {
+	// A different flow can take the identifier after the identifier step. An
+	// unverified identifier that a hook or a connection added to a different
+	// identity does not stop the registration (record 0032, item 12).
+	if _, err := o.q.FindSignInIdentifier(o.ctx, o.t.ID, "email", o.d.Identifier); err == nil {
 		o.status = http.StatusBadRequest
 		o.fb.step = append(o.fb.step, msgRegistrationFailed)
 		return nil
@@ -41,6 +43,7 @@ func (o *op) register(passwordHash string) error {
 	if schemaID == "" {
 		schemaID = store.DefaultSchemaID
 	}
+	source := store.IdentifierSourcePerson
 	hctx := hooks.Context{
 		FlowID: o.f.ID, FlowType: o.f.Type, ClientID: o.f.ClientID, IPAddress: o.ip, UserAgent: o.r.UserAgent(),
 	}
@@ -76,13 +79,25 @@ func (o *op) register(passwordHash string) error {
 				o.fb.step = append(o.fb.step, msgRegistrationFailed)
 				return nil
 			}
-			raw = changed
+			raw, source = changed, store.IdentifierSourceHook
 		}
 	}
 	// The person proved only the email address of the flow with the code. An
-	// identifier that the hook adds stays unverified.
-	ident, err := identity.Create(o.ctx, o.q, o.t.ID, identity.CreateParams{
-		SchemaID: schemaID, Traits: raw, Verified: []identity.IdentifierRef{{Type: "email", Value: o.d.Identifier}},
+	// identifier that the hook adds stays unverified, with the source "hook". An
+	// unverified identifier of the address on a different identity goes away first.
+	// The savepoint keeps that identifier if the identity cannot be made.
+	proved := identity.IdentifierRef{Type: "email", Value: o.d.Identifier}
+	var ident *store.Identity
+	err = o.q.Savepoint(o.ctx, func(q *store.Q) error {
+		if _, err := identity.RemoveUnproved(o.ctx, q, o.t.ID, "email", o.d.Identifier, o.f.ID); err != nil {
+			return err
+		}
+		var err error
+		ident, err = identity.Create(o.ctx, q, o.t.ID, identity.CreateParams{
+			SchemaID: schemaID, Traits: raw, Verified: []identity.IdentifierRef{proved},
+			Source: source, Sources: map[identity.IdentifierRef]string{proved: store.IdentifierSourcePerson},
+		})
+		return err
 	})
 	if err != nil {
 		var he *httpx.Error

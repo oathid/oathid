@@ -316,7 +316,7 @@ func (e *Engine) knownDevice(r *http.Request, t *store.Tenant, f *store.Flow, d 
 			return "", nil
 		}
 		identityID = ""
-		idf, err := q.FindIdentifier(ctx, t.ID, "email", email)
+		idf, err := q.FindSignInIdentifier(ctx, t.ID, "email", email)
 		switch {
 		case err == nil:
 			identityID = idf.IdentityID

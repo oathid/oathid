@@ -1,0 +1,26 @@
+-- oathid:no-transaction
+--
+-- The unique index of the verified identifiers (record 0032, item 12). Expand step:
+-- migration 0009 gives the reason. At this time the primary key of (tenant_id,
+-- type, value) also keeps each address unique. A subsequent release removes the
+-- primary key (contract step). Then two identities can have the same unverified
+-- address, and this index keeps each verified address unique.
+--
+-- The first line tells the migration runner to run this file without a transaction
+-- (see the package migrations). PostgreSQL cannot build an index concurrently in a
+-- transaction. The runner records the migration after the statement passes.
+--
+-- Locks: CREATE INDEX CONCURRENTLY does not lock the table for writes. The queries
+-- and the writes of the running processes continue during the build. The build
+-- waits until the transactions that started before it end, and reads the table two
+-- times. Thus the build can take time on a large table.
+--
+-- If the build stops (for example because two verified rows have the same address,
+-- after a cancel or at the end of the process), the index stays, and it is invalid.
+-- The runner stops with an error that names this migration and the index. At the
+-- next run, the runner drops the invalid index and builds it again.
+--
+-- Compatibility: the previous release does not use the index. Its writes keep the
+-- index up to date.
+
+CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS identifiers_verified_key ON identifiers (tenant_id, type, value) WHERE verified;

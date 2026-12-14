@@ -277,6 +277,10 @@ func processLine(ctx context.Context, q *store.Q, sch *store.IdentitySchema, pro
 		index[d.Type+"\x00"+d.Value] = i
 	}
 	now := time.Now().UTC()
+	// Each identifier of an imported identity has the source import.
+	for i := range ident.Identifiers {
+		ident.Identifiers[i].Source = store.IdentifierSourceImport
+	}
 	for n, li := range p.identifiers {
 		i, ok := index[li.typ+"\x00"+li.value]
 		if !ok {

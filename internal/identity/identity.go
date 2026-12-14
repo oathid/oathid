@@ -218,6 +218,11 @@ type CreateParams struct {
 	// verified. Each other identifier from the traits stays unverified. Create
 	// normalizes an email address in this list before it compares the values.
 	Verified []IdentifierRef
+	// Source is the origin of the identifiers from the traits: a
+	// store.IdentifierSource value. Sources gives a different origin to the named
+	// identifiers. An empty origin is unknown.
+	Source  string
+	Sources map[IdentifierRef]string
 }
 
 // schemaOf reads the identity schema of a new identity. An empty schemaID is the
@@ -291,17 +296,21 @@ func Prepare(sch *store.IdentitySchema, p CreateParams) (*store.Identity, error)
 	}
 	verified := make([]IdentifierRef, 0, len(p.Verified))
 	for _, ref := range p.Verified {
-		if ref.Type == "email" {
-			if v, err := NormalizeEmail(ref.Value); err == nil {
-				ref.Value = v
-			}
-		}
-		verified = append(verified, ref)
+		verified = append(verified, normalizeRef(ref))
+	}
+	sources := make(map[IdentifierRef]string, len(p.Sources))
+	for ref, src := range p.Sources {
+		sources[normalizeRef(ref)] = src
 	}
 	now := time.Now().UTC()
 	for i := range idents {
-		if slices.Contains(verified, IdentifierRef{Type: idents[i].Type, Value: idents[i].Value}) {
+		ref := IdentifierRef{Type: idents[i].Type, Value: idents[i].Value}
+		if slices.Contains(verified, ref) {
 			idents[i].Verified, idents[i].VerifiedAt = true, &now
+		}
+		idents[i].Source = p.Source
+		if src, ok := sources[ref]; ok {
+			idents[i].Source = src
 		}
 	}
 	return &store.Identity{
@@ -330,9 +339,21 @@ func Insert(ctx context.Context, q *store.Q, ident *store.Identity, details map[
 	})
 }
 
+// normalizeRef returns the reference with a normalized email address.
+func normalizeRef(ref IdentifierRef) IdentifierRef {
+	if ref.Type == "email" {
+		if v, err := NormalizeEmail(ref.Value); err == nil {
+			ref.Value = v
+		}
+	}
+	return ref
+}
+
 // Update validates the new traits and writes the identity with its identifiers, its
-// audit event and its oathid.identity.updated event. Call it in a transaction.
-func Update(ctx context.Context, q *store.Q, ident *store.Identity, expectedVersion int) error {
+// audit event and its oathid.identity.updated event. A new identifier gets the
+// origin source (a store.IdentifierSource value). An identifier that stays keeps
+// its verified state and its origin. Call it in a transaction.
+func Update(ctx context.Context, q *store.Q, ident *store.Identity, expectedVersion int, source string) error {
 	sch, err := q.GetSchema(ctx, ident.TenantID, ident.SchemaID)
 	if err != nil {
 		return err
@@ -347,6 +368,9 @@ func Update(ctx context.Context, q *store.Q, ident *store.Identity, expectedVers
 	idents, err := Identifiers(sch, traits)
 	if err != nil {
 		return err
+	}
+	for i := range idents {
+		idents[i].Source = source
 	}
 	ident.Traits = traits
 	if err := q.UpdateIdentity(ctx, ident, expectedVersion); err != nil {
@@ -368,6 +392,94 @@ func Update(ctx context.Context, q *store.Q, ident *store.Identity, expectedVers
 	return events.Emit(ctx, q, ident.TenantID, events.IdentityUpdated, ident.ID, map[string]any{
 		"identity_id": ident.ID, "state": ident.State, "actor": map[string]any{"type": actor.Type, "id": nilIfEmpty(actor.ID)},
 	})
+}
+
+// RemoveUnproved removes an identifier from its identity after a person proved the
+// address with a code in the flow flowID (record 0032, item 12). It removes only an
+// unverified identifier that a hook or a connection added. The identity also loses
+// each trait that holds the address. RemoveUnproved writes the audit event
+// identifier.removed and the oathid.identity.updated event of that identity. It
+// returns the ID of that identity, or an empty string if no identifier was removed.
+// Call it in a transaction, before the identifier goes to the identity of the
+// person. Thus the identifier is never on two identities.
+func RemoveUnproved(ctx context.Context, q *store.Q, tenantID, typ, value, flowID string) (string, error) {
+	idf, err := q.FindIdentifier(ctx, tenantID, typ, value)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if idf.Verified {
+		return "", nil
+	}
+	// Lock the identity before its identifiers, as Update does.
+	other, err := q.GetIdentityForUpdate(ctx, tenantID, idf.IdentityID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	source, err := q.DeleteUnprovedIdentifier(ctx, tenantID, other.ID, typ, value)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	sch, err := q.GetSchema(ctx, tenantID, other.SchemaID)
+	if err != nil {
+		return "", err
+	}
+	traits, err := withoutIdentifier(sch, other.Traits, typ, value)
+	if err != nil {
+		return "", err
+	}
+	// The traits can lose a necessary trait: OathID does not validate them here.
+	other.Traits = traits
+	if err := q.UpdateIdentity(ctx, other, 0); err != nil {
+		return "", err
+	}
+	if err := audit.Write(ctx, q, tenantID, audit.Entry{
+		Action: "identifier.removed", TargetType: "identity", TargetID: other.ID,
+		Details: map[string]any{"identifier_type": typ, "source": source, "flow_id": flowID},
+	}); err != nil {
+		return "", err
+	}
+	actor := audit.ActorFrom(ctx)
+	if err := events.Emit(ctx, q, tenantID, events.IdentityUpdated, other.ID, map[string]any{
+		"identity_id": other.ID, "state": other.State, "actor": map[string]any{"type": actor.Type, "id": nilIfEmpty(actor.ID)},
+	}); err != nil {
+		return "", err
+	}
+	return other.ID, nil
+}
+
+// withoutIdentifier returns the traits without each identifier trait of the type
+// typ that holds the normalized value.
+func withoutIdentifier(s *store.IdentitySchema, traits json.RawMessage, typ, value string) (json.RawMessage, error) {
+	var doc schemaDoc
+	if err := json.Unmarshal(s.Schema, &doc); err != nil {
+		return nil, err
+	}
+	var values map[string]any
+	if err := json.Unmarshal(traits, &values); err != nil {
+		return nil, err
+	}
+	for name, prop := range doc.Properties {
+		if prop.Ext == nil || prop.Ext.Identifier != typ {
+			continue
+		}
+		raw, ok := values[name].(string)
+		if !ok {
+			continue
+		}
+		if normalizeRef(IdentifierRef{Type: typ, Value: raw}).Value == value {
+			delete(values, name)
+		}
+	}
+	return json.Marshal(values)
 }
 
 // Delete removes an identity and its personal data (store.EraseIdentity), and
