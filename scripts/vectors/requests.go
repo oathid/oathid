@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"regexp"
-	"sort"
 	"strings"
 )
 
@@ -139,7 +138,6 @@ func requestsFrom(s *spec, cases []requestCase) (any, int, error) {
 			return nil, 0, fmt.Errorf("%s: only the start request sends the locale", c.id)
 		}
 		names := sortedKeys(absent)
-		sort.Strings(names)
 		out = append(out, requestVector{
 			ID: c.id, Description: c.desc, Operation: c.operation, Params: c.params,
 			Request: request{Method: op.Method, Path: path, Headers: headers, AbsentHeaders: names, Body: body},

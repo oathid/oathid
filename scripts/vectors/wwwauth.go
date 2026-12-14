@@ -13,7 +13,8 @@ import (
 //     parameters. Commas separate the parameters and the challenges.
 //   - The scheme and the parameter names are not case-sensitive.
 //   - A parameter value is a token or a quoted string. A backslash in a quoted
-//     string escapes the next character.
+//     string escapes the next character. A value without quotes ends at the next
+//     comma or space.
 //   - Two or more header lines are one list, in their sequence.
 //   - The step-up challenge is the first challenge with the scheme Bearer and the
 //     parameter error = insufficient_user_authentication.
@@ -152,7 +153,14 @@ func parseChallenges(lines []string) ([]challenge, error) {
 				}
 				value = v
 			} else {
-				value = l.token()
+				// RFC 9110 permits only a token. Some servers send other
+				// characters, for example an acr value "urn:...". The parse
+				// takes all characters to the next comma or space.
+				start := l.i
+				for l.i < len(l.s) && l.s[l.i] != ',' && l.s[l.i] != ' ' && l.s[l.i] != '\t' {
+					l.i++
+				}
+				value = l.s[start:l.i]
 			}
 			if _, dup := c.params[name]; !dup {
 				c.params[name] = value

@@ -198,5 +198,5 @@ The parse obeys RFC 9110, section 11.6.1:
   the challenges.
 - The scheme and the parameter names are not case-sensitive.
 - A parameter value is a token or a quoted string. A backslash in a quoted string
-  escapes the next character.
+  escapes the next character. A value without quotes ends at the next comma or space.
 - Two or more header lines are one list, in their sequence.

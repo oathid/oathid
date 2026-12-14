@@ -5,7 +5,7 @@
   "vectors": [
     {
       "id": "problem.invalid_request",
-      "description": "The problem invalid_request of the server: The request is not correct.",
+      "description": "The problem invalid_request of the server: The request is not correct. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 400,
@@ -38,7 +38,7 @@
     },
     {
       "id": "problem.validation_failed",
-      "description": "The problem validation_failed of the server: One or more fields are not correct.",
+      "description": "The problem validation_failed of the server: One or more fields are not correct. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 400,
@@ -77,7 +77,7 @@
     },
     {
       "id": "problem.invalid_client",
-      "description": "The problem invalid_client of the server: The client is not known or not permitted.",
+      "description": "The problem invalid_client of the server: The client is not known or not permitted. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 400,
@@ -110,7 +110,7 @@
     },
     {
       "id": "problem.invalid_return_to",
-      "description": "The problem invalid_return_to of the server: The return URL is not permitted for the client.",
+      "description": "The problem invalid_return_to of the server: The return URL is not permitted for the client. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 400,
@@ -143,7 +143,7 @@
     },
     {
       "id": "problem.pkce_required",
-      "description": "The problem pkce_required of the server: The request must contain a PKCE code challenge with the method S256.",
+      "description": "The problem pkce_required of the server: The request must contain a PKCE code challenge with the method S256. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 400,
@@ -176,7 +176,7 @@
     },
     {
       "id": "problem.unauthenticated",
-      "description": "The problem unauthenticated of the server: The request has no valid credentials.",
+      "description": "The problem unauthenticated of the server: The request has no valid credentials. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 401,
@@ -209,7 +209,7 @@
     },
     {
       "id": "problem.forbidden",
-      "description": "The problem forbidden of the server: The credentials do not let the client do this operation.",
+      "description": "The problem forbidden of the server: The credentials do not let the client do this operation. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 403,
@@ -242,7 +242,7 @@
     },
     {
       "id": "problem.csrf_invalid",
-      "description": "The problem csrf_invalid of the server: The CSRF token of the flow is missing or not correct.",
+      "description": "The problem csrf_invalid of the server: The CSRF token of the flow is missing or not correct. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 403,
@@ -275,7 +275,7 @@
     },
     {
       "id": "problem.first_party_required",
-      "description": "The problem first_party_required of the server: Only a first-party client can start a native flow.",
+      "description": "The problem first_party_required of the server: Only a first-party client can start a native flow. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 403,
@@ -308,7 +308,7 @@
     },
     {
       "id": "problem.flow_disabled",
-      "description": "The problem flow_disabled of the server: The tenant does not let clients use this flow type.",
+      "description": "The problem flow_disabled of the server: The tenant does not let clients use this flow type. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 403,
@@ -341,7 +341,7 @@
     },
     {
       "id": "problem.not_found",
-      "description": "The problem not_found of the server: The resource does not exist.",
+      "description": "The problem not_found of the server: The resource does not exist. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 404,
@@ -374,7 +374,7 @@
     },
     {
       "id": "problem.method_not_allowed",
-      "description": "The problem method_not_allowed of the server: The resource does not accept this HTTP method.",
+      "description": "The problem method_not_allowed of the server: The resource does not accept this HTTP method. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 405,
@@ -407,7 +407,7 @@
     },
     {
       "id": "problem.step_mismatch",
-      "description": "The problem step_mismatch of the server: The step is not the current step of the flow.",
+      "description": "The problem step_mismatch of the server: The step is not the current step of the flow. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 409,
@@ -441,7 +441,7 @@
     },
     {
       "id": "problem.flow_not_active",
-      "description": "The problem flow_not_active of the server: The flow is completed or failed.",
+      "description": "The problem flow_not_active of the server: The flow is completed or failed. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 409,
@@ -474,7 +474,7 @@
     },
     {
       "id": "problem.identifier_taken",
-      "description": "The problem identifier_taken of the server: The identifier is already in use.",
+      "description": "The problem identifier_taken of the server: The identifier is already in use. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 409,
@@ -507,7 +507,7 @@
     },
     {
       "id": "problem.conflict",
-      "description": "The problem conflict of the server: The state of the resource does not let the client do this operation.",
+      "description": "The problem conflict of the server: The state of the resource does not let the client do this operation. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 409,
@@ -540,7 +540,7 @@
     },
     {
       "id": "problem.flow_expired",
-      "description": "The problem flow_expired of the server: The flow expired.",
+      "description": "The problem flow_expired of the server: The flow expired. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 410,
@@ -573,7 +573,7 @@
     },
     {
       "id": "problem.precondition_failed",
-      "description": "The problem precondition_failed of the server: The resource changed. Read it again.",
+      "description": "The problem precondition_failed of the server: The resource changed. Read it again. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 412,
@@ -606,7 +606,7 @@
     },
     {
       "id": "problem.unsupported_media_type",
-      "description": "The problem unsupported_media_type of the server: The media type of the request is not supported.",
+      "description": "The problem unsupported_media_type of the server: The media type of the request is not supported. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 415,
@@ -639,7 +639,7 @@
     },
     {
       "id": "problem.idempotency_key_reused",
-      "description": "The problem idempotency_key_reused of the server: The idempotency key was used with a different request.",
+      "description": "The problem idempotency_key_reused of the server: The idempotency key was used with a different request. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 422,
@@ -672,7 +672,7 @@
     },
     {
       "id": "problem.precondition_required",
-      "description": "The problem precondition_required of the server: The request must send the If-Match header.",
+      "description": "The problem precondition_required of the server: The request must send the If-Match header. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 428,
@@ -705,7 +705,7 @@
     },
     {
       "id": "problem.rate_limited",
-      "description": "The problem rate_limited of the server: Too many requests. Try again after some time.",
+      "description": "The problem rate_limited of the server: Too many requests. Try again after some time. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 429,
@@ -739,7 +739,7 @@
     },
     {
       "id": "problem.internal_error",
-      "description": "The problem internal_error of the server: An internal error occurred.",
+      "description": "The problem internal_error of the server: An internal error occurred. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 500,
@@ -772,7 +772,7 @@
     },
     {
       "id": "problem.service_unavailable",
-      "description": "The problem service_unavailable of the server: The service is not available at this time.",
+      "description": "The problem service_unavailable of the server: The service is not available at this time. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 503,
@@ -805,7 +805,7 @@
     },
     {
       "id": "problem.consent_not_supported",
-      "description": "The problem consent_not_supported of the server: Only a first-party client can get an authorization code, because release 0.1 has no consent screen.",
+      "description": "The problem consent_not_supported of the server: Only a first-party client can get an authorization code, because release 0.1 has no consent screen. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 403,
@@ -838,7 +838,7 @@
     },
     {
       "id": "problem.email_code_locked",
-      "description": "The problem email_code_locked of the server: Too many incorrect codes for this email address. Sign in with a passkey, or try again after some time.",
+      "description": "The problem email_code_locked of the server: Too many incorrect codes for this email address. Sign in with a passkey, or try again after some time. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 429,
@@ -872,7 +872,7 @@
     },
     {
       "id": "problem.reauthentication_required",
-      "description": "The problem reauthentication_required of the server: The session must have a more recent sign-in for this operation.",
+      "description": "The problem reauthentication_required of the server: The session must have a more recent sign-in for this operation. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",
       "response": {
         "status": 403,

@@ -119,7 +119,7 @@ func buildProblems(s *spec) (any, int, error) {
 			x.MaxAge = intPtr(e.MaxAge)
 		}
 		out = append(out, responseVector{
-			ID: "problem." + c.Name, Description: "The problem " + c.Name + " of the server: " + c.Title,
+			ID: "problem." + c.Name, Description: "The problem " + c.Name + " of the server: " + c.Title + " The list has each code of the server. Some codes come only from the Admin API.",
 			Source: "flow_api", Response: resp, Expect: x,
 		})
 	}
@@ -211,11 +211,14 @@ func (c errorCase) vector(s *spec, oauth *jsonschema.Schema) (responseVector, er
 		if !ch.StepUp {
 			return responseVector{}, fmt.Errorf("the WWW-Authenticate header is not a step-up challenge")
 		}
-		if !equalStr(ch.ACRValues, c.want.ACRValues) || !equalInt(ch.MaxAge, c.want.MaxAge) {
+		if c.want.Code != "insufficient_user_authentication" || !equalStr(ch.ACRValues, c.want.ACRValues) || !equalInt(ch.MaxAge, c.want.MaxAge) {
 			return responseVector{}, fmt.Errorf("the expected acr_values and max_age are not the parse result of the header")
 		}
 	default:
 		return responseVector{}, fmt.Errorf("unknown source %q", c.source)
+	}
+	if c.want.RetryAfter != nil && c.headers["Retry-After"] == "" {
+		return responseVector{}, fmt.Errorf("the case expects retry_after, but has no Retry-After header")
 	}
 	if ra := c.headers["Retry-After"]; ra != "" {
 		n, err := strconv.Atoi(ra)

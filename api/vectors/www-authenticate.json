@@ -137,6 +137,18 @@
       }
     },
     {
+      "id": "www.unquoted",
+      "description": "An acr value without quotes. The value ends at the next comma or space.",
+      "headers": [
+        "Bearer error=insufficient_user_authentication, acr_values=urn:oathid:aal2, max_age=30"
+      ],
+      "expect": {
+        "step_up": true,
+        "acr_values": "urn:oathid:aal2",
+        "max_age": 30
+      }
+    },
+    {
       "id": "www.max_age.not_number",
       "description": "A max_age that is not a number: no max_age.",
       "headers": [

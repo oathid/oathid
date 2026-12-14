@@ -43,7 +43,7 @@
     {
       "name": "www-authenticate.json",
       "kind": "www-authenticate",
-      "vectors": 17
+      "vectors": 18
     }
   ]
 }
