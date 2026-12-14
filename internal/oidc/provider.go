@@ -103,7 +103,9 @@ func (p *Provider) Routes(r chi.Router) {
 	r.Get(pathDiscovery, p.discovery)
 	r.Get(pathASMetadata, p.discovery)
 	r.Get(pathJWKS, p.jwks)
-	// Discovery and JWKS have no rate limit: clients keep them in a cache. The other
+	r.Get(pathAppleAssociation, p.appleAppSiteAssociation)
+	r.Get(pathAssetLinks, p.assetLinks)
+	// Discovery, JWKS and the association files have no rate limit: clients keep them in a cache. The other
 	// endpoints share the oauth limit. Authorize and end_session can make flow rows
 	// without authentication. Their refusal is a problem, as their other direct
 	// errors. The refusal of token, userinfo and revoke is an OAuth error.

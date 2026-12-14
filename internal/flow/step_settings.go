@@ -262,7 +262,7 @@ func (o *op) addSettingsWebAuthn(raw json.RawMessage, typ string) error {
 	if sd == nil {
 		return fail(errors.New("no registration session"))
 	}
-	wa, err := o.e.webAuthn(o.t)
+	wa, err := o.e.webAuthnVerify(o.ctx, o.t)
 	if err != nil {
 		return err
 	}

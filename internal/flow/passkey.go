@@ -1,9 +1,12 @@
 package flow
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
+	"strings"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -12,9 +15,11 @@ import (
 	"github.com/oathid/oathid/internal/tenant"
 )
 
-// cachedWebAuthn is the relying party of a tenant at a tenant version.
+// cachedWebAuthn is the relying party of a tenant at a tenant version, with a set of
+// native origins.
 type cachedWebAuthn struct {
 	version int
+	native  string
 	wa      *webauthn.WebAuthn
 }
 
@@ -32,8 +37,10 @@ func (u *waUser) WebAuthnCredentials() []webauthn.Credential { return u.creds }
 
 // webAuthnConfig returns the relying party configuration of the tenant. The default
 // RP ID is the host of the issuer. The default origins are the origins of the issuer
-// and of the UI URL.
-func webAuthnConfig(t *store.Tenant) *webauthn.Config {
+// and of the UI URL. The tenant value webauthn.origins replaces the default origins.
+// The origins of the native apps are added to the default or tenant origins (SDK
+// plan, decision D-10).
+func webAuthnConfig(t *store.Tenant, native []string) *webauthn.Config {
 	conf := t.Settings.WebAuthn
 	rpID := conf.RPID
 	if rpID == "" {
@@ -48,7 +55,7 @@ func webAuthnConfig(t *store.Tenant) *webauthn.Config {
 	if name == "" {
 		name = "OathID"
 	}
-	origins := conf.Origins
+	origins := slices.Clone(conf.Origins)
 	if len(origins) == 0 {
 		seen := map[string]bool{}
 		for _, raw := range []string{t.Issuer, t.UIURL} {
@@ -58,23 +65,55 @@ func webAuthnConfig(t *store.Tenant) *webauthn.Config {
 			}
 		}
 	}
+	// An Android origin is an opaque origin. go-webauthn compares it as a string
+	// with each value of RPOrigins.
+	for _, o := range native {
+		if !slices.Contains(origins, o) {
+			origins = append(origins, o)
+		}
+	}
 	return &webauthn.Config{RPID: rpID, RPDisplayName: name, RPOrigins: origins}
 }
 
-// webAuthn returns the relying party of the tenant. It keeps one for each tenant.
+// webAuthn returns the relying party of the tenant for the start of a ceremony. The
+// options of a ceremony do not contain the origins, thus it has only the origins of
+// the tenant. It keeps one for each tenant.
 func (e *Engine) webAuthn(t *store.Tenant) (*webauthn.WebAuthn, error) {
+	return e.relyingParty(t, nil)
+}
+
+// webAuthnVerify returns the relying party of the tenant for the check of a
+// response. Its origins also contain the Android origins of the native apps of the
+// first-party clients.
+func (e *Engine) webAuthnVerify(ctx context.Context, t *store.Tenant) (*webauthn.WebAuthn, error) {
+	apps, err := e.d.Tenants.NativeApps(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	return e.relyingParty(t, apps.AndroidOrigins())
+}
+
+// relyingParty returns the relying party of the tenant with the native origins. It
+// keeps one for each tenant and set of native origins: the relying party of the
+// start, and the relying party of the check.
+func (e *Engine) relyingParty(t *store.Tenant, native []string) (*webauthn.WebAuthn, error) {
+	key := t.ID
+	if native != nil {
+		key += "\x00verify"
+	}
+	set := strings.Join(native, " ")
 	e.mu.Lock()
-	c, ok := e.wa[t.ID]
+	c, ok := e.wa[key]
 	e.mu.Unlock()
-	if ok && c.version == t.Version {
+	if ok && c.version == t.Version && c.native == set {
 		return c.wa, nil
 	}
-	wa, err := webauthn.New(webAuthnConfig(t))
+	wa, err := webauthn.New(webAuthnConfig(t, native))
 	if err != nil {
 		return nil, err
 	}
 	e.mu.Lock()
-	e.wa[t.ID] = cachedWebAuthn{version: t.Version, wa: wa}
+	e.wa[key] = cachedWebAuthn{version: t.Version, native: set, wa: wa}
 	e.mu.Unlock()
 	return wa, nil
 }

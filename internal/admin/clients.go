@@ -24,6 +24,23 @@ import (
 
 var clientIDRe = regexp.MustCompile(`^cli_[0-9A-Za-z_]+$`)
 
+// The native apps of a client (issue #156). An iOS app ID is "<Team ID>.<bundle
+// ID>": the Team ID has 10 characters. An Android package name has two or more
+// segments. A fingerprint is the SHA-256 hash of a signing certificate in hex, with a
+// colon between two bytes.
+var (
+	iosAppIDRe       = regexp.MustCompile(`^[A-Z0-9]{10}\.[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$`)
+	androidPackageRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`)
+	fingerprintRe    = regexp.MustCompile(`^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){31}$`)
+)
+
+// The limits of the native apps of one client.
+const (
+	maxNativeApps      = 20
+	maxFingerprints    = 10
+	maxNativeAppIDSize = 255
+)
+
 var (
 	authMethods = map[string]bool{"none": true, "client_secret_basic": true, "private_key_jwt": true}
 	grantTypes  = map[string]bool{"authorization_code": true, "refresh_token": true, "client_credentials": true}
@@ -31,19 +48,21 @@ var (
 
 // clientDoc is the write form of a client.
 type clientDoc struct {
-	ID                      string          `json:"id,omitempty"`
-	Name                    string          `json:"name"`
-	FirstParty              bool            `json:"first_party"`
-	RedirectURIs            []string        `json:"redirect_uris"`
-	PostLogoutRedirectURIs  []string        `json:"post_logout_redirect_uris"`
-	AllowedOrigins          []string        `json:"allowed_origins"`
-	GrantTypes              []string        `json:"grant_types"`
-	Scopes                  []string        `json:"scopes"`
-	TokenEndpointAuthMethod string          `json:"token_endpoint_auth_method"`
-	JWKS                    json.RawMessage `json:"jwks"`
-	IDTokenAlg              string          `json:"id_token_signed_response_alg"`
-	ThemeID                 *string         `json:"theme_id"`
-	ConsentPolicyVersion    string          `json:"consent_policy_version"`
+	ID                      string             `json:"id,omitempty"`
+	Name                    string             `json:"name"`
+	FirstParty              bool               `json:"first_party"`
+	RedirectURIs            []string           `json:"redirect_uris"`
+	PostLogoutRedirectURIs  []string           `json:"post_logout_redirect_uris"`
+	AllowedOrigins          []string           `json:"allowed_origins"`
+	GrantTypes              []string           `json:"grant_types"`
+	Scopes                  []string           `json:"scopes"`
+	TokenEndpointAuthMethod string             `json:"token_endpoint_auth_method"`
+	JWKS                    json.RawMessage    `json:"jwks"`
+	IDTokenAlg              string             `json:"id_token_signed_response_alg"`
+	ThemeID                 *string            `json:"theme_id"`
+	ConsentPolicyVersion    string             `json:"consent_policy_version"`
+	IOSAppIDs               []string           `json:"ios_app_ids"`
+	AndroidApps             []store.AndroidApp `json:"android_apps"`
 }
 
 func clientDocOf(c *store.Client) clientDoc {
@@ -52,6 +71,79 @@ func clientDocOf(c *store.Client) clientDoc {
 		PostLogoutRedirectURIs: nz(c.PostLogoutRedirectURIs), AllowedOrigins: nz(c.AllowedOrigins),
 		GrantTypes: nz(c.GrantTypes), Scopes: nz(c.Scopes), TokenEndpointAuthMethod: c.TokenEndpointAuthMethod,
 		JWKS: c.JWKS, IDTokenAlg: c.IDTokenAlg, ThemeID: c.ThemeID, ConsentPolicyVersion: c.ConsentPolicyVersion,
+		IOSAppIDs: nz(c.IOSAppIDs), AndroidApps: nzApps(c.AndroidApps),
+	}
+}
+
+// nzApps returns the apps, or an empty list for nil.
+func nzApps(v []store.AndroidApp) []store.AndroidApp {
+	if v == nil {
+		return []store.AndroidApp{}
+	}
+	return v
+}
+
+// validateNativeApps does a check of the native apps of the client document and
+// writes the fingerprints in uppercase. Only a first-party client can have native
+// apps: a native app uses the passkeys of the tenant directly, without the consent
+// step.
+func (d *clientDoc) validateNativeApps(e *fieldErrs) {
+	if len(d.IOSAppIDs) > maxNativeApps {
+		e.add("/ios_app_ids", "too_many", "a client has at most "+itoa(maxNativeApps)+" iOS apps")
+	}
+	seen := map[string]bool{}
+	for i, v := range d.IOSAppIDs {
+		switch {
+		case len(v) > maxNativeAppIDSize || !iosAppIDRe.MatchString(v):
+			e.add("/ios_app_ids/"+itoa(i), "invalid", "an iOS app ID is <Team ID>.<bundle ID>, for example ABCDE12345.com.example.app")
+		case seen[v]:
+			e.add("/ios_app_ids/"+itoa(i), "duplicate", "")
+		}
+		seen[v] = true
+	}
+	if len(d.AndroidApps) > maxNativeApps {
+		e.add("/android_apps", "too_many", "a client has at most "+itoa(maxNativeApps)+" Android apps")
+	}
+	packages := map[string]bool{}
+	for i := range d.AndroidApps {
+		a := &d.AndroidApps[i]
+		ptr := "/android_apps/" + itoa(i)
+		switch {
+		case a.PackageName == "":
+			e.add(ptr+"/package_name", "required", "")
+		case len(a.PackageName) > maxNativeAppIDSize || !androidPackageRe.MatchString(a.PackageName):
+			e.add(ptr+"/package_name", "invalid", "a package name has two or more segments, for example com.example.app")
+		case packages[a.PackageName]:
+			e.add(ptr+"/package_name", "duplicate", "")
+		}
+		packages[a.PackageName] = true
+		switch n := len(a.SHA256CertFingerprints); {
+		case n == 0:
+			e.add(ptr+"/sha256_cert_fingerprints", "required", "an Android app has at least one fingerprint")
+		case n > maxFingerprints:
+			e.add(ptr+"/sha256_cert_fingerprints", "too_many", "an Android app has at most "+itoa(maxFingerprints)+" fingerprints")
+		}
+		prints := map[string]bool{}
+		for j, f := range a.SHA256CertFingerprints {
+			f = strings.ToUpper(f)
+			a.SHA256CertFingerprints[j] = f
+			switch {
+			case !fingerprintRe.MatchString(f):
+				e.add(ptr+"/sha256_cert_fingerprints/"+itoa(j), "invalid",
+					"a fingerprint is the SHA-256 hash of the signing certificate: 32 bytes in hex, with a colon between two bytes")
+			case prints[f]:
+				e.add(ptr+"/sha256_cert_fingerprints/"+itoa(j), "duplicate", "")
+			}
+			prints[f] = true
+		}
+	}
+	if !d.FirstParty {
+		if len(d.IOSAppIDs) > 0 {
+			e.add("/ios_app_ids", "first_party_required", "only a first-party client can have native apps")
+		}
+		if len(d.AndroidApps) > 0 {
+			e.add("/android_apps", "first_party_required", "only a first-party client can have native apps")
+		}
 	}
 }
 
@@ -146,6 +238,7 @@ func (d *clientDoc) validate(ctx context.Context, q *store.Q, tenantID string, c
 			}
 		}
 	}
+	d.validateNativeApps(&e)
 	if d.ThemeID != nil {
 		if _, err := q.GetTheme(ctx, tenantID, *d.ThemeID); errors.Is(err, store.ErrNotFound) {
 			e.add("/theme_id", "not_found", "the theme does not exist")
@@ -163,6 +256,7 @@ func (d *clientDoc) apply(c *store.Client) {
 	c.GrantTypes, c.Scopes = nz(d.GrantTypes), nz(d.Scopes)
 	c.TokenEndpointAuthMethod, c.JWKS, c.IDTokenAlg, c.ThemeID = d.TokenEndpointAuthMethod, d.JWKS, d.IDTokenAlg, d.ThemeID
 	c.ConsentPolicyVersion = d.ConsentPolicyVersion
+	c.IOSAppIDs, c.AndroidApps = nz(d.IOSAppIDs), nzApps(d.AndroidApps)
 	if c.TokenEndpointAuthMethod != "client_secret_basic" {
 		// A secret stops when the client does not use it.
 		c.SecretHash = nil
@@ -170,23 +264,25 @@ func (d *clientDoc) apply(c *store.Client) {
 }
 
 type clientOut struct {
-	ID                      string          `json:"id"`
-	Name                    string          `json:"name"`
-	Type                    string          `json:"type"`
-	FirstParty              bool            `json:"first_party"`
-	RedirectURIs            []string        `json:"redirect_uris"`
-	PostLogoutRedirectURIs  []string        `json:"post_logout_redirect_uris"`
-	AllowedOrigins          []string        `json:"allowed_origins"`
-	GrantTypes              []string        `json:"grant_types"`
-	Scopes                  []string        `json:"scopes"`
-	TokenEndpointAuthMethod string          `json:"token_endpoint_auth_method"`
-	JWKS                    json.RawMessage `json:"jwks"`
-	IDTokenAlg              string          `json:"id_token_signed_response_alg"`
-	ThemeID                 *string         `json:"theme_id"`
-	ConsentPolicyVersion    string          `json:"consent_policy_version"`
-	CreatedAt               time.Time       `json:"created_at"`
-	UpdatedAt               time.Time       `json:"updated_at"`
-	ClientSecret            string          `json:"client_secret,omitempty"`
+	ID                      string             `json:"id"`
+	Name                    string             `json:"name"`
+	Type                    string             `json:"type"`
+	FirstParty              bool               `json:"first_party"`
+	RedirectURIs            []string           `json:"redirect_uris"`
+	PostLogoutRedirectURIs  []string           `json:"post_logout_redirect_uris"`
+	AllowedOrigins          []string           `json:"allowed_origins"`
+	GrantTypes              []string           `json:"grant_types"`
+	Scopes                  []string           `json:"scopes"`
+	TokenEndpointAuthMethod string             `json:"token_endpoint_auth_method"`
+	JWKS                    json.RawMessage    `json:"jwks"`
+	IDTokenAlg              string             `json:"id_token_signed_response_alg"`
+	ThemeID                 *string            `json:"theme_id"`
+	ConsentPolicyVersion    string             `json:"consent_policy_version"`
+	IOSAppIDs               []string           `json:"ios_app_ids"`
+	AndroidApps             []store.AndroidApp `json:"android_apps"`
+	CreatedAt               time.Time          `json:"created_at"`
+	UpdatedAt               time.Time          `json:"updated_at"`
+	ClientSecret            string             `json:"client_secret,omitempty"`
 }
 
 func clientView(c *store.Client) clientOut {
@@ -203,6 +299,7 @@ func clientView(c *store.Client) clientOut {
 		PostLogoutRedirectURIs: nz(c.PostLogoutRedirectURIs), AllowedOrigins: nz(c.AllowedOrigins),
 		GrantTypes: nz(c.GrantTypes), Scopes: nz(c.Scopes), TokenEndpointAuthMethod: c.TokenEndpointAuthMethod,
 		JWKS: jwks, IDTokenAlg: c.IDTokenAlg, ThemeID: c.ThemeID, ConsentPolicyVersion: c.ConsentPolicyVersion,
+		IOSAppIDs: nz(c.IOSAppIDs), AndroidApps: nzApps(c.AndroidApps),
 		CreatedAt: utc(c.CreatedAt), UpdatedAt: utc(c.UpdatedAt),
 	}
 }
