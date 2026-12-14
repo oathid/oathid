@@ -29,6 +29,9 @@ type Deps struct {
 	Tenants  *tenant.Resolver
 	Sessions *session.Manager
 	Risk     *risk.Engine
+	// RateLimit is the rate limit of the Admin API, for each API key. Nil
+	// means no limit.
+	RateLimit *httpx.RateLimiter
 }
 
 // API is the Admin API.
@@ -61,7 +64,9 @@ func (a *API) Routes(r chi.Router) {
 	owner := allow(RoleOwner)
 
 	r.Group(func(r chi.Router) {
-		r.Use(a.authenticate)
+		// The limit applies after the authentication, thus a request without a valid
+		// API key does not use the quota of a key.
+		r.Use(a.authenticate, a.d.RateLimit.Middleware(apiKeyRateKey, nil))
 
 		r.With(read).Get("/tenants", a.listTenants)
 		r.With(owner, a.idempotent).Post("/tenants", a.createTenant)
@@ -137,6 +142,14 @@ const (
 func apiKeyFrom(ctx context.Context) *store.APIKey {
 	k, _ := ctx.Value(apiKeyCtx).(*store.APIKey)
 	return k
+}
+
+// apiKeyRateKey returns the key of the rate limit: the ID of the API key.
+func apiKeyRateKey(r *http.Request) string {
+	if k := apiKeyFrom(r.Context()); k != nil {
+		return k.ID
+	}
+	return ""
 }
 
 func tenantFrom(ctx context.Context) *store.Tenant {

@@ -47,6 +47,9 @@ type Deps struct {
 	Risk     *risk.Engine
 	Hooks    *hooks.Client
 	Flows    FlowStarter
+	// RateLimit is the rate limit of the authorize, token, userinfo, revocation and
+	// end session endpoints, for each tenant and client address. Nil means no limit.
+	RateLimit *httpx.RateLimiter
 }
 
 // Provider is the OAuth and OIDC provider of all tenants.
@@ -93,14 +96,20 @@ func (p *Provider) Routes(r chi.Router) {
 	r.Get(pathDiscovery, p.discovery)
 	r.Get(pathASMetadata, p.discovery)
 	r.Get(pathJWKS, p.jwks)
-	r.Get(pathAuthorize, p.authorize)
-	r.Post(pathAuthorize, p.authorizePost)
-	r.Post(pathToken, p.token)
-	r.Get(pathUserinfo, p.userinfo)
-	r.Post(pathUserinfo, p.userinfo)
-	r.Post(pathRevoke, p.revoke)
-	r.Get(pathEndSession, p.endSession)
-	r.Post(pathEndSession, p.endSession)
+	// Discovery and JWKS have no rate limit: clients keep them in a cache. The other
+	// endpoints share the oauth limit. Authorize and end_session can make flow rows
+	// without authentication. Their refusal is a problem, as their other direct
+	// errors. The refusal of token, userinfo and revoke is an OAuth error.
+	browser := r.With(p.d.RateLimit.Middleware(tenant.RateKey, nil))
+	browser.Get(pathAuthorize, p.authorize)
+	browser.Post(pathAuthorize, p.authorizePost)
+	browser.Get(pathEndSession, p.endSession)
+	browser.Post(pathEndSession, p.endSession)
+	limited := r.With(p.d.RateLimit.Middleware(tenant.RateKey, oauthRateLimited))
+	limited.Post(pathToken, p.token)
+	limited.Get(pathUserinfo, p.userinfo)
+	limited.Post(pathUserinfo, p.userinfo)
+	limited.Post(pathRevoke, p.revoke)
 	// The CORS middleware answers the preflight requests. These routes let the
 	// preflight requests get to it.
 	for _, path := range []string{pathDiscovery, pathASMetadata, pathJWKS, pathToken, pathUserinfo, pathRevoke} {
@@ -245,6 +254,14 @@ func writeOAuthError(w http.ResponseWriter, r *http.Request, err error) {
 		status = http.StatusInternalServerError
 	}
 	writeNoStore(w, status, oauthError{Error: string(oe.ErrorType), Description: oe.Description})
+}
+
+// oauthRateLimited writes the response of the token, revocation and userinfo
+// endpoints to a request over the rate limit. The response has status 429 and an
+// OAuth error (RFC 6749 section 5.2) with the code rate_limited. Thus OAuth client
+// libraries find the member "error". The rate limit sets Retry-After.
+func oauthRateLimited(w http.ResponseWriter, _ *http.Request) {
+	writeNoStore(w, http.StatusTooManyRequests, oauthError{Error: httpx.ErrRateLimited.Name, Description: httpx.ErrRateLimited.Title})
 }
 
 // writeNoStore writes v as JSON with the headers that stop caches.

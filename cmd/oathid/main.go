@@ -43,6 +43,12 @@ Environment:
   OATHID_DEV_ADMIN_KEY    Dev only: a fixed admin API key (oak_...)
   OATHID_LOG_LEVEL        debug, info, warn or error (default info)
 
+Rate limits (requests in one window, 0 removes the limit):
+  OATHID_RATE_LIMIT_FLOW    Flow API, for each tenant and client address (default 300)
+  OATHID_RATE_LIMIT_OAUTH   OAuth endpoints (not discovery and JWKS), the same key (default 600)
+  OATHID_RATE_LIMIT_ADMIN   Admin API, for each API key (default 1200)
+  OATHID_RATE_LIMIT_WINDOW  The window in seconds, from 1 to 86400 (default 60)
+
 Telemetry (serve and dev):
   The admin listener serves Prometheus metrics at /metrics.
   OTEL_EXPORTER_OTLP_ENDPOINT         Send traces with OTLP over HTTP to this URL
@@ -64,7 +70,10 @@ func run(args []string) error {
 		fmt.Print(usage)
 		return errors.New("no command")
 	}
-	cfg := config.FromEnv()
+	cfg, err := config.FromEnv()
+	if err != nil {
+		return err
+	}
 	server.SetupLogging(cfg.LogLevel)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
