@@ -70,6 +70,9 @@ type flowKind struct {
 	// internal tells that only OathID starts the flow, for example the end session
 	// endpoint. POST /v1/flows refuses the type.
 	internal bool
+	// noRisk tells that the submits of the flow only decrease the risk, for example
+	// a sign-out. The risk engine does not evaluate them.
+	noRisk bool
 }
 
 // flowKinds holds the flow types by name.

@@ -131,11 +131,18 @@ func TestEndSessionWithoutHint(t *testing.T) {
 		t.Fatal("a request without id_token_hint ended the session")
 	}
 
-	// A parameter two times is an error.
-	resp := e.get("/oauth2/end_session?state=a&state=b", cookie, nil)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("duplicate parameter: %d", resp.StatusCode)
+	// A parameter two times and a state that is too long are errors. They start no
+	// flow.
+	e.flows.logout = nil
+	for _, path := range []string{"/oauth2/end_session?state=a&state=b", "/oauth2/end_session?state=" + strings.Repeat("s", 1025)} {
+		resp := e.get(path, cookie, nil)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest || e.flows.logout != nil {
+			t.Fatalf("%.60s: %d", path, resp.StatusCode)
+		}
+	}
+	if !e.sessionActive(sess.ID) {
+		t.Fatal("a request without id_token_hint ended the session")
 	}
 }
 
@@ -162,7 +169,6 @@ func TestEndSessionRefusesBadHint(t *testing.T) {
 		"ID token for the issuer as the audience": {"id_token_hint": {e.sign(e.ten.ID, map[string]any{"iss": e.ten.Issuer, "sub": ident.ID, "aud": e.ten.Issuer})}},
 		"not a JWT":                               {"id_token_hint": {"not-a-token"}},
 		"client_id of a different client":         {"id_token_hint": {idToken}, "client_id": {"cli_other_app"}},
-		"unknown client as the audience":          {"id_token_hint": {e.sign(e.ten.ID, map[string]any{"iss": e.ten.Issuer, "sub": ident.ID, "aud": "cli_gone"})}},
 	} {
 		q.Set("post_logout_redirect_uri", spaPostLogout)
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
@@ -211,6 +217,20 @@ func TestEndSessionWithHint(t *testing.T) {
 	}
 	if e.sessionActive(sess2.ID) {
 		t.Fatal("unregistered URI: the session stays")
+	}
+
+	// The client of the hint does not exist (an administrator deleted it): the session
+	// ends without a redirect.
+	ident3, sess3, cookie3 := e.signIn("gone@example.com", "Go")
+	gone := e.sign(e.ten.ID, map[string]any{"iss": e.ten.Issuer, "sub": ident3.ID, "aud": "cli_gone", "sid": sess3.ID})
+	resp = e.endSession(http.MethodGet, url.Values{
+		"id_token_hint": {gone}, "post_logout_redirect_uri": {spaPostLogout}, "state": {"bye"},
+	}, cookie3)
+	if b := readJSON(t, resp); resp.StatusCode != http.StatusOK || resp.Header.Get("Location") != "" || b["signed_out"] != true {
+		t.Fatalf("deleted client: %d %s %v", resp.StatusCode, resp.Header.Get("Location"), b)
+	}
+	if e.sessionActive(sess3.ID) {
+		t.Fatal("deleted client: the session stays")
 	}
 }
 

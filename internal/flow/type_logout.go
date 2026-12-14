@@ -13,7 +13,7 @@ import (
 // session endpoint starts it, for a request without id_token_hint (OIDC RP-Initiated
 // Logout 1.0, section 2). Browser mode only.
 func init() {
-	registerFlowKind(typeLogout, flowKind{firstStep: stepLogout, internal: true, result: logoutResult})
+	registerFlowKind(typeLogout, flowKind{firstStep: stepLogout, internal: true, noRisk: true, result: logoutResult})
 }
 
 const (

@@ -256,6 +256,37 @@ func TestLogoutFlowLocale(t *testing.T) {
 	}
 }
 
+// TestLogoutFlowNotBlocked: a risk block of the address stops a sign-in submit, but
+// not the confirmation of a sign-out.
+func TestLogoutFlowNotBlocked(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	pol, err := h.s.Q().GetRiskPolicy(ctx, h.ten.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol.Policy.IPVelocity = store.VelocityRule{WindowSeconds: 300, DelayThreshold: 0, BlockThreshold: 1}
+	if err := h.s.Q().PutRiskPolicy(ctx, pol, pol.Version); err != nil {
+		t.Fatal(err)
+	}
+	b := h.browser()
+	res := b.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
+	signIn := res.body["id"].(string)
+	b.submit(signIn, "identifier", map[string]any{"identifier": "bad", "method": "email_code"})
+	expectStatus(t, b.submit(signIn, "identifier", map[string]any{"identifier": "x@example.com", "method": "email_code"}),
+		http.StatusTooManyRequests, "rate_limited")
+
+	ident := h.createIdentity("blocked@example.com")
+	s, tok := h.newSession(ident.ID, "", "")
+	b.setSession(tok)
+	flowID, _ := b.startLogout(nil, LogoutRequest{}, nil)
+	res = b.submit(flowID, "logout", map[string]any{"action": "logout"})
+	expectStatus(t, res, http.StatusOK, "")
+	if got := resultOf(t, res); got["type"] != "signed_out" || h.sessionActive(s.ID) {
+		t.Fatalf("result: %s", res.raw)
+	}
+}
+
 // TestStartRefusesLogoutFlow: only the end session endpoint starts a logout flow.
 func TestStartRefusesLogoutFlow(t *testing.T) {
 	h := newHarness(t)

@@ -114,12 +114,17 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	ip := httpx.ClientIP(r)
 	// The audit events of the submit get the address of the client.
 	ctx = audit.WithActor(ctx, audit.Actor{Type: audit.ActorAnonymous, IP: ip})
-	dec, err := e.d.Risk.Evaluate(ctx, t, risk.Input{
-		Operation: risk.OpFlowSubmit, IP: ip, Identifier: ident, IdentityID: d.IdentityID, FlowID: f.ID,
-	})
-	if err != nil {
-		httpx.WriteProblem(w, r, err)
-		return
+	// A submit of a flow type with noRisk only decreases the risk, for example a
+	// sign-out. The risk engine does not evaluate it, thus a block cannot stop it.
+	dec := risk.Decision{Action: risk.Allow}
+	if !flowKinds[f.Type].noRisk {
+		dec, err = e.d.Risk.Evaluate(ctx, t, risk.Input{
+			Operation: risk.OpFlowSubmit, IP: ip, Identifier: ident, IdentityID: d.IdentityID, FlowID: f.ID,
+		})
+		if err != nil {
+			httpx.WriteProblem(w, r, err)
+			return
+		}
 	}
 	switch dec.Action {
 	case risk.Block:

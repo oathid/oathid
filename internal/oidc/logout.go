@@ -18,6 +18,9 @@ import (
 	"github.com/oathid/oathid/internal/store"
 )
 
+// maxLogoutState is the maximum length of the state of a logout flow.
+const maxLogoutState = 1024
+
 // logoutHint holds the claims of an id_token_hint of the end session endpoint.
 type logoutHint struct {
 	Issuer          string        `json:"iss"`
@@ -64,7 +67,9 @@ func (p *Provider) endSession(w http.ResponseWriter, r *http.Request) {
 // is a different session of the same identity, it also ends that session. A session
 // cookie of a different identity stays. Then it redirects to the
 // post_logout_redirect_uri with the state, but only if the client of the hint
-// registered the URI. Else it returns {"signed_out": true}.
+// registered the URI. Else it returns {"signed_out": true}. If the client of the
+// hint does not exist (for example, an administrator deleted it), the sessions also
+// end, without a redirect.
 func (p *Provider) logoutWithHint(w http.ResponseWriter, r *http.Request, t *store.Tenant, params url.Values) {
 	ctx := r.Context()
 	hint, c, err := p.verifyLogoutHint(ctx, t, params.Get("id_token_hint"), params.Get("client_id"))
@@ -103,7 +108,7 @@ func (p *Provider) logoutWithHint(w http.ResponseWriter, r *http.Request, t *sto
 	if cookie == nil || cookie.IdentityID == hint.Subject {
 		session.ClearCookie(w, t)
 	}
-	if uri := params.Get("post_logout_redirect_uri"); uri != "" && slices.Contains(c.PostLogoutRedirectURIs, uri) {
+	if uri := params.Get("post_logout_redirect_uri"); uri != "" && c != nil && slices.Contains(c.PostLogoutRedirectURIs, uri) {
 		redirectWith(w, r, uri, url.Values{"state": {params.Get("state")}})
 		return
 	}
@@ -120,7 +125,7 @@ func (p *Provider) logoutWithHint(w http.ResponseWriter, r *http.Request, t *sto
 //
 // It accepts an expired ID token (OIDC RP-Initiated Logout 1.0, section 2). It
 // returns the claims and the client of the hint. If clientID is set, it must be an
-// audience of the hint.
+// audience of the hint. The client is nil if it does not exist.
 func (p *Provider) verifyLogoutHint(ctx context.Context, t *store.Tenant, raw, clientID string) (*logoutHint, *store.Client, error) {
 	notValid := httpx.E(httpx.ErrInvalidRequest, "id_token_hint is not valid")
 	var h logoutHint
@@ -149,7 +154,7 @@ func (p *Provider) verifyLogoutHint(ctx context.Context, t *store.Tenant, raw, c
 	}
 	c, err := p.d.Store.Q().GetClient(ctx, t.ID, clientID)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, nil, httpx.E(httpx.ErrInvalidClient, "the client is not known")
+		return &h, nil, nil
 	}
 	if err != nil {
 		return nil, nil, err
@@ -163,6 +168,11 @@ func (p *Provider) verifyLogoutHint(ctx context.Context, t *store.Tenant, raw, c
 // flow keeps the post_logout_redirect_uri only if the client registered it.
 func (p *Provider) confirmLogout(w http.ResponseWriter, r *http.Request, t *store.Tenant, params url.Values) {
 	ctx := r.Context()
+	// The flow keeps the state. POST /v1/flows has the same limit.
+	if len(params.Get("state")) > maxLogoutState {
+		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "state is too long"))
+		return
+	}
 	var c *store.Client
 	if clientID := params.Get("client_id"); clientID != "" {
 		got, err := p.d.Store.Q().GetClient(ctx, t.ID, clientID)
