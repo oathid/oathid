@@ -176,14 +176,8 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, rateLimitedUntil(until, time.Now()))
 		return
 	case risk.Delay:
-		if dec.Delay > 0 {
-			timer := time.NewTimer(dec.Delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-			}
+		if dec.Delay > 0 && !e.wait(ctx, dec.Delay) {
+			return
 		}
 	}
 
