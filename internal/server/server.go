@@ -407,27 +407,41 @@ func (a *App) cleanup(ctx context.Context) {
 			return
 		case <-t.C:
 		}
+		// A process of release 0.1 can make a tenant without ES256 keys, or rotate
+		// the keys without a new ES256 next key. This repair runs before the deletes,
+		// because the deletes of a large backlog can take a long time.
+		if n, err := a.Keys.EnsureAll(ctx); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			slog.WarnContext(ctx, "cleanup: signing keys", "err", err)
+		} else if n > 0 {
+			slog.InfoContext(ctx, "signing keys made", "tenants", n)
+		}
 		now := time.Now().UTC()
 		q := a.Store.Q()
 		ids, err := q.ListTenantIDs(ctx)
 		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 			slog.WarnContext(ctx, "cleanup", "err", err)
 			continue
 		}
+		// The cleanup deletes in batches. It stops when the process stops.
 		for _, tid := range ids {
 			if err := q.DeleteExpired(ctx, tid, now); err != nil {
+				if ctx.Err() != nil {
+					return
+				}
 				slog.WarnContext(ctx, "cleanup", "tenant", tid, "err", err)
 			}
 		}
 		if err := q.DeleteExpiredIdempotency(ctx, now); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 			slog.WarnContext(ctx, "cleanup", "err", err)
-		}
-		// A process of release 0.1 can make a tenant without ES256 keys, or rotate
-		// the keys without a new ES256 next key.
-		if n, err := a.Keys.EnsureAll(ctx); err != nil {
-			slog.WarnContext(ctx, "cleanup: signing keys", "err", err)
-		} else if n > 0 {
-			slog.InfoContext(ctx, "signing keys made", "tenants", n)
 		}
 	}
 }
