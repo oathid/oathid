@@ -10,6 +10,9 @@ has `deploy/cosign.pub`. Do the procedure again only to replace the key pair.
 The public key is the file `deploy/cosign.pub`. Each signed release has a copy of it,
 the asset `cosign.pub`.
 
+The section [Deploy key of the release push](#deploy-key-of-the-release-push) sets up
+the SSH key that pushes the changelog commit and the release tag.
+
 ## Function of the release workflow
 
 The release workflow (`.github/workflows/release.yml`) examines the two secrets
@@ -81,7 +84,9 @@ The signatures do not go into the public transparency log of Sigstore
    cosign generate-key-pair
    ```
 
-   Type a strong password two times. The command writes two files:
+   Type a strong password two times. Do not use an empty password: the workflow
+   treats an empty `COSIGN_PASSWORD` as a missing secret. The command writes two
+   files:
 
    | File | Content |
    |---|---|
@@ -159,6 +164,88 @@ After the next release, make sure that:
 - The release notes end with the text "Cosign signed the image, each archive and
   `checksums.txt`."
 - The procedure in [Examine the signatures of a release](verify-signatures.md) passes.
+
+## Deploy key of the release push
+
+The release workflow pushes the changelog commit and the release tag to `main` over
+SSH, with a deploy key. `GITHUB_TOKEN` cannot bypass the ruleset of `main`, but a
+deploy key can. The workflow has no fallback to `GITHUB_TOKEN`:
+
+- If the secret `RELEASE_DEPLOY_KEY` does not exist, a release stops at the step
+  "Branch and deploy key", before the tag. A CI run without a release passes.
+- A release on a different branch than `main` stops at the same step.
+- The checkout uses HTTPS and keeps no credentials. Only the step "Push the changelog
+  commit and the tag" writes the key to a file, and it removes the file at its end.
+  That step runs no repository script and no third-party action.
+- If `git push` gives an error, but `origin` has the commit and the tag of the run,
+  the release continues.
+- If `main` moved after the commit of the run, and the new tip contains that commit,
+  the run ends with success and without a tag. The step summary shows "superseded: a
+  newer run on main releases these commits". The newer run releases all the commits
+  when its CI passes. If the new tip does not contain the commit, the step stops with
+  an error.
+- If the tag of the version exists on `origin`, a previous run made it. The step
+  "Release the changelog and tag (record 0022)" stops with an error. If that run
+  published the release, no action is necessary. Else examine that tag and its
+  release.
+
+The push starts CI on `main` for the changelog commit. That run finds no releasable
+commit, thus it makes no release.
+
+> **CAUTION:** The branch check stops a mistake. It is not a security boundary: a
+> workflow on a different branch can read a secret of the repository. To limit the
+> deploy key and the cosign secrets to `main`, put them in an environment. Let only the
+> branch `main` use this environment, and add it to the job.
+
+The owner did this procedure on 2026-12-14. Do it again only to replace the deploy
+key.
+
+> **CAUTION:** The private deploy key can write to the repository. Never put it in the
+> repository or in a commit. Never put it in an issue, a pull request, a log or a chat.
+> The bypass of the ruleset applies to all deploy keys with write access. Thus keep the
+> release key the only deploy key with write access.
+
+1. Make an SSH key pair without a passphrase, outside the repository:
+
+   ```bash
+   ssh-keygen -t ed25519 -N "" -C "oathid release workflow" \
+     -f ~/oathid-signing/release-deploy-key
+   ```
+
+2. Add the public key as a deploy key with write access:
+
+   ```bash
+   gh repo deploy-key add ~/oathid-signing/release-deploy-key.pub \
+     --repo oathid/oathid --title "Release workflow" --allow-write
+   ```
+
+3. Let the deploy keys bypass the ruleset of `main`. On the page of the repository,
+   open **Settings** > **Rules** > **Rulesets**, and then the ruleset of `main`. In the
+   **Bypass list**, add **Deploy keys** with the mode **Always**. In the REST API, this
+   bypass actor has the type `DeployKey`. Do this step before step 4. Else a release
+   between the two steps stops at the push.
+4. Add the private key as the secret `RELEASE_DEPLOY_KEY`:
+
+   ```bash
+   gh secret set RELEASE_DEPLOY_KEY --repo oathid/oathid \
+     < ~/oathid-signing/release-deploy-key
+   ```
+
+5. Remove the private key file. The secret is the only copy that is necessary. If you
+   lose the secret, make a new key pair:
+
+   ```bash
+   rm ~/oathid-signing/release-deploy-key
+   ```
+
+6. After the next release, make sure that the steps "Release the changelog and tag
+   (record 0022)" and "Push the changelog commit and the tag" passed. Also make sure
+   that CI ran on `main` for the changelog commit, and that it made no release.
+
+To replace the deploy key, do steps 1, 2, 4 and 5 again. The bypass of step 3 applies
+to all deploy keys, thus it stays. Then remove the previous deploy key:
+`gh repo deploy-key list --repo oathid/oathid` gives its ID, and
+`gh repo deploy-key delete <ID> --repo oathid/oathid` removes it.
 
 ## Replace the key pair
 
