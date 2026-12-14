@@ -999,36 +999,49 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
-        - name: actor
+        - $ref: '#/components/parameters/AuditActor'
+        - $ref: '#/components/parameters/AuditTarget'
+        - $ref: '#/components/parameters/AuditAction'
+        - $ref: '#/components/parameters/AuditSince'
+        - $ref: '#/components/parameters/AuditUntil'
+      responses:
+        '200':
+          description: A page of audit events.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /audit-events:
+    get:
+      tags: [audit]
+      operationId: listInstallAuditEvents
+      summary: List the audit events without a tenant
+      description: |
+        Only the role `owner` can use this endpoint. The list has the audit events that
+        have no tenant, for example `api_key.created` and `api_key.revoked`. The
+        parameter `tenant_id` selects the events of one tenant in their place. For a
+        deleted tenant, only the event `tenant.deleted` stays. The newest events come
+        first.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: tenant_id
           in: query
           required: false
-          description: The ID of the actor, for example `key_01JF6Y` or `idn_01JF6T`.
+          description: List the events of this tenant in place of the events without a tenant.
           schema:
             type: string
-        - name: target
-          in: query
-          required: false
-          description: The ID of the target resource.
-          schema:
-            type: string
-        - name: action
-          in: query
-          required: false
-          description: The action, for example `identity.created` or `risk.decision`.
-          schema:
-            type: string
-        - name: since
-          in: query
-          required: false
-          schema:
-            type: string
-            format: date-time
-        - name: until
-          in: query
-          required: false
-          schema:
-            type: string
-            format: date-time
+            maxLength: 200
+          example: ten_01JF6P
+        - $ref: '#/components/parameters/AuditActor'
+        - $ref: '#/components/parameters/AuditTarget'
+        - $ref: '#/components/parameters/AuditAction'
+        - $ref: '#/components/parameters/AuditSince'
+        - $ref: '#/components/parameters/AuditUntil'
       responses:
         '200':
           description: A page of audit events.
@@ -1159,6 +1172,43 @@ components:
       required: false
       schema:
         type: string
+    AuditActor:
+      name: actor
+      in: query
+      required: false
+      description: The ID of the actor, for example `key_01JF6Y` or `idn_01JF6T`.
+      schema:
+        type: string
+    AuditTarget:
+      name: target
+      in: query
+      required: false
+      description: The ID of the target resource.
+      schema:
+        type: string
+    AuditAction:
+      name: action
+      in: query
+      required: false
+      description: The action, for example `identity.created` or `risk.decision`.
+      schema:
+        type: string
+    AuditSince:
+      name: since
+      in: query
+      required: false
+      description: Only the events at this time or later.
+      schema:
+        type: string
+        format: date-time
+    AuditUntil:
+      name: until
+      in: query
+      required: false
+      description: Only the events before this time.
+      schema:
+        type: string
+        format: date-time
     IdempotencyKey:
       name: Idempotency-Key
       in: header
