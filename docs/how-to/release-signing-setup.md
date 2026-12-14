@@ -176,26 +176,34 @@ deploy key can. The workflow has no fallback to `GITHUB_TOKEN`:
 - A release on a different branch than `main` stops at the same step.
 - The checkout uses HTTPS and keeps no credentials. Only the step "Push the changelog
   commit and the tag" writes the key to a file, and it removes the file at its end.
-  That step runs no repository script and no third-party action.
-- If `git push` gives an error, but `origin` has the commit and the tag of the run,
-  the release continues.
+  That step runs no repository script and no third-party action. The clone and the
+  push do not use the git configuration of the workspace, the user or the system.
+  They also run without templates and hooks, and with a minimal environment. The step
+  removes the key file directly after the push.
+- If `git push` gives an error, but `origin` has the tag of the run and `main`
+  contains its commit, the release continues.
 - If `main` moved after the commit of the run, and the new tip contains that commit,
   the run ends with success and without a tag. The step summary shows "superseded: a
   newer run on main releases these commits". The newer run releases all the commits
   when its CI passes. If the new tip does not contain the commit, the step stops with
   an error.
-- If the tag of the version exists on `origin`, a previous run made it. The step
-  "Release the changelog and tag (record 0022)" stops with an error. If that run
-  published the release, no action is necessary. Else examine that tag and its
-  release.
+- The tag of the version can exist on `origin` with a published release (a
+  prerelease for 0.x) that contains the commit of the run. Then the run ends with
+  success and without a new release. If the tag exists in a different condition, the
+  step
+  "Release the changelog and tag (record 0022)" stops with an error. Examine that tag
+  and its release.
+- The checks before the changelog commit read `origin` over HTTPS without
+  credentials. Thus the repository must be public.
 
 The push starts CI on `main` for the changelog commit. That run finds no releasable
 commit, thus it makes no release.
 
-> **CAUTION:** The branch check stops a mistake. It is not a security boundary: a
-> workflow on a different branch can read a secret of the repository. To limit the
-> deploy key and the cosign secrets to `main`, put them in an environment. Let only the
-> branch `main` use this environment, and add it to the job.
+> **CAUTION:** The branch check and the isolation of the push step stop mistakes. They
+> are not a security boundary. A workflow on a different branch can read a secret of
+> the repository. A change of the workflow can also read it. To limit the deploy key
+> and the cosign secrets to `main`, put them in an environment. Let only the branch
+> `main` use this environment, and add it to the job.
 
 The owner did this procedure on 2026-12-14. Do it again only to replace the deploy
 key.

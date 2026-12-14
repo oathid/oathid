@@ -147,11 +147,14 @@ jobs:
             exit 1
           fi
       # Before the changelog commit. The checks read origin over HTTPS without
-      # credentials (the repository is public). If the tag of the version
-      # exists, a previous run made it: the step stops with an error. If main
-      # moved after the commit of this run, and the new tip contains that
-      # commit, the run ends with success and without a tag. A newer run on
-      # main releases all the commits when its CI passes.
+      # credentials: the repository must be public.
+      #   - The tag of the version exists, contains the commit of this run, and
+      #     has a published release (a prerelease for 0.x). Then the run ends
+      #     with success, without a new release.
+      #   - The tag exists in a different condition: an error.
+      #   - main moved after the commit of this run, and the new tip contains
+      #     that commit: the run ends with success and without a tag. A newer
+      #     run on main releases all the commits when its CI passes.
       - name: Release the changelog and tag (record 0022)
         id: tag
         if: steps.version.outputs.version != ''
@@ -161,8 +164,32 @@ jobs:
         run: |
           tags=$(git ls-remote --tags origin "refs/tags/$VERSION")
           if [ -n "$tags" ]; then
-            echo "::error::The tag $VERSION exists on origin. A previous run made it. If that run published the release, no action is necessary. Else examine that tag and its release."
-            exit 1
+            git fetch origin "refs/tags/$VERSION:refs/tags/$VERSION"
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" "refs/tags/$VERSION^{commit}"; then
+              echo "::error::The tag $VERSION exists on origin, but it does not contain the commit of this run ($GITHUB_SHA). Examine that tag."
+              exit 1
+            fi
+            # 0.x releases are prereleases (record 0018).
+            want=false
+            case "$VERSION" in v0.*) want=true ;; esac
+            if ! state=$(gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease \
+              --jq '"\(.isDraft) \(.isPrerelease)"' 2> "$RUNNER_TEMP/gh-release.err"); then
+              if grep -q "release not found" "$RUNNER_TEMP/gh-release.err"; then
+                echo "::error::The tag $VERSION exists on origin, but it has no release. A previous run stopped after the push. Examine that tag."
+              else
+                cat "$RUNNER_TEMP/gh-release.err" >&2
+                echo "::error::gh cannot read the release $VERSION."
+              fi
+              exit 1
+            fi
+            if [ "$state" != "false $want" ]; then
+              echo "::error::The release $VERSION exists, but it is a draft, or its prerelease mark is not correct ($state). A previous run stopped. Examine that release."
+              exit 1
+            fi
+            echo "already released: $VERSION has a published release" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::$VERSION has a published release. This run makes no release."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           git fetch origin main
           tip=$(git rev-parse FETCH_HEAD)
@@ -189,10 +216,16 @@ jobs:
           gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/github_known_hosts"
           echo "ready=true" >> "$GITHUB_OUTPUT"
       # The only step with the deploy key. It runs no repository script and
-      # no third-party action, and the trap removes the key file. One atomic
-      # push over SSH: if main moved, nothing is pushed. After an error of
-      # git push, the step reads origin again:
-      #   - origin has the commit and the tag of this run: release=true.
+      # no third-party action. The clone and the push do not use the git
+      # configuration of the workspace, the user or the system. They run
+      # without templates and hooks, and with a minimal environment (env -i,
+      # /usr/bin/git, /usr/bin/ssh). The step removes the key file directly
+      # after the push. This does not protect the key from a change of this
+      # workflow on main: only an environment with protection rules does.
+      # One atomic push over SSH: if main moved, nothing is pushed. After an
+      # error of git push, the step reads origin again:
+      #   - origin has the tag of this run, and main contains its commit:
+      #     release=true.
       #   - The push was refused because main moved, and the new tip contains
       #     the commit of this run: "superseded", as in the previous step.
       #   - Else: an error.
@@ -203,22 +236,33 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
         run: |
+          commit=$(git rev-parse HEAD)
+          tag_object=$(git rev-parse "refs/tags/$VERSION")
           ssh_dir=$(mktemp -d "$RUNNER_TEMP/ssh.XXXXXX")
           trap 'rm -rf "$ssh_dir"' EXIT
+          clean() {
+            env -i PATH=/usr/bin:/bin HOME="$ssh_dir" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@"
+          }
+          clean /usr/bin/git clone --quiet --bare --template= "$GITHUB_WORKSPACE" "$ssh_dir/push.git"
           (umask 077 && printf '%s\n' "$RELEASE_DEPLOY_KEY" > "$ssh_dir/key")
           unset RELEASE_DEPLOY_KEY
-          export GIT_SSH_COMMAND="ssh -i '$ssh_dir/key' -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$RUNNER_TEMP/github_known_hosts'"
-          if git push --atomic "git@github.com:$GITHUB_REPOSITORY.git" HEAD:refs/heads/main "refs/tags/$VERSION" 2> "$ssh_dir/push.err"; then
-            cat "$ssh_dir/push.err" >&2
+          pushed=true
+          if ! clean GIT_SSH_COMMAND="/usr/bin/ssh -F /dev/null -i '$ssh_dir/key' -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$RUNNER_TEMP/github_known_hosts'" \
+            /usr/bin/git --git-dir="$ssh_dir/push.git" -c core.hooksPath=/dev/null push --no-verify --atomic \
+            "git@github.com:$GITHUB_REPOSITORY.git" "$commit:refs/heads/main" "refs/tags/$VERSION" 2> "$ssh_dir/push.err"; then
+            pushed=false
+          fi
+          rm -f "$ssh_dir/key"
+          cat "$ssh_dir/push.err" >&2
+          if [ "$pushed" = true ]; then
             echo "release=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          cat "$ssh_dir/push.err" >&2
           git fetch origin main
           tip=$(git rev-parse FETCH_HEAD)
           refs=$(git ls-remote --tags origin "refs/tags/$VERSION")
           remote_tag=${refs%%[[:space:]]*}
-          if [ "$tip" = "$(git rev-parse HEAD)" ] && [ "$remote_tag" = "$(git rev-parse "$VERSION")" ]; then
+          if [ "$remote_tag" = "$tag_object" ] && git merge-base --is-ancestor "$commit" "$tip"; then
             echo "::warning::git push gave an error, but origin has the commit and the tag $VERSION."
             echo "release=true" >> "$GITHUB_OUTPUT"
             exit 0
@@ -257,6 +301,7 @@ jobs:
       # Directly after GoReleaser: if a subsequent step stops the job, a 0.x
       # release must stay a prerelease.
       - name: Mark a 0.x release as a prerelease
+        id: prerelease
         if: steps.push.outputs.release == 'true' && startsWith(steps.version.outputs.version, 'v0.')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -299,7 +344,7 @@ jobs:
           scripts/release/verify-signatures.sh "$key" "$release"
       # A release that does not pass its own check must not stay public.
       - name: Make the release a draft if it does not pass its check
-        if: failure() && (steps.attach.outcome == 'failure' || steps.examine.outcome == 'failure')
+        if: failure() && (steps.prerelease.outcome == 'failure' || steps.attach.outcome == 'failure' || steps.examine.outcome == 'failure')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
