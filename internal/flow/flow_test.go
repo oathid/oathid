@@ -1122,13 +1122,13 @@ func TestTheme(t *testing.T) {
 }
 
 func TestWebAuthnConfigDefaults(t *testing.T) {
-	c := webAuthnConfig(&store.Tenant{Name: "Acme", Issuer: "https://id.example.com/t/acme", UIURL: "https://login.example.com/x"})
+	c := webAuthnConfig(&store.Tenant{Name: "Acme", Issuer: "https://id.example.com/t/acme", UIURL: "https://login.example.com/x"}, nil)
 	if c.RPID != "id.example.com" || c.RPDisplayName != "Acme" || len(c.RPOrigins) != 2 ||
 		c.RPOrigins[0] != "https://id.example.com" || c.RPOrigins[1] != "https://login.example.com" {
 		t.Fatalf("config: %+v", c)
 	}
 	c = webAuthnConfig(&store.Tenant{Issuer: "http://localhost:8000", UIURL: "http://localhost:8000",
-		Settings: store.TenantSettings{WebAuthn: store.WebAuthnConf{RPID: "example.org", RPName: "Ex", Origins: []string{"https://a.example.org"}}}})
+		Settings: store.TenantSettings{WebAuthn: store.WebAuthnConf{RPID: "example.org", RPName: "Ex", Origins: []string{"https://a.example.org"}}}}, nil)
 	if c.RPID != "example.org" || c.RPDisplayName != "Ex" || len(c.RPOrigins) != 1 {
 		t.Fatalf("config: %+v", c)
 	}

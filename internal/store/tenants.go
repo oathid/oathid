@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -120,16 +121,21 @@ func (q *Q) DeleteTenant(ctx context.Context, id string) error {
 
 const clientCols = `tenant_id, id, name, first_party, redirect_uris, post_logout_redirect_uris, allowed_origins,
 	grant_types, scopes, token_endpoint_auth_method, secret_hash, jwks, id_token_alg, theme_id, version, created_at, updated_at,
-	consent_policy_version`
+	consent_policy_version, ios_app_ids, android_apps`
 
 func scanClient(row pgx.Row) (*Client, error) {
 	var c Client
-	var jwks []byte
+	var jwks, android []byte
 	if err := row.Scan(&c.TenantID, &c.ID, &c.Name, &c.FirstParty, &c.RedirectURIs, &c.PostLogoutRedirectURIs,
 		&c.AllowedOrigins, &c.GrantTypes, &c.Scopes, &c.TokenEndpointAuthMethod, &c.SecretHash, &jwks,
-		&c.IDTokenAlg, &c.ThemeID, &c.Version, &c.CreatedAt, &c.UpdatedAt, &c.ConsentPolicyVersion); err != nil {
+		&c.IDTokenAlg, &c.ThemeID, &c.Version, &c.CreatedAt, &c.UpdatedAt, &c.ConsentPolicyVersion,
+		&c.IOSAppIDs, &android); err != nil {
 		return nil, mapErr(err)
 	}
+	if err := json.Unmarshal(android, &c.AndroidApps); err != nil {
+		return nil, fmt.Errorf("store: android_apps of client %s: %w", c.ID, err)
+	}
+	c.IOSAppIDs, c.AndroidApps = nz(c.IOSAppIDs), androidApps(c.AndroidApps)
 	if len(jwks) > 0 && string(jwks) != "null" {
 		c.JWKS = jwks
 	}
@@ -151,6 +157,17 @@ func policyVersionOr(v string) string {
 	return v
 }
 
+// androidApps returns the apps, or an empty list for nil.
+func androidApps(v []AndroidApp) []AndroidApp {
+	if v == nil {
+		return []AndroidApp{}
+	}
+	return v
+}
+
+// androidJSON returns the JSON array of the Android apps.
+func androidJSON(v []AndroidApp) ([]byte, error) { return json.Marshal(androidApps(v)) }
+
 func nz(v []string) []string {
 	if v == nil {
 		return []string{}
@@ -163,12 +180,17 @@ func (q *Q) CreateClient(ctx context.Context, c *Client) error {
 	if c.IDTokenAlg == "" {
 		c.IDTokenAlg = "RS256"
 	}
+	android, err := androidJSON(c.AndroidApps)
+	if err != nil {
+		return err
+	}
 	row := q.db.QueryRow(ctx, `INSERT INTO clients (tenant_id, id, name, first_party, redirect_uris, post_logout_redirect_uris,
 		allowed_origins, grant_types, scopes, token_endpoint_auth_method, secret_hash, jwks, id_token_alg, theme_id,
-		consent_policy_version) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING `+clientCols,
+		consent_policy_version, ios_app_ids, android_apps) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+		RETURNING `+clientCols,
 		c.TenantID, c.ID, c.Name, c.FirstParty, nz(c.RedirectURIs), nz(c.PostLogoutRedirectURIs), nz(c.AllowedOrigins),
 		nz(c.GrantTypes), nz(c.Scopes), c.TokenEndpointAuthMethod, c.SecretHash, nullJSON(c.JWKS), c.IDTokenAlg, c.ThemeID,
-		policyVersionOr(c.ConsentPolicyVersion))
+		policyVersionOr(c.ConsentPolicyVersion), nz(c.IOSAppIDs), android)
 	got, err := scanClient(row)
 	if err != nil {
 		return err
@@ -213,13 +235,18 @@ func (q *Q) ListClients(ctx context.Context, tenantID string, p Page) ([]*Client
 // UpdateClient writes a client if its version is the expected version. An
 // expectedVersion of 0 skips the version check.
 func (q *Q) UpdateClient(ctx context.Context, c *Client, expectedVersion int) error {
+	android, err := androidJSON(c.AndroidApps)
+	if err != nil {
+		return err
+	}
 	row := q.db.QueryRow(ctx, `UPDATE clients SET name=$3, first_party=$4, redirect_uris=$5, post_logout_redirect_uris=$6,
 		allowed_origins=$7, grant_types=$8, scopes=$9, token_endpoint_auth_method=$10, secret_hash=$11, jwks=$12,
-		id_token_alg=$13, theme_id=$14, consent_policy_version=$16, version = version + 1, updated_at = now()
+		id_token_alg=$13, theme_id=$14, consent_policy_version=$16, ios_app_ids=$17, android_apps=$18,
+		version = version + 1, updated_at = now()
 		WHERE tenant_id = $1 AND id = $2 AND ($15 = 0 OR version = $15) RETURNING `+clientCols,
 		c.TenantID, c.ID, c.Name, c.FirstParty, nz(c.RedirectURIs), nz(c.PostLogoutRedirectURIs), nz(c.AllowedOrigins),
 		nz(c.GrantTypes), nz(c.Scopes), c.TokenEndpointAuthMethod, c.SecretHash, nullJSON(c.JWKS), c.IDTokenAlg, c.ThemeID,
-		expectedVersion, policyVersionOr(c.ConsentPolicyVersion))
+		expectedVersion, policyVersionOr(c.ConsentPolicyVersion), nz(c.IOSAppIDs), android)
 	got, err := scanClient(row)
 	if err == ErrNotFound {
 		if _, err2 := q.GetClient(ctx, c.TenantID, c.ID); err2 == nil {
@@ -231,6 +258,26 @@ func (q *Q) UpdateClient(ctx context.Context, c *Client, expectedVersion int) er
 	}
 	*c = *got
 	return nil
+}
+
+// ListNativeApps returns the first-party clients of a tenant that have a native
+// app, in the order of their IDs.
+func (q *Q) ListNativeApps(ctx context.Context, tenantID string) ([]*Client, error) {
+	rows, err := q.db.Query(ctx, `SELECT `+clientCols+` FROM clients WHERE tenant_id = $1 AND first_party
+		AND (cardinality(ios_app_ids) > 0 OR jsonb_array_length(android_apps) > 0) ORDER BY id COLLATE "C"`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Client
+	for rows.Next() {
+		c, err := scanClient(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 // DeleteClient removes a client.

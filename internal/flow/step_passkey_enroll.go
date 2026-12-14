@@ -63,7 +63,7 @@ func (o *op) enroll(raw json.RawMessage) error {
 	if o.d.PasskeyCreate == nil || o.d.IdentityID == "" {
 		return fail(errors.New("no passkey session"))
 	}
-	wa, err := o.e.webAuthn(o.t)
+	wa, err := o.e.webAuthnVerify(o.ctx, o.t)
 	if err != nil {
 		return err
 	}

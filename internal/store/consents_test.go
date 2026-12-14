@@ -181,9 +181,9 @@ func TestConsentCascade(t *testing.T) {
 	}
 }
 
-// TestPreviousClientInsert makes sure that the client INSERT of the previous release,
-// without the column consent_policy_version, works on the schema of all migrations.
-// The column gets its default (record 0025).
+// TestPreviousClientInsert makes sure that the client INSERT of release 0.1, without
+// the columns consent_policy_version, ios_app_ids and android_apps, works on the
+// schema of all migrations. The columns get their defaults (record 0025).
 func TestPreviousClientInsert(t *testing.T) {
 	ctx := context.Background()
 	s, ten := consentFixture(t)
@@ -200,5 +200,8 @@ func TestPreviousClientInsert(t *testing.T) {
 	}
 	if got.ConsentPolicyVersion != store.DefaultConsentPolicyVersion {
 		t.Fatalf("consent policy version = %q, want the default", got.ConsentPolicyVersion)
+	}
+	if got.IOSAppIDs == nil || len(got.IOSAppIDs) != 0 || got.AndroidApps == nil || len(got.AndroidApps) != 0 {
+		t.Fatalf("native apps = %v %v, want two empty lists", got.IOSAppIDs, got.AndroidApps)
 	}
 }

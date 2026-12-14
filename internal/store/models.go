@@ -123,9 +123,22 @@ type Client struct {
 	// ConsentPolicyVersion is the version of the consent policy text of the client.
 	// A consent applies only to this version.
 	ConsentPolicyVersion string
-	Version              int
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+	// IOSAppIDs are the app IDs of the iOS apps of the client: "<Team ID>.<bundle
+	// ID>". Only a first-party client has native apps.
+	IOSAppIDs []string
+	// AndroidApps are the Android apps of the client.
+	AndroidApps []AndroidApp
+	Version     int
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// AndroidApp is an Android app of a client: the package name and the SHA-256
+// fingerprints of the signing certificates, as in assetlinks.json ("AB:CD:...", 32
+// bytes in uppercase hex).
+type AndroidApp struct {
+	PackageName            string   `json:"package_name"`
+	SHA256CertFingerprints []string `json:"sha256_cert_fingerprints"`
 }
 
 // DefaultConsentPolicyVersion is the consent policy version of a client that does not

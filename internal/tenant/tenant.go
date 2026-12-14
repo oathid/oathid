@@ -37,6 +37,7 @@ type Resolver struct {
 	mu      sync.Mutex
 	byKey   map[string]cached
 	origins map[string]cachedOrigins
+	apps    map[string]cachedApps
 }
 
 type cached struct {
@@ -53,14 +54,16 @@ const cacheTTL = 10 * time.Second
 
 // NewResolver makes a resolver.
 func NewResolver(s *store.Store, fallbackSlug string) *Resolver {
-	return &Resolver{Store: s, FallbackSlug: fallbackSlug, byKey: map[string]cached{}, origins: map[string]cachedOrigins{}}
+	return &Resolver{Store: s, FallbackSlug: fallbackSlug, byKey: map[string]cached{}, origins: map[string]cachedOrigins{},
+		apps: map[string]cachedApps{}}
 }
 
-// Invalidate removes all cached tenants and origins.
+// Invalidate removes all cached tenants, origins and native apps.
 func (r *Resolver) Invalidate() {
 	r.mu.Lock()
 	r.byKey = map[string]cached{}
 	r.origins = map[string]cachedOrigins{}
+	r.apps = map[string]cachedApps{}
 	r.mu.Unlock()
 }
 

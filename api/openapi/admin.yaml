@@ -1853,6 +1853,57 @@ components:
             scopes. A refresh can ask for fewer scopes. An empty value or `null` in a
             merge patch sets the default.
           example: '2026-12'
+        ios_app_ids:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          default: []
+          items:
+            type: string
+            maxLength: 255
+            pattern: '^[A-Z0-9]{10}\.[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$'
+          description: |
+            The iOS apps of the client that use the passkeys of the tenant: the app ID
+            `<Team ID>.<bundle ID>` of each app. The file
+            `/.well-known/apple-app-site-association` of the tenant lists them in
+            `webcredentials.apps`. Only a first-party client can have native apps.
+            Else the request gets `validation_failed` with the field error
+            `first_party_required`. `null` in a merge patch removes all iOS apps.
+          example: [ABCDE12345.com.example.app]
+        android_apps:
+          type: array
+          maxItems: 20
+          default: []
+          items:
+            $ref: '#/components/schemas/AndroidApp'
+          description: |
+            The Android apps of the client that use the passkeys of the tenant. The
+            file `/.well-known/assetlinks.json` of the tenant gives each app the
+            relation `delegate_permission/common.get_login_creds`. The WebAuthn check
+            of the tenant accepts the origin `android:apk-key-hash:` of each
+            fingerprint, together with the web origins. Only a first-party client can
+            have native apps. `null` in a merge patch removes all Android apps.
+    AndroidApp:
+      type: object
+      required: [package_name, sha256_cert_fingerprints]
+      properties:
+        package_name:
+          type: string
+          maxLength: 255
+          pattern: '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$'
+          example: com.example.app
+        sha256_cert_fingerprints:
+          type: array
+          minItems: 1
+          maxItems: 10
+          uniqueItems: true
+          items:
+            type: string
+            pattern: '^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){31}$'
+          description: |
+            The SHA-256 fingerprints of the signing certificates of the app: 32 bytes
+            in hex, with a colon between two bytes. OathID keeps them in uppercase.
+          example: ['14:6D:E9:83:C5:73:06:50:D8:EE:B9:95:2F:34:FC:64:16:A0:83:42:E6:1D:BE:A8:8A:04:96:B2:3F:CF:44:E5']
     ClientCreate:
       allOf:
         - $ref: '#/components/schemas/ClientFields'

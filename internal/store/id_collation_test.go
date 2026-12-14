@@ -84,7 +84,7 @@ func lists() []list {
 				l, next, err := q.ListAPIKeys(ctx, p(c))
 				return idsOf(l, func(v *store.APIKey) string { return v.ID }), next, err
 			}},
-		{name: "ListClients", index: "clients_pkey", since: "0005", want: byteOrder("cli_", mixedIDs, false),
+		{name: "ListClients", index: "clients_pkey", since: "0007", want: byteOrder("cli_", mixedIDs, false),
 			page: func(ctx context.Context, q *store.Q, c string) ([]string, string, error) {
 				l, next, err := q.ListClients(ctx, mixedTenant, p(c))
 				return idsOf(l, func(v *store.Client) string { return v.ID }), next, err
