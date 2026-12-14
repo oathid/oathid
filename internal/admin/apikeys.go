@@ -134,6 +134,27 @@ func apiKeyView(k *store.APIKey) apiKeyOut {
 		LastUsedAt: utcPtr(k.LastUsedAt), RevokedAt: utcPtr(k.RevokedAt)}
 }
 
+// principalAPIKey is the type of a principal that is an API key.
+const principalAPIKey = "api_key"
+
+// principalOut is the credential of the request. It has no secret and no hash of
+// the key.
+type principalOut struct {
+	Type      string   `json:"type"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Role      string   `json:"role"`
+	TenantIDs []string `json:"tenant_ids"`
+}
+
+// getPrincipal gives the API key of the request: its ID, name, role and tenants.
+// All roles can use it. It is a read, thus it writes no audit event.
+func (a *API) getPrincipal(w http.ResponseWriter, r *http.Request) {
+	k := apiKeyFrom(r.Context())
+	httpx.WriteJSON(w, http.StatusOK, principalOut{Type: principalAPIKey, ID: k.ID, Name: k.Name, Role: k.Role,
+		TenantIDs: nz(k.TenantIDs)})
+}
+
 func (a *API) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 	p, err := page(r)
 	if err != nil {
