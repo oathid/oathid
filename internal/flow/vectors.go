@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
@@ -398,4 +399,18 @@ func ContractSamples() ([]ContractSample, error) {
 		out = append(out, cs)
 	}
 	return out, nil
+}
+
+// SessionFlowTypes returns the flow types that belong to the session that started
+// them, in sorted sequence. Each request of such a flow must also send that
+// session. The contract test vectors check their requests against this list.
+func SessionFlowTypes() []string {
+	var out []string
+	for name, k := range flowKinds {
+		if k.session {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

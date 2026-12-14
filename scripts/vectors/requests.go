@@ -3,7 +3,10 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/oathid/oathid/internal/flow"
 )
 
 // headerExpect is the expected value of a request header: a fixed value or a
@@ -134,6 +137,9 @@ func requestsFrom(s *spec, cases []requestCase) (any, int, error) {
 			headers["Authorization"] = headerExpect{Value: "Bearer " + v}
 			delete(absent, "Authorization")
 		}
+		if err := checkSessionRule(c); err != nil {
+			return nil, 0, fmt.Errorf("%s: %w", c.id, err)
+		}
 		if _, ok := c.params["locale"]; ok && c.operation != "startFlow" {
 			return nil, 0, fmt.Errorf("%s: only the start request sends the locale", c.id)
 		}
@@ -158,4 +164,31 @@ func credentialJSON(id string) (any, error) {
 		}
 	}
 	return nil, fmt.Errorf("no credential case %s", id)
+}
+
+// flowOperations are the operations of an active flow: they send the flow token.
+var flowOperations = map[string]bool{"getFlow": true, "submitFlow": true, "cancelFlow": true}
+
+// checkSessionRule makes sure that a request of an active flow names its flow type
+// and sends the flow token. It sends the access token only for a flow type of the
+// session: a flow type with session in the registry of the server.
+func checkSessionRule(c requestCase) error {
+	if !flowOperations[c.operation] {
+		return nil
+	}
+	typ, _ := c.params["flow_type"].(string)
+	if typ == "" {
+		return fmt.Errorf("a request of %s must have the parameter flow_type", c.operation)
+	}
+	if _, ok := c.params["flow_token"]; !ok {
+		return fmt.Errorf("a request of %s must have the flow token", c.operation)
+	}
+	_, hasToken := c.params["access_token"]
+	switch session := slices.Contains(flow.SessionFlowTypes(), typ); {
+	case session && !hasToken:
+		return fmt.Errorf("a request of a %s flow must send the access token of the session", typ)
+	case !session && hasToken:
+		return fmt.Errorf("a request of a %s flow does not send an access token", typ)
+	}
+	return nil
 }

@@ -154,8 +154,14 @@ of `absent_headers`. Compare the bodies as JSON values: the sequence of the memb
 free.
 
 The parameter names are `type`, `client_id`, `code_verifier`, `scope`, `state`,
-`nonce`, `redirect_uri`, `locale`, `acr_values`, `max_age`, `flow_id`, `flow_token` and
-`access_token`.
+`nonce`, `redirect_uri`, `locale`, `acr_values`, `max_age`, `flow_type`, `flow_id`,
+`flow_token` and `access_token`. `flow_type` is the type of the flow of a read, a
+submit or a cancel.
+
+A `settings` or `step_up` flow belongs to the session that started it. Each request of
+such a flow sends the access token of that session in `Authorization`, together with
+the flow token. A request of a different flow type sends no access token. The program
+compares each request with the flow types of the session in the server.
 
 ## Behavior vectors
 
