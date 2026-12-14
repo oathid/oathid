@@ -219,12 +219,12 @@ components:
           type: string
           enum: [allow, deny]
         traits:
-          type: object
+          type: [object, 'null']
           additionalProperties: true
-          description: '`allow` only. If given, these traits replace the traits.'
+          description: '`allow` only. If given, these traits replace the traits. `null` is the same as no member.'
         message:
-          type: object
-          description: '`deny` only. The message for the person.'
+          type: [object, 'null']
+          description: '`deny` only. The message for the person. `null` is the same as no member.'
           required: [key]
           properties:
             key:
@@ -282,16 +282,16 @@ components:
           type: string
           enum: [allow, deny]
         access_token_claims:
-          type: object
-          description: '`allow` only. Claims to add to the access token.'
+          type: [object, 'null']
+          description: '`allow` only. Claims to add to the access token. `null` is the same as no member.'
           additionalProperties: true
         id_token_claims:
-          type: object
-          description: '`allow` only. Claims to add to the ID token.'
+          type: [object, 'null']
+          description: '`allow` only. Claims to add to the ID token. `null` is the same as no member.'
           additionalProperties: true
         message:
-          type: object
-          description: '`deny` only. OathID returns the OAuth error `access_denied` with this text.'
+          type: [object, 'null']
+          description: '`deny` only. OathID returns the OAuth error `access_denied` with this text. `null` is the same as no member.'
           required: [key]
           properties:
             key:

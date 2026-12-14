@@ -18,9 +18,9 @@ var responseSchemas = map[string]string{
 		"required": ["action"],
 		"properties": {
 			"action": {"type": "string", "enum": ["allow", "deny"]},
-			"traits": {"type": "object", "additionalProperties": true},
+			"traits": {"type": ["object", "null"], "additionalProperties": true},
 			"message": {
-				"type": "object",
+				"type": ["object", "null"],
 				"required": ["key"],
 				"properties": {"key": {"type": "string"}, "text": {"type": "string"}}
 			}
@@ -31,10 +31,10 @@ var responseSchemas = map[string]string{
 		"required": ["action"],
 		"properties": {
 			"action": {"type": "string", "enum": ["allow", "deny"]},
-			"access_token_claims": {"type": "object", "additionalProperties": true},
-			"id_token_claims": {"type": "object", "additionalProperties": true},
+			"access_token_claims": {"type": ["object", "null"], "additionalProperties": true},
+			"id_token_claims": {"type": ["object", "null"], "additionalProperties": true},
 			"message": {
-				"type": "object",
+				"type": ["object", "null"],
 				"required": ["key"],
 				"properties": {"key": {"type": "string"}, "text": {"type": "string"}}
 			}
@@ -69,6 +69,24 @@ func compileSchemas() map[string]*jsonschema.Schema {
 // errSchema tells that a response body does not agree with the schema of the hook.
 // The error does not contain the body, because the body can contain personal data.
 var errSchema = errors.New("the response body does not agree with the schema of the hook")
+
+// errDecode tells that a response body agrees with the schema of the hook, but OathID
+// cannot decode it. For example, a number is too large. The error does not contain
+// the body.
+var errDecode = errors.New("the response body agrees with the schema of the hook, but OathID cannot decode it")
+
+// errDenyNotValid tells that a response body has the action deny, but does not agree
+// with the schema of the hook. The breaker counts it as a failure. For the two failure
+// policies, the result is a deny with the default message. A response with the action
+// deny must never become an allow.
+var errDenyNotValid = errors.New("the response body has the action deny, but does not agree with the schema of the hook")
+
+// isDeny tells if a response body is a JSON object with the member action (exact
+// name) and the value deny.
+func isDeny(body []byte) bool {
+	var action string
+	return decodeMembers(body, map[string]any{"action": &action}) == nil && action == "deny"
+}
 
 // validateResponse does a check of a response body against the schema of the hook.
 func validateResponse(name string, body []byte) error {

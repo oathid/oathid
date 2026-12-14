@@ -100,7 +100,7 @@ func NewSecret() string {
 // call sends the hook request through the circuit breaker of the hook, and decodes
 // the response into out. It returns (false, nil) if the hook is not configured. If
 // the breaker is open, it returns errOpen immediately and does not call the hook.
-func (c *Client) call(ctx context.Context, t *store.Tenant, name string, hc *store.HookConfig, body map[string]any, out any) (bool, error) {
+func (c *Client) call(ctx context.Context, t *store.Tenant, name string, hc *store.HookConfig, body map[string]any, out *decision) (bool, error) {
 	if hc == nil || hc.URL == "" {
 		return false, nil
 	}
@@ -119,7 +119,7 @@ func (c *Client) call(ctx context.Context, t *store.Tenant, name string, hc *sto
 //   - A status other than 200
 //   - A request that OathID cannot sign
 //   - A response body that is not valid or does not agree with the schema of the hook
-func (c *Client) send(ctx context.Context, t *store.Tenant, name string, hc *store.HookConfig, body map[string]any, out any) error {
+func (c *Client) send(ctx context.Context, t *store.Tenant, name string, hc *store.HookConfig, body map[string]any, out *decision) error {
 	body["hook"] = name
 	body["tenant_id"] = t.ID
 	reqID := id.New("hok")
@@ -162,18 +162,30 @@ func (c *Client) send(ctx context.Context, t *store.Tenant, name string, hc *sto
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("hooks: %s returned status %d", name, resp.StatusCode)
 	}
-	if out != nil {
-		if err := validateResponse(name, data); err != nil {
-			return fmt.Errorf("hooks: %s: %w", name, err)
+	if out == nil {
+		return nil
+	}
+	err = validateResponse(name, data)
+	if err == nil {
+		if *out, err = decodeDecision(data); err != nil {
+			err = errDecode
 		}
-		if err := json.Unmarshal(data, out); err != nil {
-			return fmt.Errorf("hooks: %s returned a body that is not valid: %w", name, err)
+	}
+	if err != nil {
+		if isDeny(data) {
+			return fmt.Errorf("hooks: %s: %w", name, errDenyNotValid)
 		}
+		return fmt.Errorf("hooks: %s: %w", name, err)
 	}
 	return nil
 }
 
 func failOpen(hc *store.HookConfig) bool { return hc != nil && hc.FailurePolicy == "fail_open" }
+
+// deniedAfterFailure tells if the failure of a call is a response with the action
+// deny. Then the result is a deny with the default message, for the two failure
+// policies.
+func deniedAfterFailure(err error) bool { return errors.Is(err, errDenyNotValid) }
 
 // logFailure logs a failed hook call, and a call that an open breaker stopped.
 func logFailure(ctx context.Context, name, tenantID string, err error) {
@@ -184,12 +196,53 @@ func logFailure(ctx context.Context, name, tenantID string, err error) {
 	slog.WarnContext(ctx, "hook failed", "hook", name, "tenant", tenantID, "err", err)
 }
 
+// decision is the result of a hook.
 type decision struct {
-	Action            string          `json:"action"`
-	Traits            json.RawMessage `json:"traits,omitempty"`
-	AccessTokenClaims map[string]any  `json:"access_token_claims,omitempty"`
-	IDTokenClaims     map[string]any  `json:"id_token_claims,omitempty"`
-	Message           *Message        `json:"message,omitempty"`
+	Action            string
+	Traits            json.RawMessage
+	AccessTokenClaims map[string]any
+	IDTokenClaims     map[string]any
+	Message           *Message
+}
+
+// decodeDecision decodes a response body that agrees with the schema of the hook. It
+// reads each member by its exact name, as the schema does. The decoder of
+// encoding/json also accepts a name with different letter case, for example ACTION in
+// place of action.
+func decodeDecision(data []byte) (decision, error) {
+	var d decision
+	var msg json.RawMessage
+	err := decodeMembers(data, map[string]any{
+		"action": &d.Action, "traits": &d.Traits, "access_token_claims": &d.AccessTokenClaims,
+		"id_token_claims": &d.IDTokenClaims, "message": &msg,
+	})
+	if err != nil {
+		return decision{}, err
+	}
+	if len(msg) > 0 && string(msg) != "null" {
+		d.Message = &Message{}
+		if err := decodeMembers(msg, map[string]any{"key": &d.Message.Key, "text": &d.Message.Text}); err != nil {
+			return decision{}, err
+		}
+	}
+	return d, nil
+}
+
+// decodeMembers decodes the members of a JSON object with the exact names into their
+// destinations. It ignores the other members.
+func decodeMembers(data []byte, dst map[string]any) error {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(data, &m); err != nil {
+		return err
+	}
+	for name, v := range dst {
+		if raw, ok := m[name]; ok {
+			if err := json.Unmarshal(raw, v); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // BeforeRegistration calls the before_registration hook. It returns the changed
@@ -205,10 +258,14 @@ func (c *Client) BeforeRegistration(ctx context.Context, t *store.Tenant, schema
 	}
 	if err != nil {
 		logFailure(ctx, BeforeRegistrationHook, t.ID, err)
-		if failOpen(hc) {
+		switch {
+		case deniedAfterFailure(err):
+			d = decision{Action: "deny"}
+		case failOpen(hc):
 			return nil, nil
+		default:
+			return nil, ErrFailed
 		}
-		return nil, ErrFailed
 	}
 	if d.Action == "deny" {
 		m := Message{Key: "error.registration_denied", Text: "The registration is not permitted."}
@@ -278,10 +335,14 @@ func (c *Client) BeforeToken(ctx context.Context, t *store.Tenant, r TokenReques
 	}
 	if err != nil {
 		logFailure(ctx, BeforeTokenHook, t.ID, err)
-		if failOpen(hc) {
+		switch {
+		case deniedAfterFailure(err):
+			d = decision{Action: "deny"}
+		case failOpen(hc):
 			return TokenResult{}, nil
+		default:
+			return TokenResult{}, ErrFailed
 		}
-		return TokenResult{}, ErrFailed
 	}
 	if d.Action == "deny" {
 		m := Message{Key: "error.token_denied", Text: "The token issue is not permitted."}

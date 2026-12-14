@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -131,17 +132,17 @@ func TestResultThatDoesNotAgreeWithItsSchema(t *testing.T) {
 			`{"action":"maybe"}`,
 			`{"action":"allow","access_token_claims":"tier=gold"}`,
 			`{"action":"allow","id_token_claims":["tier"]}`,
-			`{"action":"deny","message":{"text":"No key."}}`,
-			`{"action":"deny","message":{"key":7}}`,
+			`{"action":"allow","message":{"text":"No key."}}`,
 			`[{"action":"allow"}]`,
+			`[{"action":"deny"}]`,
 			`null`,
 		},
 		BeforeRegistrationHook: {
 			`{"traits":{"name":"Ada"}}`,
 			`{"action":"ALLOW"}`,
 			`{"action":"allow","traits":"Ada"}`,
-			`{"action":"allow","traits":null}`,
-			`{"action":"deny","message":"No."}`,
+			`{"action":"allow","traits":["Ada"]}`,
+			`{"action":"Deny"}`,
 		},
 	}
 	for hook, bodies := range invalid {
@@ -186,9 +187,12 @@ func TestValidResults(t *testing.T) {
 			`{"action":"allow","access_token_claims":{"tier":"gold"},"id_token_claims":{}}`,
 			`{"action":"deny","message":{"key":"error.custom","text":"No."}}`,
 			`{"action":"allow","x_unknown":1}`,
+			`{"action":"allow","access_token_claims":null,"id_token_claims":null,"message":null}`,
+			`{"action":"deny","message":null}`,
 		},
 		BeforeRegistrationHook: {
 			`{"action":"allow","traits":{"email":"ada@example.com"}}`,
+			`{"action":"allow","traits":null,"message":null}`,
 			`{"action":"deny"}`,
 		},
 	}
@@ -206,4 +210,122 @@ func TestValidResults(t *testing.T) {
 	if !slices.Equal(names, []string{BeforeRegistrationHook, BeforeTokenHook}) {
 		t.Fatalf("compiled schemas %v", names)
 	}
+}
+
+// null in an optional member is the same as no member.
+func TestNullIsNoMember(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"action":"allow","traits":null,"access_token_claims":null,"id_token_claims":null,"message":null}`))
+	}))
+	defer srv.Close()
+	c := New(nil)
+	hc := &store.HookConfig{URL: srv.URL, TimeoutMS: 1000}
+	tn := &store.Tenant{ID: "ten_null", Settings: store.TenantSettings{Hooks: store.HookSettings{BeforeRegistration: hc, BeforeToken: hc}}}
+	traits, err := c.BeforeRegistration(context.Background(), tn, "sch_default", []byte(`{"email":"ada@example.com"}`), Context{})
+	if err != nil || traits != nil {
+		t.Fatalf("before_registration: traits %s err %v", traits, err)
+	}
+	res, err := c.BeforeToken(context.Background(), tn, TokenRequest{GrantType: "client_credentials"})
+	if err != nil || len(res.AccessTokenClaims) != 0 || len(res.IDTokenClaims) != 0 {
+		t.Fatalf("before_token: res %v err %v", res, err)
+	}
+}
+
+// A response with the action deny never becomes an allow. If a different member does
+// not agree with the schema, the result is a deny with the default message, also for
+// a fail_open hook. The breaker counts the response as a failure. Thus after
+// breakerThreshold such responses, the breaker opens, and the failure policy applies
+// without a call.
+func TestDenyThatDoesNotAgreeWithItsSchema(t *testing.T) {
+	bodies := map[string][]string{
+		BeforeTokenHook: {
+			`{"action":"deny","message":{"text":"x"}}`,
+			`{"action":"deny","message":{"key":7}}`,
+			`{"action":"deny","message":"No."}`,
+			`{"action":"deny","access_token_claims":"tier=gold"}`,
+			`{"action":"deny","access_token_claims":{"n":1e400}}`,
+		},
+		BeforeRegistrationHook: {
+			`{"action":"deny","message":{"text":"x"}}`,
+			`{"action":"deny","message":"No."}`,
+			`{"action":"deny","traits":"Ada"}`,
+		},
+	}
+	defaults := map[string]string{BeforeTokenHook: "error.token_denied", BeforeRegistrationHook: "error.registration_denied"}
+	n := 0
+	for hook, list := range bodies {
+		for _, body := range list {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(body))
+			}))
+			for _, policy := range []string{"fail_open", "fail_closed"} {
+				n++
+				c := New(nil)
+				tn := &store.Tenant{ID: fmt.Sprintf("ten_invalid_deny_%d", n)}
+				tn.Settings.Hooks = hookSettings(hook, &store.HookConfig{URL: srv.URL, TimeoutMS: 1000, FailurePolicy: policy})
+				for range breakerThreshold {
+					var denied *ErrDenied
+					if err := callHook(c, tn, hook); !errors.As(err, &denied) || denied.Message.Key != defaults[hook] {
+						t.Fatalf("%s %s %s: err %v, want a deny with the default message", hook, policy, body, err)
+					}
+				}
+				if g := breakerGauge(t, hook, tn.ID); g != breakerOpen {
+					t.Fatalf("%s %s %s: breaker state %v, want open", hook, policy, body, g)
+				}
+				err := callHook(c, tn, hook)
+				if want := policy == "fail_closed"; errors.Is(err, ErrFailed) != want || (!want && err != nil) {
+					t.Fatalf("%s %s %s: open breaker: err %v, want the failure policy", hook, policy, body, err)
+				}
+			}
+			srv.Close()
+		}
+	}
+}
+
+// The members of a result have exact names, as in the schema. The decoder of
+// encoding/json also accepts a different letter case. A member with a different
+// case cannot change the action, and it cannot change a deny into a failure.
+func TestExactMemberNames(t *testing.T) {
+	for _, hook := range []string{BeforeTokenHook, BeforeRegistrationHook} {
+		for _, body := range []string{
+			`{"action":"deny","ACTION":"allow"}`,
+			`{"action":"deny","MESSAGE":"No."}`,
+			`{"action":"deny","Message":{"key":7}}`,
+		} {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(body))
+			}))
+			tn := &store.Tenant{ID: "ten_exact_names"}
+			tn.Settings.Hooks = hookSettings(hook, &store.HookConfig{URL: srv.URL, TimeoutMS: 1000, FailurePolicy: "fail_open"})
+			var denied *ErrDenied
+			if err := callHook(New(nil), tn, hook); !errors.As(err, &denied) {
+				t.Errorf("%s %s: err %v, want a deny", hook, body, err)
+			}
+			srv.Close()
+		}
+	}
+	d, err := decodeDecision([]byte(`{"action":"allow","Action":"deny","message":{"key":"a","KEY":"b"},"Traits":{"x":1}}`))
+	if err != nil || d.Action != "allow" || d.Message.Key != "a" || d.Traits != nil {
+		t.Fatalf("decision %+v err %v", d, err)
+	}
+}
+
+func hookSettings(hook string, hc *store.HookConfig) store.HookSettings {
+	if hook == BeforeTokenHook {
+		return store.HookSettings{BeforeToken: hc}
+	}
+	return store.HookSettings{BeforeRegistration: hc}
+}
+
+// callHook calls before_token or before_registration and returns the error.
+func callHook(c *Client, tn *store.Tenant, hook string) error {
+	if hook == BeforeTokenHook {
+		_, err := c.BeforeToken(context.Background(), tn, TokenRequest{GrantType: "client_credentials"})
+		return err
+	}
+	_, err := c.BeforeRegistration(context.Background(), tn, "sch_default", []byte(`{"email":"ada@example.com"}`), Context{})
+	return err
 }
