@@ -250,9 +250,57 @@ jobs:
           docker logs oathid
           exit 1
 
+  conformance:
+    name: OpenID conformance suite (Basic OP and Config OP)
+    needs: commits
+    # A change of the documentation only does not run the suite.
+    if: needs.commits.outputs.docs_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Changed paths
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # A push to main always runs the suite. A pull request runs it only
+          # if it changes the server or the files of this job.
+          run=true
+          if [ "$EVENT" = pull_request ]; then
+            pattern='^(internal/|cmd/|migrations/|go\.mod$|go\.sum$|deploy/oathid\.Dockerfile|scripts/conformance/|\.github/workflows/ci\.yml$)'
+            if ! git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -Eq "$pattern"; then
+              run=false
+              echo "The pull request does not change the server or the conformance job. The suite does not run."
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.paths.outputs.run == 'true'
+        with:
+          go-version-file: go.mod
+      - name: Run the suite (scripts/conformance/run.sh)
+        if: steps.paths.outputs.run == 'true'
+        env:
+          CONFORMANCE_OUT: conformance-results
+        run: scripts/conformance/run.sh
+      - name: Upload the exports and the logs of the suite
+        if: always() && steps.paths.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-results
+          path: conformance-results/
+          retention-days: 30
+          if-no-files-found: warn
+
   release:
     name: Release the next version
-    needs: [commits, workflows, go, openapi, licenses, image]
+    needs: [commits, workflows, go, openapi, licenses, image, conformance]
     # A skipped job (a change that is only documentation) does not stop the
     # release. A failed or cancelled job stops it.
     if: >-
@@ -261,5 +309,8 @@ jobs:
     permissions:
       contents: write
       packages: write
+      # release.yml reads CI runs in its dispatch guard. A called workflow
+      # cannot get more permissions than this job.
+      actions: read
     uses: ./.github/workflows/release.yml
     secrets: inherit

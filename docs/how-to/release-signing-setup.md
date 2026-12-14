@@ -13,6 +13,63 @@ the asset `cosign.pub`.
 The section [Deploy key of the release push](#deploy-key-of-the-release-push) sets up
 the SSH key that pushes the changelog commit and the release tag.
 
+The secrets are in the environment `release`. Only the branch `main` can use this
+environment. The section [Environment release](#environment-release) gives the
+details.
+
+## Environment release
+
+The release job ("Tag, build and publish" in `.github/workflows/release.yml`) uses the
+environment `release` of the repository. The owner made it on 2026-12-14. To make it
+again, open **Settings** > **Environments** > **New environment**, and type the name
+`release`. In **Deployment branches and tags**, select **Selected branches and tags**,
+and add the branch rule `main`. Do this before a release runs: if the environment does
+not exist, GitHub makes it without a branch rule.
+
+- The branch rule of the environment lets only the branch `main` use it. A job on a
+  different branch cannot start, and it cannot read the secrets of the environment.
+- The environment holds the secrets `RELEASE_DEPLOY_KEY`, `COSIGN_PRIVATE_KEY` and
+  `COSIGN_PASSWORD`.
+- A secret of the environment has priority over a repository secret with the same
+  name. If the environment does not have a name, the job reads the repository secret.
+
+Two paths start the release job. The two paths run on `main`, thus they agree with
+the branch rule:
+
+| Path | Ref |
+|---|---|
+| CI calls `release.yml` after a push to `main` | `refs/heads/main` |
+| A maintainer starts `release.yml` with workflow_dispatch on `main` | `refs/heads/main` |
+
+A run by workflow_dispatch has one more check, the step "Dispatch guard". It lets the
+release continue only on `main`, and only if the CI run (event push) of the same
+commit has the conclusion success. Else it stops the job with an error that names the
+cause. A dispatch of the workflow CI does not start a release: its release job runs
+only for the event push. The CI run contains its own release job. Thus, to try a
+failed release job again, re-run the failed job of the CI run. A dispatch is not
+possible for that commit.
+
+When the environment has the three secrets, remove the repository secrets:
+
+1. Make sure that the environment has the three secrets:
+
+   ```bash
+   gh secret list --env release --repo oathid/oathid
+   ```
+
+2. Remove the repository secrets with the same names:
+
+   ```bash
+   gh secret delete RELEASE_DEPLOY_KEY --repo oathid/oathid
+   gh secret delete COSIGN_PRIVATE_KEY --repo oathid/oathid
+   gh secret delete COSIGN_PASSWORD --repo oathid/oathid
+   ```
+
+Do step 2 only after step 1 shows the three secrets. If only one cosign secret
+exists, each release job stops at the step "Signing mode". Until step 2, the
+repository secrets exist, and a workflow on a different branch can read them. The
+limit to `main` applies only after step 2.
+
 ## Function of the release workflow
 
 The release workflow (`.github/workflows/release.yml`) examines the two secrets
@@ -113,25 +170,25 @@ The signatures do not go into the public transparency log of Sigstore
 
 ## 2. Add the two secrets
 
-Add the two secrets one after the other. If only one secret exists, the release
-workflow stops.
+Add the two secrets to the environment `release`, one after the other. If only one
+secret exists, the release workflow stops.
 
 1. Add the private key:
 
    ```bash
-   gh secret set COSIGN_PRIVATE_KEY --repo oathid/oathid < cosign.key
+   gh secret set COSIGN_PRIVATE_KEY --env release --repo oathid/oathid < cosign.key
    ```
 
 2. Add the password. The command shows a prompt for the value. Type the password:
 
    ```bash
-   gh secret set COSIGN_PASSWORD --repo oathid/oathid
+   gh secret set COSIGN_PASSWORD --env release --repo oathid/oathid
    ```
 
 3. Make sure that the two secrets exist:
 
    ```bash
-   gh secret list --repo oathid/oathid
+   gh secret list --env release --repo oathid/oathid
    ```
 
 ## 3. Add the public key to the repository
@@ -214,10 +271,9 @@ The push starts CI on `main` for the changelog commit. That run finds no releasa
 commit, thus it makes no release.
 
 > **CAUTION:** The branch check and the isolation of the push step stop mistakes. They
-> are not a security boundary. A workflow on a different branch can read a secret of
-> the repository. A change of the workflow can also read it. To limit the deploy key
-> and the cosign secrets to `main`, put them in an environment. Let only the branch
-> `main` use this environment, and add it to the job.
+> are not a security boundary. The environment `release` limits the secrets to the
+> branch `main`. But a change of the workflow on `main` can read them. Thus each
+> change of `.github/workflows/` must have a review.
 
 The owner did this procedure on 2026-12-14. Do it again only to replace the deploy
 key.
@@ -249,7 +305,7 @@ key.
 4. Add the private key as the secret `RELEASE_DEPLOY_KEY`:
 
    ```bash
-   gh secret set RELEASE_DEPLOY_KEY --repo oathid/oathid \
+   gh secret set RELEASE_DEPLOY_KEY --env release --repo oathid/oathid \
      < ~/oathid-signing/release-deploy-key
    ```
 
@@ -284,8 +340,8 @@ Do these steps:
    step "Signing mode" stops it, also when there is no release:
 
    ```bash
-   gh secret delete COSIGN_PRIVATE_KEY --repo oathid/oathid
-   gh secret delete COSIGN_PASSWORD --repo oathid/oathid
+   gh secret delete COSIGN_PRIVATE_KEY --env release --repo oathid/oathid
+   gh secret delete COSIGN_PASSWORD --env release --repo oathid/oathid
    ```
 
 2. Do steps 1 to 3 again with a new key pair. `gh secret set` replaces a secret that
