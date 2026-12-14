@@ -2,6 +2,11 @@
 # only. The checks use Go tools and POSIX shell. All actions have a pinned
 # commit SHA. After all jobs pass on a push to main, the release job makes the
 # next version (record 0018).
+#
+# The job "commits" classifies the change. For a change that is only
+# documentation (scripts/hooks/classify-change.sh), the Go build and tests and
+# the image build do not run, and their checks show "skipped". The checks of
+# the commits, the workflows, the OpenAPI documents and the licenses always run.
 
 name: CI
 
@@ -22,6 +27,8 @@ jobs:
   commits:
     name: Commit messages, DCO and tracked files
     runs-on: ubuntu-24.04
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,6 +46,17 @@ jobs:
         run: scripts/release/changelog.sh check "$BASE_SHA" "$HEAD_SHA"
       - name: Tests of the changelog script
         run: scripts/release/changelog_test.sh
+      - name: Tests of the change classifier
+        run: scripts/hooks/classify-change_test.sh
+      - name: Classify the change (documentation only or not)
+        id: classify
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          result=$(scripts/hooks/classify-change.sh "$BASE_SHA" "$HEAD_SHA")
+          echo "$result"
+          echo "$result" >> "$GITHUB_OUTPUT"
       - name: No JavaScript files
         run: scripts/hooks/no-js-files.sh
       - name: No design documents
@@ -60,6 +78,7 @@ jobs:
   go:
     name: Go build, vet and test
     needs: commits
+    if: needs.commits.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     # The integration tests of the store use this database. Without
     # OATHID_TEST_DATABASE_URL, they skip. The image is the image of the
@@ -159,6 +178,7 @@ jobs:
   image:
     name: Server image starts and is ready
     needs: commits
+    if: needs.commits.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -188,8 +208,12 @@ jobs:
 
   release:
     name: Release the next version
-    needs: [workflows, go, openapi, licenses, image]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [commits, workflows, go, openapi, licenses, image]
+    # A skipped job (a change that is only documentation) does not stop the
+    # release. A failed or cancelled job stops it.
+    if: >-
+      always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     permissions:
       contents: write
       packages: write
