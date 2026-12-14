@@ -66,6 +66,12 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
   tenant can find the keys that can use the tenant. This applies to the events after
   the update to this version.
 
+- An image that you build with `deploy/oathid.Dockerfile` or with the Compose stack
+  shows its version, commit and build date. Set them with the build arguments
+  `VERSION`, `COMMIT` and `DATE`, or with `OATHID_VERSION`, `OATHID_COMMIT` and
+  `OATHID_DATE` in Compose. `oathid version` shows them, and the OCI labels have the
+  same values. Without these values, the version is `dev`.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added

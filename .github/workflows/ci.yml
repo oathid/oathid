@@ -180,12 +180,56 @@ jobs:
     needs: commits
     if: needs.commits.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
+    env:
+      # The test values of the build arguments VERSION, COMMIT and DATE.
+      IMAGE_VERSION: 0.0.0-ci
+      IMAGE_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build the image from the source
-        run: docker build -f deploy/oathid.Dockerfile -t oathid:ci .
+      - name: Build the image from the source, with a version, a commit and a date
+        run: |
+          IMAGE_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          echo "IMAGE_DATE=$IMAGE_DATE" >> "$GITHUB_ENV"
+          docker build -f deploy/oathid.Dockerfile -t oathid:ci \
+            --build-arg VERSION="$IMAGE_VERSION" \
+            --build-arg COMMIT="$IMAGE_COMMIT" \
+            --build-arg DATE="$IMAGE_DATE" .
+      - name: oathid version and the OCI labels show the build arguments
+        run: |
+          status=0
+          got=$(docker run --rm oathid:ci version)
+          want="oathid $IMAGE_VERSION (commit $IMAGE_COMMIT, built $IMAGE_DATE)"
+          if [ "$got" != "$want" ]; then
+            echo "::error::oathid version: got \"$got\", want \"$want\""
+            status=1
+          fi
+          for pair in "version=$IMAGE_VERSION" "revision=$IMAGE_COMMIT" "created=$IMAGE_DATE"; do
+            label=org.opencontainers.image.${pair%%=*}
+            got=$(docker inspect --format "{{ index .Config.Labels \"$label\" }}" oathid:ci)
+            if [ "$got" != "${pair#*=}" ]; then
+              echo "::error::label $label: got \"$got\", want \"${pair#*=}\""
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: A build without build arguments shows the version dev
+        run: |
+          docker build -f deploy/oathid.Dockerfile -t oathid:ci-default .
+          status=0
+          got=$(docker run --rm oathid:ci-default version)
+          want="oathid dev (commit none, built unknown)"
+          if [ "$got" != "$want" ]; then
+            echo "::error::oathid version: got \"$got\", want \"$want\""
+            status=1
+          fi
+          got=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' oathid:ci-default)
+          if [ "$got" != dev ]; then
+            echo "::error::label org.opencontainers.image.version: got \"$got\", want \"dev\""
+            status=1
+          fi
+          exit "$status"
       - name: Start PostgreSQL and oathid, then wait for /health/ready
         run: |
           docker network create oathid-ci
