@@ -384,12 +384,12 @@ func (q *Q) ListTenantIDs(ctx context.Context) ([]string, error) {
 // signals of a tenant. The worker calls it.
 func (q *Q) DeleteExpired(ctx context.Context, tenantID string, now time.Time) error {
 	stmts := []string{
-		`DELETE FROM flows WHERE tenant_id = $1 AND expires_at < $2 - interval '1 day'`,
-		`DELETE FROM auth_requests WHERE tenant_id = $1 AND expires_at < $2`,
-		`DELETE FROM risk_signals WHERE tenant_id = $1 AND at < $2 - interval '1 day'`,
-		`DELETE FROM refresh_tokens WHERE tenant_id = $1 AND expires_at < $2 - interval '1 day'`,
-		`DELETE FROM outbox WHERE tenant_id = $1 AND (delivered_at < $2 - interval '7 days' OR failed_at < $2 - interval '7 days')`,
-		`DELETE FROM client_assertions WHERE tenant_id = $1 AND expires_at < $2`,
+		`DELETE FROM flows WHERE tenant_id = $1 AND expires_at < $2::timestamptz - interval '1 day'`,
+		`DELETE FROM auth_requests WHERE tenant_id = $1 AND expires_at < $2::timestamptz`,
+		`DELETE FROM risk_signals WHERE tenant_id = $1 AND at < $2::timestamptz - interval '1 day'`,
+		`DELETE FROM refresh_tokens WHERE tenant_id = $1 AND expires_at < $2::timestamptz - interval '1 day'`,
+		`DELETE FROM outbox WHERE tenant_id = $1 AND (delivered_at < $2::timestamptz - interval '7 days' OR failed_at < $2::timestamptz - interval '7 days')`,
+		`DELETE FROM client_assertions WHERE tenant_id = $1 AND expires_at < $2::timestamptz`,
 	}
 	for _, s := range stmts {
 		if _, err := q.db.Exec(ctx, s, tenantID, now); err != nil {
@@ -401,7 +401,7 @@ func (q *Q) DeleteExpired(ctx context.Context, tenantID string, now time.Time) e
 
 // DeleteExpiredIdempotency removes stored responses that are more than 24 hours old.
 func (q *Q) DeleteExpiredIdempotency(ctx context.Context, now time.Time) error {
-	_, err := q.db.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < $1 - interval '24 hours'`, now)
+	_, err := q.db.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < $1::timestamptz - interval '24 hours'`, now)
 	return err
 }
 
