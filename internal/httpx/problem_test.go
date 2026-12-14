@@ -126,3 +126,21 @@ func TestFieldErrorJSON(t *testing.T) {
 		t.Fatalf("contrast field error %s %v", b, err)
 	}
 }
+
+func TestWriteProblemMaxAge(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/x", nil)
+	w := httptest.NewRecorder()
+	WriteProblem(w, r, &Error{Code: ErrReauthenticationRequired, MaxAge: 900})
+	var m map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != 403 || m["code"] != "reauthentication_required" || m["max_age"] != float64(900) {
+		t.Fatalf("status %d problem %v", w.Code, m)
+	}
+	w = httptest.NewRecorder()
+	WriteProblem(w, r, &Error{Code: ErrForbidden})
+	if strings.Contains(w.Body.String(), "max_age") {
+		t.Fatalf("a problem without MaxAge has the member max_age: %s", w.Body.String())
+	}
+}

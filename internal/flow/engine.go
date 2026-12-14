@@ -205,6 +205,7 @@ func (e *Engine) Routes(r chi.Router) {
 	r.Delete("/flows/{flow_id}", e.handleCancel)
 	r.Post("/flows/{flow_id}/submit", withStepMetric(e.handleSubmit))
 	r.Get("/session", e.handleGetSession)
+	r.Get("/session/export", e.handleExport)
 	r.Delete("/session", e.handleDeleteSession)
 	r.Get("/sessions", e.handleListSessions)
 	r.Delete("/sessions/{session_id}", e.handleRevokeSession)

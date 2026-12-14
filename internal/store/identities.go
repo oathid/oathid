@@ -216,14 +216,10 @@ func (q *Q) UnlockIdentity(ctx context.Context, tenantID, id string) error {
 		WHERE tenant_id = $1 AND id = $2`, tenantID, id))
 }
 
-// DeleteIdentity removes an identity, its identifiers, credentials, sessions and
-// refresh tokens.
+// DeleteIdentity removes an identity and each row that holds its personal data, as
+// EraseIdentity does.
 func (q *Q) DeleteIdentity(ctx context.Context, tenantID, id string) error {
-	if _, err := q.db.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = now() WHERE tenant_id = $1 AND identity_id = $2
-		AND revoked_at IS NULL`, tenantID, id); err != nil {
-		return err
-	}
-	return one(q.db.Exec(ctx, `DELETE FROM identities WHERE tenant_id = $1 AND id = $2`, tenantID, id))
+	return q.EraseIdentity(ctx, tenantID, id, "")
 }
 
 // ---- Credentials

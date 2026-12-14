@@ -112,6 +112,7 @@ func (o *op) issueCode(send bool) error {
 	}
 	return events.SendEmail(o.ctx, o.q, o.t.ID, events.Email{
 		From: from, To: o.d.codeAddress(), Subject: msg.Subject, Text: msg.Text, Code: code,
+		Kind: i18n.KindCode, IdentityID: o.d.IdentityID,
 	})
 }
 

@@ -73,7 +73,8 @@ func credentialNodes(c *store.Credential, group string) []node {
 }
 
 // buildSettings adds the nodes of the settings step: the groups profile, email,
-// passkey, security_key, totp, recovery_codes and consent, and the done button.
+// passkey, security_key, totp, recovery_codes, consent and delete, and the done
+// button.
 func buildSettings(f *store.Flow, d *flowData, s *step) {
 	buildAccountGroups(d, s)
 	var creds []*store.Credential
@@ -126,6 +127,7 @@ func buildSettings(f *store.Flow, d *flowData, s *step) {
 			node{Type: "text", Name: "recovery_codes_left", Group: "recovery_codes", Text: recoveryCodesLeftText(left)}, b)
 	}
 	s.Nodes = append(s.Nodes, consentNodes(consents)...)
+	buildDeleteGroup(s)
 	s.Nodes = append(s.Nodes, buttonNode("action", "done", lblDone))
 }
 
@@ -150,6 +152,9 @@ func handleSettings(o *op, values map[string]json.RawMessage) error {
 			if done, err := o.checkEmailChange(values); done || err != nil {
 				return err
 			}
+		case "delete_account":
+			// The deletion must have a recent authentication, as a change of a
+			// credential.
 		case "add_totp":
 			if !o.d.has(methodTOTP) {
 				return invalidValue("action")
@@ -182,8 +187,11 @@ func handleSettings(o *op, values map[string]json.RawMessage) error {
 // applySettings applies a change of the settings step. The caller made sure that
 // the authentication of the session is recent.
 func applySettings(o *op, values map[string]json.RawMessage) error {
-	if a, _ := str(values, "action"); a == "change_email" {
+	switch a, _ := str(values, "action"); a {
+	case "change_email":
 		return o.startEmailChange(values)
+	case "delete_account":
+		return o.toDeleteAccount()
 	}
 	if raw, found := values["passkey"]; found {
 		return o.addSettingsWebAuthn(raw, store.CredentialPasskey)

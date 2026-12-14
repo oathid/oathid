@@ -528,5 +528,7 @@ func (o *op) sendEmailChanged(old, email string) error {
 	if err != nil {
 		return err
 	}
-	return events.SendEmail(o.ctx, o.q, o.t.ID, events.Email{From: from, To: old, Subject: msg.Subject, Text: msg.Text})
+	return events.SendEmail(o.ctx, o.q, o.t.ID, events.Email{
+		From: from, To: old, Subject: msg.Subject, Text: msg.Text, Kind: i18n.KindEmailChanged, IdentityID: o.d.IdentityID,
+	})
 }

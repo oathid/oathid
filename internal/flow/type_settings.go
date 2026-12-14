@@ -76,8 +76,12 @@ func (e *Engine) beginSettingsRegistration(t *store.Tenant, d *flowData, creds [
 }
 
 // settingsResult returns the result of a completed settings flow: a redirect to the
-// return_to value, in the two modes.
+// return_to value, in the two modes. After the deletion of the account, the result
+// is signed_out with the return_to value.
 func settingsResult(o *op) (any, error) {
+	if o.signedOut {
+		return map[string]any{"type": "signed_out", "redirect_to": o.f.ReturnTo}, nil
+	}
 	return map[string]any{"type": "redirect", "redirect_to": o.f.ReturnTo}, nil
 }
 
