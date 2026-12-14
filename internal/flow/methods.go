@@ -22,6 +22,8 @@ type identityMethods struct {
 	webauthn []*store.Credential
 	totp     []*store.Credential
 	email    bool
+	// password tells that the identity has a password.
+	password bool
 	// recoveryLeft is the number of unused recovery codes.
 	recoveryLeft int
 }
@@ -62,6 +64,8 @@ func (o *op) loadMethods() (*identityMethods, error) {
 			m.totp = append(m.totp, c)
 		case store.CredentialRecoveryCodes:
 			m.recoveryLeft += recoveryLeft(c)
+		case store.CredentialPassword:
+			m.password = true
 		}
 	}
 	return m, nil
@@ -184,10 +188,36 @@ func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error)
 	if m.email && emailOK && !o.d.Auth.did(methodEmailCode) && !(m.mfa() && o.d.Auth.did(methodPassword)) {
 		offer = append(offer, methodEmailCode)
 	}
+	pwOK, err := o.passwordStepUp(m)
+	if err != nil {
+		return nil, nil, err
+	}
+	if pwOK {
+		offer = append(offer, methodPassword)
+	}
 	if m.recoveryLeft > 0 && !o.d.Auth.did(methodRecoveryCode) {
 		offer = append(offer, methodRecoveryCode)
 	}
 	return offer, webauthnCreds, nil
+}
+
+// passwordStepUp tells if the step_up step can offer the password (record 0032). The
+// identity must have a password, and the sign_in flow must have the password method.
+// The password is possible only for a recent sign-in, not for a target ACR value above
+// AAL1. Thus an identity with only a password can confirm a change after the
+// maximum age, but a password does not help to get AAL2. The second_factor step
+// never offers the password: it is a first factor.
+func (o *op) passwordStepUp(m *identityMethods) (bool, error) {
+	if !m.password || o.d.Auth.did(methodPassword) || flowKinds[o.f.Type].choiceStep != stepStepUp ||
+		!session.MeetsACR(session.AAL1, o.d.Auth.TargetACR) {
+		return false, nil
+	}
+	// The settings flow has its own definition: the password method of the sign_in
+	// flow applies. The step_up flow has the definition of the sign_in flow.
+	if o.f.Type == typeSettings {
+		return o.passwordSignIn()
+	}
+	return o.d.has(methodPassword), nil
 }
 
 func (d *flowData) offers(method string) bool {
@@ -231,13 +261,30 @@ func handleChoice(o *op, values map[string]json.RawMessage) error {
 		return o.totpFactor(code)
 	case methodEmailCode:
 		return o.emailFactor()
-	case methodRecoveryCode:
+	case methodRecoveryCode, methodPassword:
 		next := stepRecoveryCode
+		if method == methodPassword {
+			next = stepPassword
+		}
 		o.f.Step = &next
 		o.dirty = true
 		return nil
 	}
 	return invalidValue("method")
+}
+
+// toChoice returns to the choice step of the flow type, with the methods of the
+// identity. The back action of the steps recovery_code and password uses it.
+func (o *op) toChoice() error {
+	m, err := o.loadMethods()
+	if err != nil {
+		return err
+	}
+	choice := flowKinds[o.f.Type].choiceStep
+	if choice == "" {
+		choice = stepSecondFactor
+	}
+	return o.enterChoice(choice, m)
 }
 
 // buildChoice adds the nodes of a choice step after the intro text node. If the step
@@ -273,6 +320,10 @@ func buildChoice(d *flowData, s *step, intro node, cancel *label) {
 		case methodEmailCode:
 			b := buttonNode("method", methodEmailCode, lblEmailCode)
 			b.Group = "email"
+			s.Nodes = append(s.Nodes, b)
+		case methodPassword:
+			b := buttonNode("method", methodPassword, lblPasswordButton)
+			b.Group = "password"
 			s.Nodes = append(s.Nodes, b)
 		case methodRecoveryCode:
 			b := buttonNode("method", methodRecoveryCode, lblUseRecoveryCode)

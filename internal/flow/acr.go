@@ -53,30 +53,38 @@ func (o *op) resolveTarget(m *identityMethods) error {
 		a.TargetACR = ""
 		return nil
 	}
-	offer, _, err := o.offerFor(m)
-	if err != nil {
-		return err
-	}
 	values := a.ACRValues
 	if len(values) == 0 {
 		values = []string{""}
 	}
 	rule := flowKinds[o.f.Type].rule()
-	try := func(floor string) bool {
+	// The offer depends on the target: a target above AAL1 stops the password
+	// (passwordStepUp).
+	try := func(floor string) (bool, error) {
 		for _, v := range values {
 			a.TargetACR = higherACR(v, floor)
+			offer, _, err := o.offerFor(m)
+			if err != nil {
+				return false, err
+			}
 			if rule(o, m) || o.canReach(m, offer) {
-				return true
+				return true, nil
 			}
 		}
-		return false
+		return false, nil
 	}
-	if try(a.MinACR) {
-		return nil
+	if ok, err := try(a.MinACR); ok || err != nil {
+		return err
 	}
-	if a.MinACR != "" && try("") {
-		a.MinACR = ""
-		return nil
+	if a.MinACR != "" {
+		ok, err := try("")
+		if err != nil {
+			return err
+		}
+		if ok {
+			a.MinACR = ""
+			return nil
+		}
 	}
 	a.TargetACR = higherACR(values[0], a.MinACR)
 	return nil

@@ -115,3 +115,80 @@ func TestPasswordNotInLogs(t *testing.T) {
 		}
 	}
 }
+
+// TestPasswordChangeEndsOtherSessions is the acceptance criterion "after a change of
+// the password, the refresh tokens of the other sessions stop working, and the
+// current session stays". Two browsers sign in. Browser B sets a first password (no
+// change: the session of A stays), then changes it. The refresh token of A then gets
+// invalid_grant, and the session cookie of A does not work. B keeps its session and
+// its refresh token.
+func TestPasswordChangeEndsOtherSessions(t *testing.T) {
+	e := newE2E(t)
+	ctx := context.Background()
+	def, err := e.s.Q().GetFlowDefinition(ctx, e.tn.ID, "sign_in")
+	if err != nil {
+		t.Fatal(err)
+	}
+	def.Definition.Methods = []string{"passkey", "email_code", "password"}
+	if err := e.s.Q().PutFlowDefinition(ctx, def, def.Version); err != nil {
+		t.Fatal(err)
+	}
+	tokA := e.signIn("ada@example.com")
+	clientA := e.client
+	e.newBrowser()
+	tokB := e.signIn("ada@example.com")
+	rtA, _ := tokA["refresh_token"].(string)
+	rtB, _ := tokB["refresh_token"].(string)
+	if rtA == "" || rtB == "" {
+		t.Fatalf("tokens: %v / %v", tokA, tokB)
+	}
+
+	// The settings flow of browser B.
+	var f flowResp
+	if st := e.jsonDo("POST", e.pub.URL+"/v1/flows", map[string]any{"type": "settings", "client_id": tenant.DevClientID}, nil, &f); st != http.StatusCreated {
+		t.Fatalf("start: %d %+v", st, f)
+	}
+	submit := func(step string, values map[string]any, wantStep string) {
+		t.Helper()
+		var out flowResp
+		st := e.jsonDo("POST", e.pub.URL+"/v1/flows/"+f.ID+"/submit", map[string]any{"step": step, "values": values},
+			map[string]string{"X-OathID-CSRF": f.CSRFToken}, &out)
+		if st != http.StatusOK || out.Step == nil || out.Step.Name != wantStep {
+			t.Fatalf("%s: status %d: %+v", step, st, out)
+		}
+	}
+	// refresh returns the status, the new refresh token and the OAuth error. A
+	// failure message never shows a token.
+	refresh := func(rt string) (int, string, string) {
+		st, body := e.refresh(rt)
+		next, _ := body["refresh_token"].(string)
+		code, _ := body["error"].(string)
+		return st, next, code
+	}
+
+	// The first password: the refresh token of A stays valid.
+	submit("settings", map[string]any{"action": "set_password"}, "password_create")
+	submit("password_create", map[string]any{"password": "Qz7-Vellum-Orchid-Lantern-91"}, "settings")
+	st, next, code := refresh(rtA)
+	if st != http.StatusOK || next == "" {
+		t.Fatalf("refresh of A after the first password: %d %s", st, code)
+	}
+	rtA = next
+
+	// The change of the password.
+	submit("settings", map[string]any{"action": "change_password"}, "password_create")
+	submit("password_create", map[string]any{"password": "Qz7-Vellum-Orchid-Lantern-19"}, "settings")
+	if st, _, code := refresh(rtA); st != http.StatusBadRequest || code != "invalid_grant" {
+		t.Fatalf("refresh of A after the change: %d %q", st, code)
+	}
+	if st, _, code := refresh(rtB); st != http.StatusOK {
+		t.Fatalf("refresh of B after the change: %d %s", st, code)
+	}
+	if st := e.jsonDo("GET", e.pub.URL+"/v1/session", nil, nil, nil); st != http.StatusOK {
+		t.Fatalf("session of B: %d", st)
+	}
+	e.client = clientA
+	if st := e.jsonDo("GET", e.pub.URL+"/v1/session", nil, nil, nil); st != http.StatusUnauthorized {
+		t.Fatalf("session of A: %d", st)
+	}
+}

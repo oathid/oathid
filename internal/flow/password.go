@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/oathid/oathid/internal/audit"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/identity"
@@ -25,7 +26,9 @@ import (
 //     registration, an unknown identifier also gets this step, and each password is
 //     incorrect. For an unknown identifier, a disabled identity and an identity
 //     without a password, the step does a check against a dummy hash. Thus the
-//     response and its time do not tell which case it is.
+//     response and its time do not tell which case it is. The step_up step of the
+//     settings and step_up flows also offers this step, if a recent sign-in is
+//     sufficient for the flow (passwordStepUp).
 //   - password_create: a new password. A registration shows it after the code to the
 //     new identifier. The recovery flow shows it after the authentication (the
 //     password reset). The settings flow shows it after set_password or
@@ -185,7 +188,7 @@ func (o *op) passwordIdentifier(raw, name string) error {
 }
 
 // handlePassword processes a submit at the password step: a password, or the back
-// action.
+// action. The step also follows the button method = password of the step_up step.
 func handlePassword(o *op, values map[string]json.RawMessage) error {
 	if raw, found := values["action"]; found {
 		var a string
@@ -193,6 +196,10 @@ func handlePassword(o *op, values map[string]json.RawMessage) error {
 			return invalidValue("action")
 		}
 		if a == "back" {
+			// After the step_up step, the back action returns to it.
+			if flowKinds[o.f.Type].choiceStep == stepStepUp {
+				return o.toChoice()
+			}
 			return o.passwordBack()
 		}
 	}
@@ -370,14 +377,25 @@ func handlePasswordCreate(o *op, values map[string]json.RawMessage) error {
 	}
 	switch o.f.Type {
 	case typeRecovery:
-		if err := o.savePassword(hash); err != nil {
+		// Each new password of the recovery flow is a password reset.
+		if _, err := o.savePassword(hash); err != nil {
+			return err
+		}
+		if err := o.passwordChanged(passwordReset); err != nil {
 			return err
 		}
 		m := msgPasswordSaved
 		return o.recoveryFinish(&m)
 	case typeSettings:
-		if err := o.savePassword(hash); err != nil {
+		replaced, err := o.savePassword(hash)
+		if err != nil {
 			return err
+		}
+		// The first password of the identity is not a change.
+		if replaced {
+			if err := o.passwordChanged(passwordReplaced); err != nil {
+				return err
+			}
 		}
 		m := msgPasswordSaved
 		return o.toSettings(&m)
@@ -441,28 +459,85 @@ func containsIdentifier(normalized string, identifiers []string) bool {
 
 // savePassword keeps the new password hash of the identity of the flow. It replaces
 // the earlier password, and writes the audit events and the events of the
-// credentials.
-func (o *op) savePassword(hash string) error {
+// credentials. replaced tells that the identity had a password before.
+func (o *op) savePassword(hash string) (replaced bool, err error) {
 	// The row lock of the identity makes the replacement safe against a second flow.
 	if _, err := o.q.GetIdentityForUpdate(o.ctx, o.t.ID, o.d.IdentityID); err != nil {
-		return err
+		return false, err
 	}
 	creds, err := o.q.ListCredentials(o.ctx, o.t.ID, o.d.IdentityID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, c := range creds {
 		if c.Type != store.CredentialPassword {
 			continue
 		}
 		if err := o.q.DeleteCredential(o.ctx, o.t.ID, o.d.IdentityID, c.ID); err != nil {
-			return err
+			return false, err
 		}
 		if err := o.credentialChanged(false, c); err != nil {
+			return false, err
+		}
+		replaced = true
+	}
+	return replaced, o.addPassword(hash)
+}
+
+// The kinds of a password change, in the audit event identity.password_changed.
+const (
+	passwordReset    = "reset"
+	passwordReplaced = "changed"
+	passwordRemoved  = "removed"
+)
+
+// passwordChanged runs after a password reset (the recovery flow), and after a change
+// or a removal of a password (the settings flow). It revokes each other active
+// session of the identity, with its refresh tokens, and keeps the session of the
+// flow (record 0032, OWASP ASVS V3.3.3). No tenant value changes this. The
+// revocation is the revocation of DELETE /v1/sessions/{session_id}: each revoked
+// session gets the audit event and the event of a sign-out. Then it writes the audit
+// event identity.password_changed.
+func (o *op) passwordChanged(kind string) error {
+	if o.d.IdentityID == "" || o.d.SessionID == "" {
+		return errors.New("flow: password change without a session")
+	}
+	actor := o.credentialActor()
+	ctx := audit.WithActor(o.ctx, actor)
+	var others []string
+	p := store.Page{Limit: 200}
+	for {
+		ss, next, err := o.q.ListSessions(ctx, o.t.ID, o.d.IdentityID, true, p)
+		if err != nil {
 			return err
 		}
+		for _, s := range ss {
+			if s.ID != o.d.SessionID {
+				others = append(others, s.ID)
+			}
+		}
+		if next == "" {
+			break
+		}
+		p.Cursor = next
 	}
-	return o.addPassword(hash)
+	revoked := 0
+	for _, sid := range others {
+		err := o.e.revokeOwnSession(ctx, o.q, o.t, o.d.IdentityID, sid, o.now)
+		var he *httpx.Error
+		if errors.As(err, &he) && he.Code == httpx.ErrNotFound {
+			// The session ended after the list.
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		revoked++
+	}
+	return audit.Write(ctx, o.q, o.t.ID, audit.Entry{
+		Action: "identity.password_changed", TargetType: "identity", TargetID: o.d.IdentityID, Actor: actor,
+		Details: map[string]any{"flow_id": o.f.ID, "change": kind, "sessions_revoked": revoked},
+	})
 }
 
 // addPassword adds a password credential to the identity of the flow.

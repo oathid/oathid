@@ -131,9 +131,8 @@ func (e *Engine) CanStepUp(ctx context.Context, t *store.Tenant, s *store.Sessio
 	return o.canReach(m, offer), nil
 }
 
-// stepUpSatisfied is the rule of the step_up flow: the rule of the settings flow (at
-// least one new factor, and not the email code alone if the identity has a second
-// factor), and the target ACR value of the flow. Only the new factors count for the
+// stepUpSatisfied is the rule of the step_up flow: the rule of the settings flow
+// (settingsSatisfied) and the target ACR value of the flow. Only the new factors count for the
 // target. Thus a request for AAL2 with max_age gets a new authentication at AAL2.
 func stepUpSatisfied(o *op, m *identityMethods) bool {
 	return settingsSatisfied(o, m) && session.MeetsACR(o.d.Auth.acr(), o.d.Auth.TargetACR)
