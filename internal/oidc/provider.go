@@ -68,7 +68,10 @@ const (
 
 // The limits of the provider.
 const (
-	codeTTL     = 60 * time.Second
+	codeTTL = 60 * time.Second
+	// usedCodeTTL is the time after an exchange in which the same code revokes
+	// the session of the code (RFC 6749, section 4.1.2).
+	usedCodeTTL = 10 * time.Minute
 	maxFormBody = 64 << 10
 	maxParamLen = 4096
 )

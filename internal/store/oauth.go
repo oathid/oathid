@@ -43,10 +43,12 @@ func (q *Q) GetAuthRequest(ctx context.Context, tenantID, id string) (*AuthReque
 		tenantID, id))
 }
 
-// GetAuthRequestByCode reads an auth request by the hash of its code.
+// GetAuthRequestByCode reads an auth request by the hash of its code. It locks the
+// row until the end of the transaction. Thus two exchanges of one code occur one
+// after the other.
 func (q *Q) GetAuthRequestByCode(ctx context.Context, tenantID string, codeHash []byte) (*AuthRequest, error) {
-	return scanAuthRequest(q.db.QueryRow(ctx, `SELECT `+authRequestCols+` FROM auth_requests WHERE tenant_id = $1 AND code_hash = $2`,
-		tenantID, codeHash))
+	return scanAuthRequest(q.db.QueryRow(ctx, `SELECT `+authRequestCols+` FROM auth_requests WHERE tenant_id = $1 AND code_hash = $2
+		FOR UPDATE`, tenantID, codeHash))
 }
 
 // SetAuthRequestCode stores the hash of the code of an auth request.
@@ -58,6 +60,19 @@ func (q *Q) SetAuthRequestCode(ctx context.Context, tenantID, id string, codeHas
 func (q *Q) CompleteAuthRequest(ctx context.Context, a *AuthRequest) error {
 	return one(q.db.Exec(ctx, `UPDATE auth_requests SET subject = $3, session_id = $4, auth_time = $5, amr = $6, acr = $7,
 		done = true WHERE tenant_id = $1 AND id = $2`, a.TenantID, a.ID, a.Subject, a.SessionID, a.AuthTime, nz(a.AMR), a.ACR))
+}
+
+// MarkAuthRequestUsed marks the auth request of a code that an exchange uses: done
+// becomes false and the expiry becomes until. Thus an auth request with a code
+// hash and done false is a used code. It returns false if the auth request is
+// not done, for example because a different exchange used the code first.
+func (q *Q) MarkAuthRequestUsed(ctx context.Context, tenantID, id string, until time.Time) (bool, error) {
+	tag, err := q.db.Exec(ctx, `UPDATE auth_requests SET done = false, expires_at = $3
+		WHERE tenant_id = $1 AND id = $2 AND done`, tenantID, id, until)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // DeleteAuthRequest removes an auth request. It returns ErrNotFound if it does not

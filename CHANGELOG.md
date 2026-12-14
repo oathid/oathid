@@ -19,6 +19,17 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
   change writes the event `oathid.identity.updated` and the audit event
   `identity.updated`.
 
+### Security
+
+- If a client sends an authorization code a second time, OathID revokes the tokens of
+  the code (RFC 6749, section 4.1.2). It revokes the session of the code with its
+  refresh tokens. The access tokens of the code then stop at the userinfo endpoint and
+  at `/v1/session`. The risk engine records a `block` decision with the cause code
+  `authorization_code_reuse` in the audit event and in the event
+  `oathid.risk.decision`. The request gets `invalid_grant`, as before. Only the client
+  of the code, with the correct code verifier, can cause the revocation. A code after a
+  failed check does not revoke the session.
+
 ## [0.4.0] - 2026-12-14
 
 ### Added

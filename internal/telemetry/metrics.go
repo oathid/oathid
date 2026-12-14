@@ -27,7 +27,7 @@ const (
 var (
 	riskActions = []string{"delay", "block"}
 	riskCauses  = []string{
-		"ip_velocity", "identifier_velocity", "ip_identifiers", "code_guessing", "identity_locked", "refresh_token_reuse",
+		"ip_velocity", "identifier_velocity", "ip_identifiers", "code_guessing", "identity_locked", "refresh_token_reuse", "authorization_code_reuse",
 	}
 	tokenGrants = []string{"authorization_code", "refresh_token", "client_credentials"}
 	outboxKinds = []string{store.OutboxWebhook, store.OutboxEmail, store.OutboxHook}
