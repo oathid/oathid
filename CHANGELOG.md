@@ -9,6 +9,38 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-14
+
+### Added
+
+- Each hook of each tenant has a circuit breaker. After 5 failures in a row, the
+  breaker opens. For 30 seconds, OathID then applies the failure policy of the hook
+  (`fail_closed` or `fail_open`) immediately, without a call. Then one trial call goes
+  to the hook, and a success closes the breaker. Thus a hook that is slow or does not
+  operate does not make each flow and each token request slow. The metric
+  `oathid_hook_breaker_state` gives the state of each breaker, by hook and tenant ID.
+
+### Changed
+
+- OathID validates the response body of the hooks `before_registration` and
+  `before_token` against the JSON Schema in `api/openapi/hooks.yaml`. A response
+  that does not agree with the schema is a failure of the hook, and the failure
+  policy of the hook applies. For example, a response without `action` or with an
+  unknown `action` is a failure. Before this change, OathID used such a response as
+  `allow`.
+- A response with status 200 and `action` set to `deny` always stops the operation,
+  also if a different member does not agree with the schema. Then OathID uses the default
+  message and writes a warning to the log. Such a response is not a failure, and it
+  does not change the state of the circuit breaker of the hook.
+- In a hook response, `null` in the optional members `traits`, `message`,
+  `access_token_claims` and `id_token_claims` is the same as no member.
+
+### Security
+
+- OathID reads the result of a hook only with the exact member names of its JSON
+  Schema in `api/openapi/hooks.yaml`. OathID ignores a member with a different
+  letter case, for example `ACTION` or `Message`.
+
 ## [0.13.1] - 2026-12-14
 
 ### Fixed
@@ -565,7 +597,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/oathid/oathid/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/oathid/oathid/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/oathid/oathid/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/oathid/oathid/compare/v0.11.1...v0.12.0
