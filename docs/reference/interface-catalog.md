@@ -5,7 +5,8 @@ point is a Go interface with a version, for example `keys.Driver/v1`. A module i
 code that implements one interface. Record 0011 gives the extension system.
 
 OathID does not load code at runtime. To add a module, build a binary that imports the
-package of the module.
+package of the module. [Make a custom binary](../how-to/custom-binary.md) gives the
+procedure with `oathid build`.
 
 ## Terms
 
@@ -287,6 +288,7 @@ func init() {
 - The core calls `New` when it first needs the module. All tenants use the same
   instance.
 - `module.List` gives the modules of the binary. `module.Get` gives one module.
+  `oathid version` lists the modules of the binary.
 
 ## Core API versions
 
@@ -307,6 +309,9 @@ the build of the binary with this message:
 undefined: module.CoreAPIv1_2
 ```
 
+`oathid build` then shows a message. The message gives the module, the core API version
+that is necessary for the module and the core API versions of the OathID release.
+
 To correct the build, do one of these steps:
 
 - Use a release of OathID that has the core API version.
@@ -323,3 +328,4 @@ To correct the build, do one of these steps:
   the code uses the interface.
 - `module.Warnings` gives a warning for each module of the binary that implements a
   deprecated interface. The server writes each warning to its log when it starts.
+  `oathid version` and `oathid build` show the warnings.
