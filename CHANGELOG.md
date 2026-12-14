@@ -4,8 +4,8 @@ This file gives all notable changes of the OathID server.
 
 The format obeys [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). The
 versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). Each
-`feat`, `fix` or `perf` commit, and each breaking change, adds an entry in the section
-"Unreleased". The release workflow moves these entries to the new version.
+`feat`, `fix` or `perf` commit, and each breaking change, adds a fragment in
+`changelog.d/`. The release workflow moves the fragments to the new version.
 
 ## [Unreleased]
 
