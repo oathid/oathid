@@ -130,6 +130,8 @@ func (a *API) Routes(r chi.Router) {
 		r.With(owner).Get("/api-keys", a.listAPIKeys)
 		r.With(owner, a.idempotent).Post("/api-keys", a.createAPIKey)
 		r.With(owner).Delete("/api-keys/{key_id}", a.revokeAPIKey)
+
+		r.With(all).Get("/me", a.getPrincipal)
 	})
 }
 

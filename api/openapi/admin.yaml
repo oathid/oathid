@@ -19,6 +19,10 @@ info:
       and revoke sessions.
     - `auditor`: read only.
 
+    Each operation has the extension `x-oathid-roles`: the list of the roles that can
+    use the operation. An API key with a different role gets `403 forbidden`.
+    `GET /me` gives the role of the API key of the request.
+
     Lists use cursors: `?limit=50&cursor={cursor}`. The maximum `limit` is 200.
     Each `POST` accepts the `Idempotency-Key` header. Each configuration resource has
     an `ETag`, and an update must send `If-Match`. Errors use Problem Details
@@ -62,6 +66,7 @@ paths:
     get:
       tags: [tenants]
       operationId: listTenants
+      x-oathid-roles: [owner, tenant_admin, auditor]
       summary: List tenants
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -85,6 +90,7 @@ paths:
     post:
       tags: [tenants]
       operationId: createTenant
+      x-oathid-roles: [owner]
       summary: Create a tenant
       description: Role `owner` only. OathID makes the signing keys and the default schema of the tenant.
       parameters:
@@ -121,6 +127,7 @@ paths:
     get:
       tags: [tenants]
       operationId: getTenant
+      x-oathid-roles: [owner, tenant_admin, auditor]
       summary: Read a tenant
       responses:
         '200':
@@ -143,6 +150,7 @@ paths:
     patch:
       tags: [tenants]
       operationId: updateTenant
+      x-oathid-roles: [owner, tenant_admin]
       summary: Update a tenant
       description: A JSON Merge Patch (RFC 7396). The request must send `If-Match`.
       parameters:
@@ -177,6 +185,7 @@ paths:
     delete:
       tags: [tenants]
       operationId: deleteTenant
+      x-oathid-roles: [owner]
       summary: Delete a tenant
       description: Role `owner` only. Removes the tenant and all its data.
       responses:
@@ -197,6 +206,7 @@ paths:
     get:
       tags: [clients]
       operationId: listClients
+      x-oathid-roles: [owner, tenant_admin, auditor]
       summary: List clients
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -220,6 +230,7 @@ paths:
     post:
       tags: [clients]
       operationId: createClient
+      x-oathid-roles: [owner, tenant_admin]
       summary: Create a client
       description: For a confidential client with `client_secret_basic`, the response contains the `client_secret` one time only.
       parameters:
@@ -255,6 +266,7 @@ paths:
     get:
       tags: [clients]
       operationId: getClient
+      x-oathid-roles: [owner, tenant_admin, auditor]
       summary: Read a client
       responses:
         '200':
@@ -277,6 +289,7 @@ paths:
     patch:
       tags: [clients]
       operationId: updateClient
+      x-oathid-roles: [owner, tenant_admin]
       summary: Update a client
       parameters:
         - $ref: '#/components/parameters/IfMatch'
@@ -310,6 +323,7 @@ paths:
     delete:
       tags: [clients]
       operationId: deleteClient
+      x-oathid-roles: [owner, tenant_admin]
       summary: Delete a client
       responses:
         '204':
@@ -330,6 +344,7 @@ paths:
     post:
       tags: [clients]
       operationId: rotateClientSecret
+      x-oathid-roles: [owner, tenant_admin]
       summary: Rotate the secret of a confidential client
       description: The response contains the new `client_secret` one time only. The previous secret stops at once.
       parameters:
@@ -356,6 +371,7 @@ paths:
     get:
       tags: [identities]
       operationId: listIdentities
+      x-oathid-roles: [owner, tenant_admin, support_agent, auditor]
       summary: List identities
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -385,6 +401,7 @@ paths:
     post:
       tags: [identities]
       operationId: createIdentity
+      x-oathid-roles: [owner, tenant_admin]
       summary: Create an identity
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -430,6 +447,7 @@ paths:
     get:
       tags: [identities]
       operationId: getIdentity
+      x-oathid-roles: [owner, tenant_admin, support_agent, auditor]
       summary: Read an identity
       responses:
         '200':
@@ -452,6 +470,7 @@ paths:
     patch:
       tags: [identities]
       operationId: updateIdentity
+      x-oathid-roles: [owner, tenant_admin]
       summary: Update an identity
       description: Changes the traits or the state. The new traits replace the traits. The identity schema validates the traits.
       parameters:
@@ -486,6 +505,7 @@ paths:
     delete:
       tags: [identities]
       operationId: deleteIdentity
+      x-oathid-roles: [owner, tenant_admin]
       summary: Delete an identity
       description: Removes the identity, its identifiers, credentials and sessions. Audit events keep only the identity ID.
       responses:
@@ -507,6 +527,7 @@ paths:
     get:
       tags: [identities]
       operationId: listCredentials
+      x-oathid-roles: [owner, tenant_admin, support_agent, auditor]
       summary: List the credentials of an identity
       responses:
         '200':
@@ -537,6 +558,7 @@ paths:
     delete:
       tags: [identities]
       operationId: deleteCredential
+      x-oathid-roles: [owner, tenant_admin]
       summary: Delete a credential
       responses:
         '204':
@@ -557,6 +579,7 @@ paths:
     get:
       tags: [identities]
       operationId: listIdentitySessions
+      x-oathid-roles: [owner, tenant_admin, support_agent, auditor]
       summary: List the sessions of an identity
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -587,6 +610,7 @@ paths:
     delete:
       tags: [identities]
       operationId: revokeIdentitySessions
+      x-oathid-roles: [owner, tenant_admin, support_agent]
       summary: Revoke all sessions of an identity
       description: Revokes each session and all its refresh tokens.
       responses:
@@ -608,6 +632,7 @@ paths:
     get:
       tags: [identities]
       operationId: exportIdentity
+      x-oathid-roles: [owner, tenant_admin, support_agent]
       summary: Export all data of an identity
       description: |
         Returns all data of the identity as a JSON file, with the same document as
@@ -638,6 +663,7 @@ paths:
     post:
       tags: [identities, risk]
       operationId: unlockIdentity
+      x-oathid-roles: [owner, tenant_admin, support_agent]
       summary: Remove a lock from the risk engine
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -664,6 +690,7 @@ paths:
     post:
       tags: [identities]
       operationId: resetMFA
+      x-oathid-roles: [owner, tenant_admin, support_agent]
       summary: Remove the second factors of an identity
       description: |
         Removes the authenticator apps (TOTP), the security keys and the recovery codes
@@ -689,6 +716,7 @@ paths:
     get:
       tags: [schemas]
       operationId: listSchemas
+      x-oathid-roles: [owner, tenant_admin, auditor]
       summary: List identity schemas
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -712,6 +740,7 @@ paths:
     post:
       tags: [schemas]
       operationId: createSchema
+      x-oathid-roles: [owner, tenant_admin]
       summary: Create an identity schema
       description: A schema does not change after creation. To change the traits, make a new schema.
       parameters:
@@ -750,6 +779,7 @@ paths:
     get:
       tags: [schemas]
       operationId: getSchema
+      x-oathid-roles: [owner, tenant_admin, auditor]
       summary: Read an identity schema
       responses:
         '200':
@@ -779,6 +809,7 @@ paths:
     get:
       tags: [flow-definitions]
       operationId: getFlowDefinition
+      x-oathid-roles: [owner, tenant_admin, auditor]
       summary: Read a flow definition
       responses:
         '200':
@@ -801,6 +832,7 @@ paths:
     put:
       tags: [flow-definitions]
       operationId: updateFlowDefinition
+      x-oathid-roles: [owner, tenant_admin]
       summary: Update a flow definition
       parameters:
         - $ref: '#/components/parameters/IfMatch'
@@ -834,6 +866,7 @@ paths:
     get:
       tags: [themes]
       operationId: listThemes
+      x-oathid-roles: [owner, tenant_admin, auditor]
       summary: List themes
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -857,6 +890,7 @@ paths:
     post:
       tags: [themes]
       operationId: createTheme
+      x-oathid-roles: [owner, tenant_admin]
       summary: Create a theme
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -896,6 +930,7 @@ paths:
     get:
       tags: [themes]
       operationId: getTheme
+      x-oathid-roles: [owner, tenant_admin, auditor]
       summary: Read a theme
       responses:
         '200':
@@ -918,6 +953,7 @@ paths:
     patch:
       tags: [themes]
       operationId: updateTheme
+      x-oathid-roles: [owner, tenant_admin]
       summary: Update a theme
       parameters:
         - $ref: '#/components/parameters/IfMatch'
@@ -951,6 +987,7 @@ paths:
     delete:
       tags: [themes]
       operationId: deleteTheme
+      x-oathid-roles: [owner, tenant_admin]
       summary: Delete a theme
       responses:
         '204':
@@ -970,6 +1007,7 @@ paths:
     get:
       tags: [risk]
       operationId: getRiskPolicy
+      x-oathid-roles: [owner, tenant_admin, auditor]
       summary: Read the risk policy
       responses:
         '200':
@@ -992,6 +1030,7 @@ paths:
     put:
       tags: [risk]
       operationId: updateRiskPolicy
+      x-oathid-roles: [owner, tenant_admin]
       summary: Update the risk policy
       parameters:
         - $ref: '#/components/parameters/IfMatch'
@@ -1025,6 +1064,7 @@ paths:
     get:
       tags: [keys]
       operationId: listKeys
+      x-oathid-roles: [owner, tenant_admin, auditor]
       summary: List the signing keys
       responses:
         '200':
@@ -1048,6 +1088,7 @@ paths:
     post:
       tags: [keys]
       operationId: rotateKeys
+      x-oathid-roles: [owner, tenant_admin]
       summary: Start a key rotation
       description: |
         The `next` key becomes `current`, the `current` key becomes `previous`, and
@@ -1077,6 +1118,7 @@ paths:
     get:
       tags: [webhooks]
       operationId: listWebhooks
+      x-oathid-roles: [owner, tenant_admin, auditor]
       summary: List webhooks
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -1100,6 +1142,7 @@ paths:
     post:
       tags: [webhooks]
       operationId: createWebhook
+      x-oathid-roles: [owner, tenant_admin]
       summary: Create a webhook
       description: The response contains the signing `secret` one time only.
       parameters:
@@ -1135,6 +1178,7 @@ paths:
     get:
       tags: [webhooks]
       operationId: getWebhook
+      x-oathid-roles: [owner, tenant_admin, auditor]
       summary: Read a webhook
       responses:
         '200':
@@ -1157,6 +1201,7 @@ paths:
     patch:
       tags: [webhooks]
       operationId: updateWebhook
+      x-oathid-roles: [owner, tenant_admin]
       summary: Update a webhook
       parameters:
         - $ref: '#/components/parameters/IfMatch'
@@ -1190,6 +1235,7 @@ paths:
     delete:
       tags: [webhooks]
       operationId: deleteWebhook
+      x-oathid-roles: [owner, tenant_admin]
       summary: Delete a webhook
       responses:
         '204':
@@ -1210,6 +1256,7 @@ paths:
     post:
       tags: [webhooks]
       operationId: testWebhook
+      x-oathid-roles: [owner, tenant_admin]
       summary: Send a test event
       description: Puts the event `oathid.webhook.test` in the outbox for this webhook only.
       parameters:
@@ -1241,6 +1288,7 @@ paths:
     get:
       tags: [audit]
       operationId: listAuditEvents
+      x-oathid-roles: [owner, tenant_admin, support_agent, auditor]
       summary: List audit events
       description: The newest events come first.
       parameters:
@@ -1271,6 +1319,7 @@ paths:
     get:
       tags: [audit]
       operationId: listInstallAuditEvents
+      x-oathid-roles: [owner]
       summary: List the audit events without a tenant
       description: |
         Only the role `owner` can use this endpoint. The list has the audit events that
@@ -1314,6 +1363,7 @@ paths:
     get:
       tags: [api-keys]
       operationId: listApiKeys
+      x-oathid-roles: [owner]
       summary: List API keys
       description: Role `owner` only.
       parameters:
@@ -1338,6 +1388,7 @@ paths:
     post:
       tags: [api-keys]
       operationId: createApiKey
+      x-oathid-roles: [owner]
       summary: Create an API key
       description: Role `owner` only. The response contains the `key` one time only.
       parameters:
@@ -1375,6 +1426,7 @@ paths:
     delete:
       tags: [api-keys]
       operationId: revokeApiKey
+      x-oathid-roles: [owner]
       summary: Revoke an API key
       description: Role `owner` only.
       responses:
@@ -1385,6 +1437,33 @@ paths:
               $ref: '#/components/headers/RateLimit'
             RateLimit-Policy:
               $ref: '#/components/headers/RateLimit-Policy'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /me:
+    get:
+      tags: [api-keys]
+      operationId: getPrincipal
+      x-oathid-roles: [owner, tenant_admin, support_agent, auditor]
+      summary: Read the credential of the request
+      description: |
+        All roles can use this endpoint. The response gives the credential of the
+        request: its type, ID, name, role and tenants. A UI can use the role to hide
+        the operations that the role cannot do (`x-oathid-roles`). The Admin API
+        examines the role of each request. This read writes no audit event.
+      responses:
+        '200':
+          description: The credential of the request. The response has no secret and no hash of the key.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Principal'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -2795,6 +2874,33 @@ components:
         revoked_at:
           type: [string, 'null']
           format: date-time
+    Principal:
+      type: object
+      description: The credential of a request to the Admin API.
+      required: [type, id, name, role, tenant_ids]
+      properties:
+        type:
+          type: string
+          enum: [api_key]
+          example: api_key
+          description: |
+            The type of the credential. A subsequent release adds the value `staff`
+            for the sign-in of a staff member. A client must accept an unknown value.
+        id:
+          type: string
+          description: The ID of the credential. For `api_key`, the ID of the API key.
+          example: key_01JF6Y
+        name:
+          type: string
+          example: Support desk
+        role:
+          $ref: '#/components/schemas/Role'
+        tenant_ids:
+          type: array
+          items:
+            type: string
+          description: The assigned tenants. Empty for `owner` and for access to all tenants.
+          example: [ten_01JF6P]
     ApiKeyCreate:
       type: object
       required: [name, role]
