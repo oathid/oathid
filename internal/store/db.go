@@ -90,7 +90,12 @@ func (s *Store) Migrate(ctx context.Context) ([]string, error) {
 // to the migration with the number last (for example "0002"). If last is empty, it
 // applies all migrations. Tests use it to make the schema of a previous release.
 func (s *Store) MigrateTo(ctx context.Context, last string) ([]string, error) {
-	names, err := fs.Glob(migrations.FS, "*.sql")
+	return s.migrateFS(ctx, migrations.FS, last)
+}
+
+// migrateFS is MigrateTo with the migration files of fsys.
+func (s *Store) migrateFS(ctx context.Context, fsys fs.FS, last string) ([]string, error) {
+	names, err := fs.Glob(fsys, "*.sql")
 	if err != nil {
 		return nil, err
 	}
@@ -111,10 +116,10 @@ func (s *Store) MigrateTo(ctx context.Context, last string) ([]string, error) {
 	}
 	defer conn.Release()
 	// One migrator at a time.
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(727101)`); err != nil {
+	if err := lockMigrations(ctx, conn); err != nil {
 		return nil, err
 	}
-	defer conn.Exec(context.Background(), `SELECT pg_advisory_unlock(727101)`) //nolint:errcheck
+	defer conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, migrationLockKey) //nolint:errcheck
 	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		return nil, err
@@ -129,9 +134,16 @@ func (s *Store) MigrateTo(ctx context.Context, last string) ([]string, error) {
 		if exists {
 			continue
 		}
-		sql, err := fs.ReadFile(migrations.FS, name)
+		sql, err := fs.ReadFile(fsys, name)
 		if err != nil {
 			return applied, err
+		}
+		if noTransaction(sql) {
+			if err := applyWithoutTx(ctx, conn, name, string(sql)); err != nil {
+				return applied, err
+			}
+			applied = append(applied, version)
+			continue
 		}
 		err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, string(sql)); err != nil {

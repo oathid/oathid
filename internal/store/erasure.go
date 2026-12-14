@@ -61,7 +61,8 @@ func (q *Q) EraseIdentity(ctx context.Context, tenantID, identityID, keepFlowID 
 		{`DELETE FROM auth_requests WHERE tenant_id = $1 AND subject = $2`, []any{tenantID, identityID}},
 		{`DELETE FROM flows WHERE tenant_id = $1 AND id <> $2 AND (data->>'identity_id' = $3 OR data->>'identifier' = ANY($4))`,
 			[]any{tenantID, keepFlowID, identityID, values}},
-		{`DELETE FROM risk_signals WHERE tenant_id = $1 AND (key = $2 OR key = ANY($3) OR value = ANY($3) OR key = ANY($4))`,
+		{`DELETE FROM risk_signals WHERE tenant_id = $1
+			AND (key = $2 OR key = ANY($3) OR (value <> '' AND value = ANY($3)) OR key = ANY($4))`,
 			[]any{tenantID, identityID, addresses, devices}},
 		{`DELETE FROM outbox WHERE tenant_id = $1 AND kind = 'email' AND (payload->>'to' = ANY($2) OR payload->>'identity_id' = $3)`,
 			[]any{tenantID, addresses, identityID}},

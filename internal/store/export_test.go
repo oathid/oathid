@@ -1,6 +1,10 @@
 package store
 
-import "time"
+import (
+	"context"
+	"io/fs"
+	"time"
+)
 
 // NewQ returns queries that run on db. Tests use it to record the SQL text and the
 // arguments of the queries.
@@ -31,3 +35,12 @@ func SetCleanupTimeout(t interface{ Cleanup(func()) }, d time.Duration) {
 	cleanupBatchTimeout = d
 	t.Cleanup(func() { cleanupBatchTimeout = prev })
 }
+
+// MigrateFS applies the migrations of fsys that are not applied, as Migrate does
+// with the migrations of the package migrations.
+func (s *Store) MigrateFS(ctx context.Context, fsys fs.FS) ([]string, error) {
+	return s.migrateFS(ctx, fsys, "")
+}
+
+// SplitSQL is splitSQL for the tests.
+var SplitSQL = splitSQL
