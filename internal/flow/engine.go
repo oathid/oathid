@@ -210,6 +210,8 @@ func (e *Engine) Routes(r chi.Router) {
 	r.Delete("/session", e.handleDeleteSession)
 	r.Get("/sessions", e.handleListSessions)
 	r.Delete("/sessions/{session_id}", e.handleRevokeSession)
+	r.Get("/devices", e.handleListDevices)
+	r.Delete("/devices/{device_id}", e.handleRevokeDevice)
 	r.Get("/theme", e.handleTheme)
 }
 

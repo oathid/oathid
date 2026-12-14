@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oathid/oathid/internal/audit"
+	"github.com/oathid/oathid/internal/device"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/risk"
@@ -58,6 +59,13 @@ type op struct {
 	after   []func()
 	// signedOut tells that the response must remove the session cookie.
 	signedOut bool
+
+	// device is the known device of the submit (issue #142), or an empty string.
+	// The risk engine then uses the counters of the device.
+	device string
+	// deviceCookie is the new value of the device cookie, and deviceExpires its end.
+	deviceCookie  string
+	deviceExpires time.Time
 }
 
 func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
@@ -140,6 +148,14 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	if recoveryCodeGuess(f, d, req.Values) {
 		in.CodeSubmit, in.CodeCause = true, risk.CauseRecoveryGuessing
 	}
+	// A valid device cookie of the identity of the code address gives the submit the
+	// counters of the device (issue #142).
+	deviceID, err := e.knownDevice(r, t, f, d, req.Values)
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	in.DeviceID = deviceID
 	dec, err := e.d.Risk.Evaluate(ctx, t, in)
 	if err != nil {
 		httpx.WriteProblem(w, r, err)
@@ -184,7 +200,7 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		o = &op{e: e, r: r, ctx: ctx, q: q, t: t, f: f, d: d, now: time.Now().UTC(), ip: ip, status: http.StatusOK}
+		o = &op{e: e, r: r, ctx: ctx, q: q, t: t, f: f, d: d, now: time.Now().UTC(), ip: ip, status: http.StatusOK, device: deviceID}
 		if err := o.run(req.Values); err != nil {
 			return err
 		}
@@ -210,6 +226,9 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	if o.signedOut {
 		session.ClearCookie(w, t)
+	}
+	if o.deviceCookie != "" {
+		device.SetCookie(w, t, o.deviceCookie, o.deviceExpires)
 	}
 	if o.problem != nil {
 		httpx.WriteProblem(w, r, o.problem)
@@ -268,5 +287,43 @@ func rateLimitedUntil(until *time.Time, now time.Time) *httpx.Error {
 }
 
 func (o *op) riskInput() risk.Input {
-	return risk.Input{Operation: risk.OpFlowSubmit, IP: o.ip, Identifier: o.d.Identifier, IdentityID: o.d.IdentityID, FlowID: o.f.ID}
+	return risk.Input{
+		Operation: risk.OpFlowSubmit, IP: o.ip, Identifier: o.d.Identifier, IdentityID: o.d.IdentityID, FlowID: o.f.ID,
+		DeviceID: o.device,
+	}
+}
+
+// knownDevice returns the known device of a submit (issue #142): the device of a
+// valid device cookie of the identity of the code address. At the identifier step,
+// that is the identity of the submitted identifier. Only a browser flow can have a
+// known device. A code to a new address (the change of the email address) never
+// uses a device. knownDevice returns an empty string if the submit uses the shared
+// counters.
+func (e *Engine) knownDevice(r *http.Request, t *store.Tenant, f *store.Flow, d *flowData, values map[string]json.RawMessage) (string, error) {
+	if f.Mode != modeBrowser || f.Step == nil || *f.Step == stepSettings || d.EmailChange.pending() || device.Cookie(r, t) == "" {
+		return "", nil
+	}
+	ctx := r.Context()
+	q := e.d.Store.Q()
+	identityID := d.IdentityID
+	if *f.Step == stepIdentifier {
+		raw, _ := str(values, "identifier")
+		email, err := identity.NormalizeEmail(raw)
+		if err != nil {
+			return "", nil
+		}
+		identityID = ""
+		idf, err := q.FindIdentifier(ctx, t.ID, "email", email)
+		switch {
+		case err == nil:
+			identityID = idf.IdentityID
+		case !errors.Is(err, store.ErrNotFound):
+			return "", err
+		}
+	}
+	dev, err := device.ForIdentity(ctx, q, r, t, identityID, time.Now().UTC())
+	if err != nil || dev == nil {
+		return "", err
+	}
+	return dev.ID, nil
 }

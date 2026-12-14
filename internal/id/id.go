@@ -29,6 +29,7 @@ const (
 	Refresh     = "rft"
 	Outbox      = "obx"
 	SigningKey  = "sig"
+	Device      = "dvc"
 )
 
 // New returns a new ID with the prefix, for example "flw_01JF6R...".
