@@ -113,6 +113,19 @@ type Input struct {
 	// block it: the block protects the owner of that address against emails, and it
 	// stops no sign-in.
 	NewAddressCode bool
+	// CodeCause is the cause code of the code_guessing rule for the submit. The
+	// default is code_guessing. A recovery code before a first factor (the recovery
+	// flow) gives recovery_code_guessing. The rule of the email codes applies to it,
+	// with the same signals.
+	CodeCause string
+}
+
+// codeCause returns the cause code of the code_guessing rule for the input.
+func codeCause(in Input) string {
+	if in.CodeCause != "" {
+		return in.CodeCause
+	}
+	return CauseCodeGuessing
 }
 
 // Decision is the result of one evaluation.
@@ -263,7 +276,7 @@ func (e *Engine) codeGuessing(ctx context.Context, q *store.Q, t *store.Tenant, 
 			return 0, err
 		}
 		if !until.IsZero() {
-			d.add(Block, CauseCodeGuessing)
+			d.add(Block, codeCause(in))
 			d.Until = until
 		}
 	}
@@ -277,7 +290,7 @@ func (e *Engine) codeGuessing(ctx context.Context, q *store.Q, t *store.Tenant, 
 	}
 	delay, ok := CodeDelay(n, time.Duration(p.DelayMS)*time.Millisecond)
 	if ok {
-		d.add(Delay, CauseCodeGuessing)
+		d.add(Delay, codeCause(in))
 	}
 	return delay, nil
 }
@@ -310,8 +323,8 @@ func sourceBlock(ctx context.Context, q *store.Q, t *store.Tenant, ip string, ru
 // codes. The flow calls it in its transaction, immediately before the code check.
 // Thus a submit that the risk engine evaluated before the block started gets no code
 // check.
-// A blocked submit records a block decision with the cause code code_guessing. It
-// returns the end of the block, or nil. Call it in a transaction.
+// A blocked submit records a block decision with the cause code of the input
+// (codeCause). It returns the end of the block, or nil. Call it in a transaction.
 func (e *Engine) SourceBlocked(ctx context.Context, q *store.Q, t *store.Tenant, in Input) (*time.Time, error) {
 	rule, _, err := e.codeRule(ctx, q, t)
 	if err != nil || rule.MaxFailures <= 0 {
@@ -322,7 +335,7 @@ func (e *Engine) SourceBlocked(ctx context.Context, q *store.Q, t *store.Tenant,
 		return nil, err
 	}
 	in.Operation = OpFlowSubmit
-	if err := e.record(ctx, q, t.ID, in, Decision{Action: Block, CauseCodes: []string{CauseCodeGuessing}, Until: until}, nil); err != nil {
+	if err := e.record(ctx, q, t.ID, in, Decision{Action: Block, CauseCodes: []string{codeCause(in)}, Until: until}, nil); err != nil {
 		return nil, err
 	}
 	return &until, nil
@@ -535,7 +548,7 @@ func failureKey(in Input) string {
 // never lock the identifier (record 0023). After max_failures incorrect codes from
 // one IP address in the window (networkFactor times as many from one network), the
 // email-code submits of the source get a block for the window. Then CodeFailure records a block decision with
-// the cause code code_guessing and returns the end of the block. Other sources for
+// the cause code of the input (codeCause) and returns the end of the block. Other sources for
 // the same identifier stay possible. Call it in a transaction.
 func (e *Engine) CodeFailure(ctx context.Context, q *store.Q, t *store.Tenant, in Input) (*time.Time, error) {
 	now := e.now().UTC()
@@ -571,7 +584,7 @@ func (e *Engine) CodeFailure(ctx context.Context, q *store.Q, t *store.Tenant, i
 		return nil, nil
 	}
 	in.Operation = OpFlowSubmit
-	if err := e.record(ctx, q, t.ID, in, Decision{Action: Block, CauseCodes: []string{CauseCodeGuessing}, Until: until}, nil); err != nil {
+	if err := e.record(ctx, q, t.ID, in, Decision{Action: Block, CauseCodes: []string{codeCause(in)}, Until: until}, nil); err != nil {
 		return nil, err
 	}
 	return &until, nil

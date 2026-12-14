@@ -137,6 +137,9 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		// The incorrect codes of a change of the email address count for the identity.
 		in.CodeKey = d.IdentityID
 	}
+	if recoveryCodeGuess(f, d, req.Values) {
+		in.CodeSubmit, in.CodeCause = true, risk.CauseRecoveryGuessing
+	}
 	dec, err := e.d.Risk.Evaluate(ctx, t, in)
 	if err != nil {
 		httpx.WriteProblem(w, r, err)
@@ -242,7 +245,7 @@ func invalidValue(name string) error {
 
 // run processes the values of the current step with the handler of the step.
 func (o *op) run(values map[string]json.RawMessage) error {
-	def, ok := steps[*o.f.Step]
+	def, ok := lookupStep(o.f.Type, *o.f.Step)
 	if !ok {
 		return httpx.E(httpx.ErrFlowNotActive, "")
 	}

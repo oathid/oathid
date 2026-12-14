@@ -24,6 +24,12 @@ const (
 	// KindEmailChanged is the notice to the old address after a change of the email
 	// address. Its data is EmailChangedData.
 	KindEmailChanged = "email_changed"
+	// KindRecoveryCode is the message with the one-time code of the recovery flow.
+	// Its data is CodeData.
+	KindRecoveryCode = "recovery_code"
+	// KindAccountRecovered is the notice to the verified address after a recovery
+	// of the account. It has no data.
+	KindAccountRecovered = "account_recovered"
 )
 
 // The names of the templates in a template file.
