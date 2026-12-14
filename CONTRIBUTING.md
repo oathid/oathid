@@ -185,8 +185,9 @@ together. The GitHub release uses the section of the version as its text. It bui
 binaries and the image `ghcr.io/oathid/oathid`. A 0.x release is a prerelease. Do not
 commit version changes yourself: the tag is the version.
 
-If the repository has the secrets `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD`, cosign
-signs the image, the archives and `checksums.txt` of each release. The owner sets up the
+If the release job has the secrets `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD`, cosign
+signs the image, the archives and `checksums.txt` of each release. These secrets are
+in the environment `release`, which only the branch `main` can use. The owner sets up the
 key pair one time, as [Set up the signatures of the releases](docs/how-to/release-signing-setup.md)
 tells.
 
