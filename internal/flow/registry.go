@@ -73,6 +73,12 @@ type flowKind struct {
 	// cancel processes the cancel action at the choice step. It is optional: the
 	// default fails the flow.
 	cancel func(o *op) error
+	// internal tells that only OathID starts the flow, for example the end session
+	// endpoint. POST /v1/flows refuses the type.
+	internal bool
+	// noRisk tells that the submits of the flow only decrease the risk, for example
+	// a sign-out. The risk engine does not evaluate them.
+	noRisk bool
 
 	// steps are the steps of the flow type that replace the shared step of the
 	// same name. They are optional. Use lookupStep to find the step of a flow.
@@ -112,12 +118,14 @@ func lookupStep(flowType, name string) (stepDef, bool) {
 	return def, ok
 }
 
-// flowKindList returns the names of the flow types in sorted sequence, for an error
-// detail: "a, b or c".
+// flowKindList returns the names of the flow types that POST /v1/flows accepts, in
+// sorted sequence, for an error detail: "a, b or c".
 func flowKindList() string {
 	names := make([]string, 0, len(flowKinds))
-	for n := range flowKinds {
-		names = append(names, n)
+	for n, k := range flowKinds {
+		if !k.internal {
+			names = append(names, n)
+		}
 	}
 	sort.Strings(names)
 	if len(names) < 2 {

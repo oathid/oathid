@@ -8,18 +8,22 @@ import (
 )
 
 func TestRegistry(t *testing.T) {
-	for _, name := range []string{stepIdentifier, stepCode, stepPasskeyEnroll, stepSecondFactor, stepStepUp, stepSettings, stepTOTPEnroll} {
+	for _, name := range []string{stepIdentifier, stepCode, stepPasskeyEnroll, stepSecondFactor, stepStepUp, stepSettings, stepTOTPEnroll, stepLogout} {
 		if _, ok := steps[name]; !ok {
 			t.Errorf("step %q is not registered", name)
 		}
 	}
-	for _, name := range []string{typeSignIn, typeRegistration, typeVerification, typeSettings, typeStepUp, typeRecovery} {
+	for _, name := range []string{typeSignIn, typeRegistration, typeVerification, typeSettings, typeStepUp, typeRecovery, typeLogout} {
 		if _, ok := flowKinds[name]; !ok {
 			t.Errorf("flow type %q is not registered", name)
 		}
 	}
+	// The list has only the types that POST /v1/flows accepts.
 	if got := flowKindList(); got != "recovery, registration, settings, sign_in, step_up or verification" {
 		t.Errorf("flowKindList = %q", got)
+	}
+	if k := flowKinds[typeLogout]; !k.internal || k.firstStep != stepLogout {
+		t.Errorf("logout flow type = %+v", k)
 	}
 	expectPanic(t, "step", func() { registerStep(stepCode, steps[stepCode]) })
 	expectPanic(t, "flow type", func() { registerFlowKind(typeVerification, flowKinds[typeVerification]) })

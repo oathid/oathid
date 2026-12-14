@@ -30,16 +30,19 @@ import (
 	"github.com/oathid/oathid/internal/tenant"
 )
 
-// FlowStarter starts the flows of the authorize endpoint. Without a session, it
-// starts a sign_in flow. StartConsentFlow starts the sign_in flow at the consent
-// step, for a person with a session. For a session that does not satisfy the
-// request, StartStepUpFlow starts a step_up flow. CanStepUp tells if the person of
-// a session can get an ACR value in a step_up flow. The flow module implements it.
+// FlowStarter starts the browser flows of the OAuth endpoints. For the authorize
+// endpoint: without a session, it starts a sign_in flow. StartConsentFlow starts the
+// sign_in flow at the consent step, for a person with a session. For a session that
+// does not satisfy the request, StartStepUpFlow starts a step_up flow. CanStepUp
+// tells if the person of a session can get an ACR value in a step_up flow. For the
+// end session endpoint, StartLogoutFlow starts a logout flow. The flow module
+// implements it.
 type FlowStarter interface {
 	StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, returnTo string, consent *flow.ConsentRequest) (string, error)
 	StartConsentFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, s *store.Session, returnTo string, consent flow.ConsentRequest) (string, error)
 	StartStepUpFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, s *store.Session, returnTo string) (string, error)
 	CanStepUp(ctx context.Context, t *store.Tenant, s *store.Session, acr string) (bool, error)
+	StartLogoutFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, req flow.LogoutRequest) (string, error)
 }
 
 // Deps are the dependencies of the provider.

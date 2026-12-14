@@ -3,13 +3,11 @@ package oidc
 import (
 	"errors"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 
-	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/session"
 	"github.com/oathid/oathid/internal/store"
@@ -153,93 +151,4 @@ func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeNoStore(w, http.StatusOK, nil)
-}
-
-// endSession is the RP-Initiated Logout endpoint. It revokes the session of the
-// cookie and clears the cookie. Then it redirects to the post-logout redirect URI,
-// or returns {"signed_out": true}.
-func (p *Provider) endSession(w http.ResponseWriter, r *http.Request) {
-	t := tenantOf(w, r)
-	if t == nil {
-		return
-	}
-	ctx := r.Context()
-	// OIDC RP-Initiated Logout: the parameters are in the query (GET) or in a form
-	// body (POST).
-	query := r.URL.Query()
-	if r.Method == http.MethodPost {
-		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-		if err := r.ParseForm(); err != nil {
-			httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "the form body is not valid"))
-			return
-		}
-		query = r.PostForm
-	}
-	if e := singleValues(query); e != nil {
-		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "%s", e.Description))
-		return
-	}
-	hintToken := query.Get("id_token_hint")
-	clientID := query.Get("client_id")
-	postLogout := query.Get("post_logout_redirect_uri")
-	state := query.Get("state")
-	if hintToken != "" {
-		// An expired hint is accepted: the provider does not check exp.
-		var hint idTokenHint
-		if err := p.d.Keys.Verify(ctx, t.ID, hintToken, "JWT", &hint); err != nil || hint.Issuer != t.Issuer {
-			httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "id_token_hint is not valid"))
-			return
-		}
-		if clientID != "" && !slices.Contains(hint.Audience, clientID) {
-			httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "client_id is not the audience of id_token_hint"))
-			return
-		}
-		if clientID == "" && len(hint.Audience) == 1 {
-			clientID = hint.Audience[0]
-		}
-	}
-	var c *store.Client
-	if clientID != "" {
-		var err error
-		c, err = p.d.Store.Q().GetClient(ctx, t.ID, clientID)
-		if errors.Is(err, store.ErrNotFound) {
-			httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidClient, "the client is not known"))
-			return
-		}
-		if err != nil {
-			httpx.WriteProblem(w, r, err)
-			return
-		}
-	}
-	if postLogout != "" {
-		if c == nil {
-			httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest,
-				"post_logout_redirect_uri needs client_id or id_token_hint"))
-			return
-		}
-		if !slices.Contains(c.PostLogoutRedirectURIs, postLogout) {
-			httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest,
-				"post_logout_redirect_uri is not a post-logout redirect URI of the client"))
-			return
-		}
-	}
-	sess, err := p.d.Sessions.FromRequest(r, t)
-	if err != nil && !errors.Is(err, session.ErrNoSession) {
-		httpx.WriteProblem(w, r, err)
-		return
-	}
-	if sess != nil {
-		if err := p.d.Store.Tx(ctx, func(q *store.Q) error {
-			return p.d.Sessions.Revoke(ctx, q, t.ID, sess, session.CauseSignOut, nil)
-		}); err != nil {
-			httpx.WriteProblem(w, r, err)
-			return
-		}
-	}
-	session.ClearCookie(w, t)
-	if postLogout != "" {
-		redirectWith(w, r, postLogout, url.Values{"state": {state}})
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"signed_out": true})
 }

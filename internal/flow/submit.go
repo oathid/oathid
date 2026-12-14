@@ -129,37 +129,43 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	ip := httpx.ClientIP(r)
 	// The audit events of the submit get the address of the client.
 	ctx = audit.WithActor(ctx, audit.Actor{Type: audit.ActorAnonymous, IP: ip})
-	// The code_guessing rule applies to the code submits and to the resends of a code.
-	_, hasCode := req.Values["code"]
-	action, _ := str(req.Values, "action")
-	in := risk.Input{
-		Operation: risk.OpFlowSubmit, IP: ip, Identifier: ident, IdentityID: d.IdentityID, FlowID: f.ID,
-		CodeResend: *f.Step == stepCode && action == "resend",
-		CodeSubmit: *f.Step == stepCode && hasCode && (action == "" || action == "submit"),
-		// A submit that sends a code to a new address of the identity: the change of
-		// the email address, and its resend.
-		NewAddressCode: (*f.Step == stepSettings && action == "change_email") ||
-			(*f.Step == stepCode && action == "resend" && d.EmailChange.pending()),
-	}
-	if *f.Step == stepCode && d.EmailChange.pending() {
-		// The incorrect codes of a change of the email address count for the identity.
-		in.CodeKey = d.IdentityID
-	}
-	if recoveryCodeGuess(f, d, req.Values) {
-		in.CodeSubmit, in.CodeCause = true, risk.CauseRecoveryGuessing
-	}
-	// A valid device cookie of the identity of the code address gives the submit the
-	// counters of the device (issue #142).
-	deviceID, err := e.knownDevice(r, t, f, d, req.Values)
-	if err != nil {
-		httpx.WriteProblem(w, r, err)
-		return
-	}
-	in.DeviceID = deviceID
-	dec, err := e.d.Risk.Evaluate(ctx, t, in)
-	if err != nil {
-		httpx.WriteProblem(w, r, err)
-		return
+	// A submit of a flow type with noRisk only decreases the risk, for example a
+	// sign-out. The risk engine does not evaluate it, thus a block cannot stop it.
+	var deviceID string
+	dec := risk.Decision{Action: risk.Allow}
+	if !flowKinds[f.Type].noRisk {
+		// The code_guessing rule applies to the code submits and to the resends of a code.
+		_, hasCode := req.Values["code"]
+		action, _ := str(req.Values, "action")
+		in := risk.Input{
+			Operation: risk.OpFlowSubmit, IP: ip, Identifier: ident, IdentityID: d.IdentityID, FlowID: f.ID,
+			CodeResend: *f.Step == stepCode && action == "resend",
+			CodeSubmit: *f.Step == stepCode && hasCode && (action == "" || action == "submit"),
+			// A submit that sends a code to a new address of the identity: the change of
+			// the email address, and its resend.
+			NewAddressCode: (*f.Step == stepSettings && action == "change_email") ||
+				(*f.Step == stepCode && action == "resend" && d.EmailChange.pending()),
+		}
+		if *f.Step == stepCode && d.EmailChange.pending() {
+			// The incorrect codes of a change of the email address count for the identity.
+			in.CodeKey = d.IdentityID
+		}
+		if recoveryCodeGuess(f, d, req.Values) {
+			in.CodeSubmit, in.CodeCause = true, risk.CauseRecoveryGuessing
+		}
+		// A valid device cookie of the identity of the code address gives the submit the
+		// counters of the device (issue #142).
+		deviceID, err = e.knownDevice(r, t, f, d, req.Values)
+		if err != nil {
+			httpx.WriteProblem(w, r, err)
+			return
+		}
+		in.DeviceID = deviceID
+		dec, err = e.d.Risk.Evaluate(ctx, t, in)
+		if err != nil {
+			httpx.WriteProblem(w, r, err)
+			return
+		}
 	}
 	switch dec.Action {
 	case risk.Block:
