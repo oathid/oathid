@@ -9,6 +9,28 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-14
+
+### Fixed
+
+- The step `step_up` of the `settings` and `step_up` flows offers the password if the
+  request must have only a recent sign-in. Thus a customer who has only a password can
+  change the account after the maximum age. A request for `urn:oathid:aal2` does not
+  offer the password. If the customer has a second factor, the password alone does not
+  confirm a change in the `settings` flow.
+
+### Security
+
+- A password reset in the `recovery` flow revokes all other sessions of the customer
+  and their refresh tokens. A change or a removal of the password in the `settings`
+  flow does the same. The current session stays. Each revoked session gets the audit
+  event and the webhook event of a sign-out. The new audit event
+  `identity.password_changed` records the change.
+- A password and an email code together give the `acr` value `urn:oathid:aal1`, and
+  the `amr` values have no `mfa`. NIST SP 800-63B-4 does not accept email as an
+  out-of-band authenticator. A password with an authenticator app or a security key
+  gives `urn:oathid:aal2`.
+
 ## [0.16.0] - 2026-12-14
 
 ### Added
@@ -635,7 +657,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/oathid/oathid/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/oathid/oathid/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/oathid/oathid/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/oathid/oathid/compare/v0.13.1...v0.14.0
