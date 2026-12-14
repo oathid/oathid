@@ -807,7 +807,9 @@ components:
           description: |
             Optional, for the `step_up` flow. The maximum age of the last
             authentication of the session, in seconds, as the OIDC parameter
-            `max_age`. If the session is older, the person authenticates again.
+            `max_age`. OathID validates the value. In a `step_up` flow, the person
+            always authenticates again. Only the authorize endpoint uses `max_age`:
+            it starts a `step_up` flow if the session is older.
     Flow:
       type: object
       required: [id, type, mode, state, locale, expires_at, step, result]

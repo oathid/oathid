@@ -81,7 +81,10 @@ func (f *fakeOathID) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/flows/flw_1":
 		writeFlow("identifier", "active", nil)
-	case r.Method == http.MethodPost && r.URL.Path == "/v1/flows/flw_1/submit":
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/flows/flw_2":
+		// A step_up flow of the session of the browser.
+		writeFlow("step_up", "active", nil)
+	case r.Method == http.MethodPost && (r.URL.Path == "/v1/flows/flw_1/submit" || r.URL.Path == "/v1/flows/flw_2/submit"):
 		if r.Header.Get("X-OathID-CSRF") != "csrf-1" {
 			http.Error(w, "csrf", http.StatusForbidden)
 			return
@@ -96,6 +99,15 @@ func (f *fakeOathID) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "identifier":
 			if body.Values["identifier"] != "conformance@example.com" || body.Values["method"] != "email_code" {
 				http.Error(w, "bad identifier", http.StatusBadRequest)
+				return
+			}
+			f.mail.mu.Lock()
+			f.mail.msgs["m2"] = "Your code is 654321. It expires in 10 minutes."
+			f.mail.mu.Unlock()
+			writeFlow("code", "active", nil)
+		case "step_up":
+			if body.Values["method"] != "email_code" {
+				http.Error(w, "bad method", http.StatusBadRequest)
 				return
 			}
 			f.mail.mu.Lock()
@@ -182,6 +194,40 @@ func TestSignIn(t *testing.T) {
 			t.Errorf("steps = %s, want %s", got, want)
 		}
 		srv.Close()
+	}
+}
+
+// TestStepUp: prompt=login and an old max_age send the browser to the step-up page.
+// The button confirms the session with an email code.
+func TestStepUp(t *testing.T) {
+	h, up := newTestHandler(t, false)
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/step-up?flow=flw_2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(page), `id="sign-in"`) ||
+		!strings.Contains(string(page), `action="/step-up"`) || !strings.Contains(string(page), `value="flw_2"`) {
+		t.Fatalf("page: %d %s", resp.StatusCode, page)
+	}
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/step-up", strings.NewReader("flow=flw_2"))
+	req.Host = "oathid.test"
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: "__Host-oathid_flow", Value: "browser-secret"})
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if resp, err = client.Do(req); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "https://oathid.test/oauth2/authorize?x=1" {
+		t.Fatalf("step-up: %d %s %s", resp.StatusCode, resp.Header.Get("Location"), body)
+	}
+	if got := strings.Join(up.steps, ","); got != "step_up,code" {
+		t.Errorf("steps = %s, want step_up,code", got)
 	}
 }
 

@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 	"github.com/zitadel/oidc/v3/pkg/op"
@@ -154,11 +153,15 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		fail(oidc.ErrServerError())
 		return
 	}
-	if sess != nil && slices.Contains(req.Prompt, oidc.PromptLogin) {
-		sess = nil
-	}
-	if sess != nil && req.MaxAge != nil && p.now().Sub(sess.AuthenticatedAt) > time.Duration(*req.MaxAge)*time.Second {
-		sess = nil
+	// A session that does not satisfy the request must get a new authentication in
+	// a step_up flow.
+	stepUp := false
+	if sess != nil {
+		if stepUp, err = p.needsStepUp(ctx, t, sess, req); err != nil {
+			slog.ErrorContext(ctx, "authorize: read the methods of the session", "err", err, "trace_id", httpx.TraceID(ctx))
+			fail(oidc.ErrServerError())
+			return
+		}
 	}
 	if sess != nil && promptNone && req.IDTokenHint != "" {
 		var hint idTokenHint
@@ -171,16 +174,18 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// The browser comes back to this URL after the flow, with the new session.
-	// Without prompt and max_age, the new session gets the code.
+	// The browser comes back to this URL after the flow, with the new
+	// authentication. Without prompt and max_age, the session gets the code. The
+	// flow gets the acr_values of the URL.
 	back := r.URL.Query()
 	back.Del("prompt")
 	back.Del("max_age")
 	returnTo := endpoint(t, pathAuthorize) + "?" + back.Encode()
 	// A client without the first-party flag gets a code only after the consent of
-	// the person (record 0005).
+	// the person (record 0005). A session that must get a new authentication gets
+	// the consent step after the step_up flow, when the browser comes back.
 	consent := consentRequest(c, req, scopes)
-	if sess != nil && consent != nil {
+	if sess != nil && !stepUp && consent != nil {
 		covered, err := p.d.Store.Q().ConsentCovers(ctx, t.ID, sess.IdentityID, c, scopes)
 		if err != nil {
 			slog.ErrorContext(ctx, "authorize: read the consent", "err", err, "trace_id", httpx.TraceID(ctx))
@@ -197,11 +202,11 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			flowID, err := p.d.Flows.StartConsentFlow(w, r, t, c, sess, returnTo, *consent)
-			toFlow(w, r, t, flowID, err, fail)
+			toFlow(w, r, t, "/sign-in", flowID, err, fail)
 			return
 		}
 	}
-	if sess != nil {
+	if sess != nil && !stepUp {
 		code, err := p.issueCode(ctx, p.d.Store.Q(), t, c, sess, codeParams{
 			RedirectURI: req.RedirectURI, Scopes: scopes, State: req.State, Nonce: req.Nonce,
 			Challenge: req.CodeChallenge, ResponseMode: string(req.ResponseMode),
@@ -222,14 +227,19 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		fail(oidc.ErrServerError())
 		return
 	}
+	if sess != nil {
+		flowID, err := p.d.Flows.StartStepUpFlow(w, r, t, c, sess, returnTo)
+		toFlow(w, r, t, "/step-up", flowID, err, fail)
+		return
+	}
 	flowID, err := p.d.Flows.StartAuthorizeFlow(w, r, t, c, returnTo, consent)
-	toFlow(w, r, t, flowID, err, fail)
+	toFlow(w, r, t, "/sign-in", flowID, err, fail)
 }
 
-// toFlow sends the browser to the sign-in page of the UI with the flow flowID. If err
+// toFlow sends the browser to the page uiPath of the UI with the flow flowID. If err
 // is not nil, the flow did not start, and the client gets the error at its redirect
 // URI.
-func toFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, flowID string, err error, fail func(*oidc.Error)) {
+func toFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, uiPath, flowID string, err error, fail func(*oidc.Error)) {
 	if err != nil {
 		var he *httpx.Error
 		if errors.As(err, &he) && he.Code.Status < 500 {
@@ -241,7 +251,36 @@ func toFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, flowID stri
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, strings.TrimRight(t.UIURL, "/")+"/sign-in?flow="+url.QueryEscape(flowID), http.StatusFound)
+	http.Redirect(w, r, strings.TrimRight(t.UIURL, "/")+uiPath+"?flow="+url.QueryEscape(flowID), http.StatusFound)
+}
+
+// needsStepUp tells if the session s must get a new authentication for the
+// authorization request req. With prompt=login, or with an authentication that is
+// older than max_age, the session always must get one. The acr_values are in the sequence of preference (OIDC
+// Core, section 3.1.2.1), and OathID ignores the values that it does not know. The
+// first value that the person can get applies: the session can satisfy it, or a
+// step_up flow can give it. If the person can get no value, the step_up flow shows
+// that the person cannot continue.
+func (p *Provider) needsStepUp(ctx context.Context, t *store.Tenant, s *store.Session, req *oidc.AuthRequest) (bool, error) {
+	// The comparison in seconds cannot overflow for a large max_age.
+	if slices.Contains(req.Prompt, oidc.PromptLogin) ||
+		(req.MaxAge != nil && p.now().Sub(s.AuthenticatedAt).Seconds() > float64(*req.MaxAge)) {
+		return true, nil
+	}
+	known := session.KnownACR(req.ACRValues)
+	for _, v := range known {
+		if session.MeetsACR(s.ACR, v) {
+			return false, nil
+		}
+		if p.d.Flows == nil {
+			return true, nil
+		}
+		ok, err := p.d.Flows.CanStepUp(ctx, t, s, v)
+		if err != nil || ok {
+			return ok, err
+		}
+	}
+	return len(known) > 0, nil
 }
 
 // maxPostRedirect is the longest redirect URL of authorizePost. A longer URL can

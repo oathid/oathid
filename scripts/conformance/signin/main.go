@@ -11,6 +11,10 @@
 //     Flow API with the cookies of the browser and reads the code from Mailpit.
 //     Then it sends a redirect to the result of the flow, with the session
 //     cookie.
+//   - GET /step-up?flow=ID and POST /step-up do the same for a step_up flow.
+//     The authorize endpoint starts it for prompt=login and for a session that
+//     is older than max_age. The test identity confirms the session with an
+//     email code.
 //   - All other paths go to the public listener of oathid.
 //
 // The basic profile of the suite sends authorization requests without PKCE, but
@@ -126,11 +130,11 @@ func newHandler(upstream, mailpit, email string, addPKCE bool) (*handler, error)
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
-	case r.URL.Path == "/sign-in" && r.Method == http.MethodGet:
+	case uiPath(r.URL.Path) && r.Method == http.MethodGet:
 		h.page(w, r)
-	case r.URL.Path == "/sign-in" && r.Method == http.MethodPost:
+	case uiPath(r.URL.Path) && r.Method == http.MethodPost:
 		h.signIn(w, r)
-	case r.URL.Path == "/sign-in":
+	case uiPath(r.URL.Path):
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	default:
 		if h.addPKCE {
@@ -149,7 +153,7 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!DOCTYPE html>
 <body>
 <h1>Sign in to OathID</h1>
 <p>This page is the conformance test UI. It signs in the test identity with an email code.</p>
-<form method="post" action="/sign-in">
+<form method="post" action="{{.Action}}">
 <input type="hidden" name="flow" value="{{.Flow}}">
 <p>Email address: <span id="identifier">{{.Email}}</span></p>
 <button type="submit" id="sign-in">Sign in</button>
@@ -168,8 +172,12 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = pageTemplate.Execute(w, struct{ Flow, Email string }{flowID, h.email})
+	_ = pageTemplate.Execute(w, struct{ Flow, Email, Action string }{flowID, h.email, r.URL.Path})
 }
+
+// uiPath tells if path is a path of the UI: the sign-in page or the step-up page.
+// The two pages are the same.
+func uiPath(path string) bool { return path == "/sign-in" || path == "/step-up" }
 
 // flowResp holds the fields of a flow that the sign-in uses.
 type flowResp struct {
@@ -228,22 +236,27 @@ func (s *session) run(ctx context.Context, flowID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if f.step() != "identifier" {
-		return "", fmt.Errorf("the flow is at the step %q, not at the identifier step", f.step())
+	// A sign_in flow starts at the identifier step. A step_up flow starts at the
+	// step_up step, with the session of the browser.
+	var first map[string]any
+	switch f.step() {
+	case "identifier":
+		first = map[string]any{"step": "identifier", "values": map[string]any{"identifier": s.h.email, "method": "email_code"}}
+	case "step_up":
+		first = map[string]any{"step": "step_up", "values": map[string]any{"method": "email_code"}}
+	default:
+		return "", fmt.Errorf("the flow is at the step %q, not at the identifier step or the step_up step", f.step())
 	}
 	csrf := f.CSRFToken
 	known, err := s.h.messageIDs(ctx)
 	if err != nil {
 		return "", err
 	}
-	f, err = s.call(ctx, http.MethodPost, path+"/submit", csrf, map[string]any{
-		"step": "identifier", "values": map[string]any{"identifier": s.h.email, "method": "email_code"},
-	})
-	if err != nil {
+	if f, err = s.call(ctx, http.MethodPost, path+"/submit", csrf, first); err != nil {
 		return "", err
 	}
 	if f.step() != "code" {
-		return "", fmt.Errorf("after the identifier, the flow is at the step %q", f.step())
+		return "", fmt.Errorf("after the step %v, the flow is at the step %q", first["step"], f.step())
 	}
 	code, err := s.h.waitCode(ctx, known)
 	if err != nil {

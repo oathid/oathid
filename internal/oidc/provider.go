@@ -30,12 +30,16 @@ import (
 	"github.com/oathid/oathid/internal/tenant"
 )
 
-// FlowStarter starts a sign_in flow for the authorize endpoint. The flow module
-// implements it. StartConsentFlow starts the flow at the consent step, for a person
-// with a session.
+// FlowStarter starts the flows of the authorize endpoint. Without a session, it
+// starts a sign_in flow. StartConsentFlow starts the sign_in flow at the consent
+// step, for a person with a session. For a session that does not satisfy the
+// request, StartStepUpFlow starts a step_up flow. CanStepUp tells if the person of
+// a session can get an ACR value in a step_up flow. The flow module implements it.
 type FlowStarter interface {
 	StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, returnTo string, consent *flow.ConsentRequest) (string, error)
 	StartConsentFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, s *store.Session, returnTo string, consent flow.ConsentRequest) (string, error)
+	StartStepUpFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, s *store.Session, returnTo string) (string, error)
+	CanStepUp(ctx context.Context, t *store.Tenant, s *store.Session, acr string) (bool, error)
 }
 
 // Deps are the dependencies of the provider.

@@ -31,6 +31,7 @@ type sampleAPI struct {
 	issuer   string // The expected "iss" value.
 	audience string // The resource indicator of this API.
 	scope    string // The scope that the endpoint requires. Empty: no scope.
+	acr      string // The acr value that the endpoint requires (RFC 9470). Empty: no value.
 	jwksURL  string
 	client   *http.Client
 	now      func() time.Time
@@ -61,6 +62,7 @@ var (
 	errExpired   = errors.New("sample API: the token expired")
 	errTime      = errors.New("sample API: the time claims are not valid")
 	errScope     = errors.New("sample API: the token does not have the scope of the endpoint")
+	errACR       = errors.New("sample API: the token does not have the acr value of the endpoint")
 )
 
 // accessToken holds the claims of a valid access token.
@@ -68,6 +70,7 @@ type accessToken struct {
 	jwt.Claims
 	ClientID string `json:"client_id"`
 	Scope    string `json:"scope"`
+	ACR      string `json:"acr"`
 }
 
 func newSampleAPI(issuer, audience, jwksURL string, c *http.Client) *sampleAPI {
@@ -77,7 +80,9 @@ func newSampleAPI(issuer, audience, jwksURL string, c *http.Client) *sampleAPI {
 // ServeHTTP is the endpoint GET /orders of the API. A valid token gives 200 with
 // the subject, the client and the scope. Other requests get the WWW-Authenticate
 // header of RFC 6750, section 3. A token that is not valid gives 401. A token
-// without the scope of the endpoint gives 403.
+// without the scope of the endpoint gives 403. A token without the acr value of the
+// endpoint gives 401 with the error code insufficient_user_authentication and the
+// necessary acr value (RFC 9470, section 3).
 func (a *sampleAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	scheme, raw, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !strings.EqualFold(scheme, "Bearer") {
@@ -92,6 +97,11 @@ func (a *sampleAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errScope):
 		w.Header().Set("WWW-Authenticate", `Bearer realm="orders", error="insufficient_scope", scope="`+a.scope+`"`)
 		w.WriteHeader(http.StatusForbidden)
+		return
+	case errors.Is(err, errACR):
+		w.Header().Set("WWW-Authenticate", `Bearer realm="orders", error="insufficient_user_authentication", `+
+			`error_description="A different authentication level is required", acr_values="`+a.acr+`"`)
+		w.WriteHeader(http.StatusUnauthorized)
 		return
 	case err != nil:
 		// RFC 9068, section 4: the error code is invalid_token.
@@ -155,6 +165,10 @@ func (a *sampleAPI) validate(ctx context.Context, raw string) (*accessToken, err
 	// RFC 9068, section 2.2.3: scope is a space-delimited list.
 	if a.scope != "" && !slices.Contains(strings.Fields(claims.Scope), a.scope) {
 		return nil, errScope
+	}
+	// RFC 9470, section 3: the API compares the acr claim with its requirement.
+	if a.acr != "" && claims.ACR != a.acr {
+		return nil, errACR
 	}
 	return &claims, nil
 }

@@ -77,6 +77,7 @@ const (
 	typeRegistration = "registration"
 	typeVerification = "verification"
 	typeSettings     = "settings"
+	typeStepUp       = "step_up"
 
 	modeBrowser = "browser"
 	modeNative  = "native"
@@ -228,6 +229,7 @@ func (e *Engine) StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *s
 	rt := returnTo
 	d := &flowData{Def: def.Definition, Authorize: true, Locale: localeOf(r, t, i18n.Hints{UILocales: uiLocalesOf(returnTo)}),
 		Consent: consent}
+	d.setACRValues(acrOf(returnTo))
 	f, _, err := e.create(w, r, t, c, typeSignIn, modeBrowser, &rt, d)
 	if err != nil {
 		return "", err
@@ -248,6 +250,8 @@ type startRequest struct {
 	Nonce               string  `json:"nonce"`
 	RedirectURI         string  `json:"redirect_uri"`
 	Locale              string  `json:"locale"`
+	ACRValues           string  `json:"acr_values"`
+	MaxAge              *int64  `json:"max_age"`
 }
 
 // pkceChallenge is the syntax of a S256 code challenge (RFC 7636).
@@ -288,8 +292,15 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/locale", Code: "invalid", Detail: "use a BCP 47 tag of 35 characters or fewer"}))
 		return
 	}
-	if len(req.State) > 1024 || len(req.Nonce) > 1024 || len(req.Scope) > 1024 || len(req.RedirectURI) > 2048 {
+	if len(req.State) > 1024 || len(req.Nonce) > 1024 || len(req.Scope) > 1024 || len(req.RedirectURI) > 2048 ||
+		len(req.ACRValues) > 1024 {
 		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "a value is too long"))
+		return
+	}
+	// A step_up flow always gets a new factor. Thus a new authentication satisfies
+	// each max_age value, and the flow keeps no max_age value.
+	if req.MaxAge != nil && *req.MaxAge < 0 {
+		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/max_age", Code: "invalid", Detail: "use 0 or more seconds"}))
 		return
 	}
 	q := e.d.Store.Q()
@@ -312,6 +323,9 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := &flowData{Def: def.Definition, Locale: localeOf(r, t, i18n.Hints{Requested: req.Locale})}
+	if req.Type == typeSignIn || req.Type == typeStepUp {
+		d.setACRValues(session.KnownACR(strings.Fields(req.ACRValues)))
+	}
 	kind := flowKinds[req.Type]
 	if kind.session {
 		// Only a first-party client can start a flow of the current session, in
@@ -357,9 +371,9 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// In native mode, a flow of the current session gives no authorization code,
-	// thus it needs no PKCE values.
-	if req.Mode == modeNative && !kind.session {
+	// In native mode, a flow of the current session does not use the PKCE values,
+	// unless it gives an authorization code (flowKind.code).
+	if req.Mode == modeNative && (!kind.session || kind.code) {
 		if req.CodeChallengeMethod == "" {
 			req.CodeChallengeMethod = "S256"
 		}
@@ -458,6 +472,11 @@ func (e *Engine) create(w http.ResponseWriter, r *http.Request, t *store.Tenant,
 	}
 	if k := flowKinds[typ]; k.prepare != nil && d.start == "" {
 		k.prepare(ctx, e, t, d)
+	}
+	if k := flowKinds[typ]; k.start != nil {
+		if err := k.start(ctx, e, t, f, d); err != nil {
+			return nil, "", err
+		}
 	}
 	data, err := json.Marshal(d)
 	if err != nil {

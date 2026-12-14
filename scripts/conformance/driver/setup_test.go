@@ -80,6 +80,7 @@ func TestSetup(t *testing.T) {
 		`"client":{"client_id":"cli_conformance_1","client_secret":"cs_cli_conformance_1"}`,
 		`"client2":{"client_id":"cli_conformance_2","client_secret":"cs_cli_conformance_2"}`,
 		`"match":"https://oathid.test/sign-in*"`,
+		`"match":"https://oathid.test/step-up*"`,
 		`"oidcc-ensure-registered-redirect-uri"`,
 	} {
 		if !strings.Contains(text, want) {
