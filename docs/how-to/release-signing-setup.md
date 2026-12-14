@@ -40,9 +40,9 @@ With the two secrets, the workflow does these steps:
 Without `deploy/cosign.pub`, the release has no public key. Then the workflow shows a
 warning, and step 4 uses the public key of the private key.
 
-If GoReleaser, the prerelease step, step 3 or step 4 stops the job, the workflow
-makes the release a draft again. Thus a release that does not pass all its steps is
-not public. Find the cause in the log of the job:
+After the push, a step can stop the job, or a person can cancel the job. Then the
+workflow makes the release a draft again. Thus a release that does not pass all its
+steps is not public. Find the cause in the log of the job:
 
 - If GoReleaser stopped the job, the draft can lack files or signatures. Do not
   publish it. The tag exists, thus a new run does not make the release again. The
@@ -51,10 +51,16 @@ not public. Find the cause in the log of the job:
 - Step 3, step 4 or the prerelease step can stop the job for a cause outside the
   release files, for example a network error. Then examine the draft files with the
   procedure in [Examine the signatures of a release](verify-signatures.md). If they
-  pass, publish the release again. For a 0.x release, also mark it as a prerelease:
+  pass, publish the release again:
 
   ```bash
-  gh release edit vX.Y.Z --draft=false --prerelease --repo oathid/oathid
+  gh release edit vX.Y.Z --draft=false --repo oathid/oathid
+  ```
+
+  For a 0.x release, also mark it as a prerelease:
+
+  ```bash
+  gh release edit v0.Y.Z --prerelease --repo oathid/oathid
   ```
 
 The signatures do not go into the public transparency log of Sigstore

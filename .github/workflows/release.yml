@@ -151,8 +151,8 @@ jobs:
       # credentials: the repository must be public.
       #   - The tag of the version exists, contains the commit of this run, and
       #     has a published release (a prerelease for 0.x). Then the run ends
-      #     with success, without a new release. The draft fallback at the end
-      #     of the job makes an incomplete release a draft.
+      #     with success, without a new release. After a failure or a
+      #     cancellation, the last step of the job makes the release a draft.
       #   - The tag exists in a different condition: an error.
       #   - main moved after the commit of this run, and the new tip contains
       #     that commit: the run ends with success and without a tag. A newer
@@ -344,12 +344,12 @@ jobs:
             key="$release/cosign.pub"
           fi
           scripts/release/verify-signatures.sh "$key" "$release"
-      # A release that does not pass all its steps must not stay public. If
-      # GoReleaser stopped before it made the release, there is no release.
+      # A release that does not pass all its steps must not stay public. After
+      # the push, a failure or a cancellation of the job makes the release a
+      # draft. If GoReleaser stopped before it made the release, there is no
+      # release.
       - name: Make the release a draft if a step after the push fails
-        if: >-
-          failure() && (steps.goreleaser.outcome == 'failure' || steps.prerelease.outcome == 'failure' ||
-          steps.attach.outcome == 'failure' || steps.examine.outcome == 'failure')
+        if: (failure() || cancelled()) && steps.push.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
