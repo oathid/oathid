@@ -31,7 +31,8 @@ To monitor the server, see the [observability guide](docs/how-to/observability.m
 ## Verify a release
 
 A signed release has cosign signatures for the image, the archives and
-`checksums.txt`. To examine them offline, for example at an air-gapped site, follow
+`checksums.txt`. The public key is [`deploy/cosign.pub`](deploy/cosign.pub). To examine
+the signatures offline, for example at an air-gapped site, follow
 [Examine the signatures of a release](docs/how-to/verify-signatures.md).
 
 ## Contribute

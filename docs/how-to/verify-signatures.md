@@ -17,8 +17,11 @@ Each signed release has these signatures:
 
 The project signs with a key pair, and does not put the signatures in the public
 transparency log of Sigstore. Thus each cosign command in this guide has
-`--insecure-ignore-tlog=true`. Only the public key `cosign.pub` is necessary. Access to
-the internet is not necessary.
+`--insecure-ignore-tlog=true`. Only the public key is necessary. Access to the internet
+is not necessary.
+
+The public key is the file `deploy/cosign.pub` of the repository. Each signed release
+has a copy of it, the asset `cosign.pub`.
 
 The release notes tell if a release has signatures. A release without signatures has
 the text "This release has no cosign signatures." at the end of its release notes.
@@ -56,10 +59,11 @@ Do this step on the connected computer.
    The folder has the archives, the SBOM files, `checksums.txt`, the `.sig` files and
    `cosign.pub`.
 
-2. Get the public key from the repository, at the tag of the release:
+2. Get the public key `deploy/cosign.pub` from the repository, at the tag of the
+   release:
 
    ```bash
-   gh api "repos/oathid/oathid/contents/cosign.pub?ref=v$VERSION" \
+   gh api "repos/oathid/oathid/contents/deploy/cosign.pub?ref=v$VERSION" \
      -H "Accept: application/vnd.github.raw" > cosign.pub.repository
    ```
 
@@ -72,8 +76,26 @@ Do this step on the connected computer.
    If `cmp` shows a difference, stop. Do not use this release. Report the problem as
    [SECURITY.md](../../SECURITY.md) tells.
 
-Keep a trusted copy of `cosign.pub` at the site. Compare the key of each new release
-with this copy. The key changes only when the project replaces it.
+4. Compare the fingerprint of the public key with the fingerprint of the trusted copy
+   of your site:
+
+   ```bash
+   openssl pkey -pubin -in "oathid-$VERSION/cosign.pub" -outform DER | sha256sum
+   openssl pkey -pubin -in /path/to/trusted/cosign.pub -outform DER | sha256sum
+   ```
+
+   On macOS, use `shasum -a 256` in place of `sha256sum`. The fingerprint compares
+   the keys, not the text of the files. Thus different line ends do not change it.
+
+   If the two fingerprints are not the same, stop. Do not use this release. Speak to
+   the maintainers: possibly the project replaced the key pair.
+
+The two copies of step 3 come from the same repository. Thus step 3 finds only an
+error in the release. Step 4 gives the trust. Make the trusted copy one time. Get the
+SHA-256 fingerprint of the key from the maintainers, through a channel that is not
+GitHub. If it is the same as the fingerprint of the downloaded `cosign.pub`, keep this
+file as the trusted copy. The key changes only when the project replaces the key
+pair.
 
 ## 2. Copy the image and its signatures
 
