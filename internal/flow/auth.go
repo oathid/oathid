@@ -176,6 +176,11 @@ func defaultResult(o *op) (any, error) {
 // complete sets the result of the flow and writes the audit event and the
 // oathid.flow.completed event.
 func (o *op) complete() error {
+	// A flow of the authorize endpoint for a client without the first-party flag
+	// shows the consent step before it completes.
+	if asked, err := o.askConsent(); asked || err != nil {
+		return err
+	}
 	f, d := o.f, o.d
 	resultOf := defaultResult
 	if k, ok := flowKinds[f.Type]; ok && k.result != nil {

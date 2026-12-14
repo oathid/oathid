@@ -213,7 +213,7 @@ func TestStartAuthorizeFlowUILocales(t *testing.T) {
 		req := httptest.NewRequest("GET", "/oauth2/authorize?client_id=cli_app", nil)
 		req.Header.Set("Accept-Language", "de")
 		returnTo := "http://localhost:8000/oauth2/authorize?client_id=cli_app&state=s&ui_locales=" + strings.ReplaceAll(tc.uiLocales, " ", "+")
-		flowID, err := h.eng.StartAuthorizeFlow(rec, req, h.ten, c, returnTo)
+		flowID, err := h.eng.StartAuthorizeFlow(rec, req, h.ten, c, returnTo, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

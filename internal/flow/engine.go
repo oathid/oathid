@@ -164,12 +164,19 @@ type flowData struct {
 	// master key.
 	TOTPEnroll []byte `json:"totp_enroll,omitempty"`
 
+	// Consent is the consent request of a flow of the authorize endpoint for a
+	// client without the first-party flag.
+	Consent *ConsentRequest `json:"consent,omitempty"`
+
 	// The data of the view functions. The flow does not store them.
 	settings *settingsView
 	totpView *totpView
 	// newCodes are the recovery codes that the submit made. Only the response of
 	// that submit shows them: the flow never stores them.
 	newCodes []string
+	// start is the first step of a new flow, if it is not the first step of the
+	// flow type. The flow does not store it.
+	start string
 }
 
 func (d *flowData) has(method string) bool {
@@ -206,8 +213,9 @@ func (e *Engine) Routes(r chi.Router) {
 
 // StartAuthorizeFlow starts a browser sign_in flow for the authorize endpoint. It sets
 // the flow cookie on w. At the end of the flow, the result is a redirect to
-// returnTo. It returns the flow ID.
-func (e *Engine) StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, returnTo string) (string, error) {
+// returnTo. consent is the consent request for a client without the first-party
+// flag, else nil. It returns the flow ID.
+func (e *Engine) StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, returnTo string, consent *ConsentRequest) (string, error) {
 	ctx := r.Context()
 	def, err := e.d.Store.Q().GetFlowDefinition(ctx, t.ID, typeSignIn)
 	if err != nil {
@@ -217,7 +225,8 @@ func (e *Engine) StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *s
 		return "", httpx.E(httpx.ErrFlowDisabled, "")
 	}
 	rt := returnTo
-	d := &flowData{Def: def.Definition, Authorize: true, Locale: localeOf(r, t, i18n.Hints{UILocales: uiLocalesOf(returnTo)})}
+	d := &flowData{Def: def.Definition, Authorize: true, Locale: localeOf(r, t, i18n.Hints{UILocales: uiLocalesOf(returnTo)}),
+		Consent: consent}
 	f, _, err := e.create(w, r, t, c, typeSignIn, modeBrowser, &rt, d)
 	if err != nil {
 		return "", err
@@ -429,6 +438,9 @@ func (e *Engine) create(w http.ResponseWriter, r *http.Request, t *store.Tenant,
 	if k := flowKinds[typ]; k.firstStep != "" {
 		step = k.firstStep
 	}
+	if d.start != "" {
+		step = d.start
+	}
 	f := &store.Flow{
 		TenantID: t.ID, ID: id.New(id.Flow), Type: typ, Mode: mode, State: stateActive, ClientID: c.ID,
 		Step: &step, ReturnTo: returnTo, ExpiresAt: now.Add(t.Settings.FlowTTL()),
@@ -443,7 +455,7 @@ func (e *Engine) create(w http.ResponseWriter, r *http.Request, t *store.Tenant,
 		flowToken = id.Secret(32)
 		f.FlowTokenHash = id.Hash(flowToken)
 	}
-	if k := flowKinds[typ]; k.prepare != nil {
+	if k := flowKinds[typ]; k.prepare != nil && d.start == "" {
 		k.prepare(ctx, e, t, d)
 	}
 	data, err := json.Marshal(d)

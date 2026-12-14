@@ -119,14 +119,15 @@ func (q *Q) DeleteTenant(ctx context.Context, id string) error {
 // ---- Clients
 
 const clientCols = `tenant_id, id, name, first_party, redirect_uris, post_logout_redirect_uris, allowed_origins,
-	grant_types, scopes, token_endpoint_auth_method, secret_hash, jwks, id_token_alg, theme_id, version, created_at, updated_at`
+	grant_types, scopes, token_endpoint_auth_method, secret_hash, jwks, id_token_alg, theme_id, version, created_at, updated_at,
+	consent_policy_version`
 
 func scanClient(row pgx.Row) (*Client, error) {
 	var c Client
 	var jwks []byte
 	if err := row.Scan(&c.TenantID, &c.ID, &c.Name, &c.FirstParty, &c.RedirectURIs, &c.PostLogoutRedirectURIs,
 		&c.AllowedOrigins, &c.GrantTypes, &c.Scopes, &c.TokenEndpointAuthMethod, &c.SecretHash, &jwks,
-		&c.IDTokenAlg, &c.ThemeID, &c.Version, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		&c.IDTokenAlg, &c.ThemeID, &c.Version, &c.CreatedAt, &c.UpdatedAt, &c.ConsentPolicyVersion); err != nil {
 		return nil, mapErr(err)
 	}
 	if len(jwks) > 0 && string(jwks) != "null" {
@@ -142,6 +143,14 @@ func nullJSON(v json.RawMessage) any {
 	return []byte(v)
 }
 
+// policyVersionOr returns v, or the default consent policy version if v is empty.
+func policyVersionOr(v string) string {
+	if v == "" {
+		return DefaultConsentPolicyVersion
+	}
+	return v
+}
+
 func nz(v []string) []string {
 	if v == nil {
 		return []string{}
@@ -155,10 +164,11 @@ func (q *Q) CreateClient(ctx context.Context, c *Client) error {
 		c.IDTokenAlg = "RS256"
 	}
 	row := q.db.QueryRow(ctx, `INSERT INTO clients (tenant_id, id, name, first_party, redirect_uris, post_logout_redirect_uris,
-		allowed_origins, grant_types, scopes, token_endpoint_auth_method, secret_hash, jwks, id_token_alg, theme_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING `+clientCols,
+		allowed_origins, grant_types, scopes, token_endpoint_auth_method, secret_hash, jwks, id_token_alg, theme_id,
+		consent_policy_version) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING `+clientCols,
 		c.TenantID, c.ID, c.Name, c.FirstParty, nz(c.RedirectURIs), nz(c.PostLogoutRedirectURIs), nz(c.AllowedOrigins),
-		nz(c.GrantTypes), nz(c.Scopes), c.TokenEndpointAuthMethod, c.SecretHash, nullJSON(c.JWKS), c.IDTokenAlg, c.ThemeID)
+		nz(c.GrantTypes), nz(c.Scopes), c.TokenEndpointAuthMethod, c.SecretHash, nullJSON(c.JWKS), c.IDTokenAlg, c.ThemeID,
+		policyVersionOr(c.ConsentPolicyVersion))
 	got, err := scanClient(row)
 	if err != nil {
 		return err
@@ -205,11 +215,11 @@ func (q *Q) ListClients(ctx context.Context, tenantID string, p Page) ([]*Client
 func (q *Q) UpdateClient(ctx context.Context, c *Client, expectedVersion int) error {
 	row := q.db.QueryRow(ctx, `UPDATE clients SET name=$3, first_party=$4, redirect_uris=$5, post_logout_redirect_uris=$6,
 		allowed_origins=$7, grant_types=$8, scopes=$9, token_endpoint_auth_method=$10, secret_hash=$11, jwks=$12,
-		id_token_alg=$13, theme_id=$14, version = version + 1, updated_at = now()
+		id_token_alg=$13, theme_id=$14, consent_policy_version=$16, version = version + 1, updated_at = now()
 		WHERE tenant_id = $1 AND id = $2 AND ($15 = 0 OR version = $15) RETURNING `+clientCols,
 		c.TenantID, c.ID, c.Name, c.FirstParty, nz(c.RedirectURIs), nz(c.PostLogoutRedirectURIs), nz(c.AllowedOrigins),
 		nz(c.GrantTypes), nz(c.Scopes), c.TokenEndpointAuthMethod, c.SecretHash, nullJSON(c.JWKS), c.IDTokenAlg, c.ThemeID,
-		expectedVersion)
+		expectedVersion, policyVersionOr(c.ConsentPolicyVersion))
 	got, err := scanClient(row)
 	if err == ErrNotFound {
 		if _, err2 := q.GetClient(ctx, c.TenantID, c.ID); err2 == nil {

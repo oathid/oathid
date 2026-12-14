@@ -120,10 +120,17 @@ type Client struct {
 	JWKS                    json.RawMessage
 	IDTokenAlg              string
 	ThemeID                 *string
-	Version                 int
-	CreatedAt               time.Time
-	UpdatedAt               time.Time
+	// ConsentPolicyVersion is the version of the consent policy text of the client.
+	// A consent applies only to this version.
+	ConsentPolicyVersion string
+	Version              int
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
 }
+
+// DefaultConsentPolicyVersion is the consent policy version of a client that does not
+// set one.
+const DefaultConsentPolicyVersion = "1"
 
 // Public tells if the client is a public client.
 func (c *Client) Public() bool { return c.TokenEndpointAuthMethod == "none" }
