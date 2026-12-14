@@ -86,6 +86,7 @@ func TestAccessTokenRFC9068(t *testing.T) {
 	var refreshToken string
 	var first map[string]any
 	t.Run("authorization_code", func(t *testing.T) {
+		e := e.with(t)
 		from := time.Now()
 		tok := e.signIn("ada@example.com")
 		to := time.Now()
@@ -127,6 +128,7 @@ func TestAccessTokenRFC9068(t *testing.T) {
 		if refreshToken == "" || first == nil {
 			t.Skip("the authorization_code case failed")
 		}
+		e := e.with(t)
 		from := time.Now()
 		st, tok := e.refresh(refreshToken)
 		to := time.Now()
@@ -148,6 +150,7 @@ func TestAccessTokenRFC9068(t *testing.T) {
 	})
 
 	t.Run("client_credentials", func(t *testing.T) {
+		e := e.with(t)
 		clientID, secret := e.serviceClient(t)
 		for i := range 2 {
 			from := time.Now()
@@ -336,6 +339,14 @@ func jsonText(v any) string {
 	return string(b)
 }
 
+// with returns a copy of e that reports to t. A subtest must use it: a Fatal call
+// on the test of a parent from a subtest stops the test binary.
+func (e *e2e) with(t *testing.T) *e2e {
+	c := *e
+	c.t = t
+	return &c
+}
+
 // session reads the session of a "sid" claim from the store.
 func (e *e2e) session(t *testing.T, sid any) *store.Session {
 	t.Helper()
@@ -355,7 +366,7 @@ func (e *e2e) serviceClient(t *testing.T) (string, string) {
 		ID     string `json:"id"`
 		Secret string `json:"client_secret"`
 	}
-	st := e.jsonDo("POST", e.adm.URL+"/admin/v1/tenants/"+e.tn.ID+"/clients", map[string]any{
+	st := e.with(t).jsonDo("POST", e.adm.URL+"/admin/v1/tenants/"+e.tn.ID+"/clients", map[string]any{
 		"name": "Orders worker", "grant_types": []string{"client_credentials"},
 		"scopes": []string{"orders:read", "orders:write"}, "token_endpoint_auth_method": "client_secret_basic",
 	}, map[string]string{"Authorization": "Bearer " + devKey}, &c)
