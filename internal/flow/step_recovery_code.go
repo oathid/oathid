@@ -31,15 +31,7 @@ func handleRecoveryCode(o *op, values map[string]json.RawMessage) error {
 			return invalidValue("action")
 		}
 		if a == "back" {
-			m, err := o.loadMethods()
-			if err != nil {
-				return err
-			}
-			choice := flowKinds[o.f.Type].choiceStep
-			if choice == "" {
-				choice = stepSecondFactor
-			}
-			return o.enterChoice(choice, m)
+			return o.toChoice()
 		}
 	}
 	code, ok := str(values, "recovery_code")

@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -143,19 +144,7 @@ func (e *Engine) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx = audit.WithActor(ctx, audit.Actor{Type: audit.ActorIdentity, ID: cur.IdentityID, IP: httpx.ClientIP(r)})
 	err = e.d.Store.Tx(ctx, func(q *store.Q) error {
-		// The row lock makes a second request for the same session wait, and then
-		// see the revoked session (404).
-		s, err := q.GetSessionForUpdate(ctx, t.ID, sid)
-		if errors.Is(err, store.ErrNotFound) {
-			return httpx.E(httpx.ErrNotFound, "")
-		}
-		if err != nil {
-			return err
-		}
-		if s.IdentityID != cur.IdentityID || !s.Active(time.Now()) {
-			return httpx.E(httpx.ErrNotFound, "")
-		}
-		return e.d.Sessions.Revoke(ctx, q, t.ID, s, session.CauseSignOut, nil)
+		return e.revokeOwnSession(ctx, q, t, cur.IdentityID, sid, time.Now())
 	})
 	if err != nil {
 		httpx.WriteProblem(w, r, err)
@@ -166,4 +155,26 @@ func (e *Engine) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// revokeOwnSession revokes the active session sid of the identity, with all its
+// refresh tokens, as a sign-out. The session gets the audit event session.revoked and
+// the event oathid.session.revoked with the cause sign_out. The actor of ctx is
+// the actor of the audit event. A session of a different identity, an unknown
+// session and a session that is not active give the problem not_found. Call it in a
+// transaction.
+func (e *Engine) revokeOwnSession(ctx context.Context, q *store.Q, t *store.Tenant, identityID, sid string, now time.Time) error {
+	// The row lock makes a second request for the same session wait, and then see
+	// the revoked session (404).
+	s, err := q.GetSessionForUpdate(ctx, t.ID, sid)
+	if errors.Is(err, store.ErrNotFound) {
+		return httpx.E(httpx.ErrNotFound, "")
+	}
+	if err != nil {
+		return err
+	}
+	if s.IdentityID != identityID || !s.Active(now) {
+		return httpx.E(httpx.ErrNotFound, "")
+	}
+	return e.d.Sessions.Revoke(ctx, q, t.ID, s, session.CauseSignOut, nil)
 }

@@ -85,15 +85,15 @@ func settingsResult(o *op) (any, error) {
 }
 
 // settingsSatisfied is the rule of the step_up step of the settings flow. If the
-// identity has a second factor, the email code alone is not sufficient: the person
-// must use a different method. Thus a person with access to the email account only
-// cannot change the second factors.
+// identity has a second factor, the email code and the password are not sufficient,
+// also together: the person must use a different method. Thus a person with access
+// to the email account or with the password only cannot change the second factors.
 func settingsSatisfied(o *op, m *identityMethods) bool {
 	if !m.mfa() {
 		return o.d.Auth.authenticated()
 	}
 	for _, f := range o.d.Auth.Factors {
-		if f.Method != methodEmailCode {
+		if f.Method != methodEmailCode && f.Method != methodPassword {
 			return true
 		}
 	}

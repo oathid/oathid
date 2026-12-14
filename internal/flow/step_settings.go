@@ -382,6 +382,11 @@ func (o *op) removeCredential(credentialID string) error {
 	if err := o.credentialChanged(false, target); err != nil {
 		return err
 	}
+	if target.Type == store.CredentialPassword {
+		if err := o.passwordChanged(passwordRemoved); err != nil {
+			return err
+		}
+	}
 	// Without a second factor, MFA is off: the recovery codes go too.
 	secondFactors := 0
 	for _, c := range creds {

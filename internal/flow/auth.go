@@ -64,8 +64,25 @@ func (a *authState) did(method string) bool {
 	return false
 }
 
+// multiFactor tells if the factors are two factors: two different methods, but not
+// only a password and an email code. NIST SP 800-63B-4 does not accept email as an
+// out-of-band authenticator. Thus a password and an email code together are one
+// factor level: AAL1, without "mfa" (record 0032).
+func (a *authState) multiFactor() bool {
+	methods := a.methods()
+	if len(methods) < 2 {
+		return false
+	}
+	for _, m := range methods {
+		if m != methodPassword && m != methodEmailCode {
+			return true
+		}
+	}
+	return false
+}
+
 // amr returns the AMR values of the factors, each value one time, in the sequence of
-// the factors. Two factors of different methods add "mfa".
+// the factors. Two factors (multiFactor) add "mfa".
 func (a *authState) amr() []string {
 	var out []string
 	for _, f := range a.Factors {
@@ -73,16 +90,16 @@ func (a *authState) amr() []string {
 			out = appendNew(out, v)
 		}
 	}
-	if len(a.methods()) >= 2 {
+	if a.multiFactor() {
 		out = appendNew(out, "mfa")
 	}
 	return out
 }
 
 // acr returns the ACR value that the factors give: AAL2 for a passkey or a security
-// key with user verification, or for two factors of different methods, else AAL1.
+// key with user verification, or for two factors (multiFactor), else AAL1.
 func (a *authState) acr() string {
-	if len(a.methods()) >= 2 {
+	if a.multiFactor() {
 		return session.AAL2
 	}
 	for _, f := range a.Factors {
