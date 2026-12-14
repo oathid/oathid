@@ -273,6 +273,20 @@ func ContractSamples() ([]ContractSample, error) {
 		}}
 	}
 	recoveryMethods := func(d *flowData) { d.Def.Methods = []string{methodEmailCode, methodRecoveryCode} }
+	withPassword := func(d *flowData) {
+		d.Def.Methods = []string{methodPasskey, methodEmailCode, methodPassword}
+		d.PasskeyGetOptions = opts.get
+	}
+	registrationWithPassword := func(d *flowData) {
+		d.Def.Methods = []string{methodEmailCode, methodPassword}
+		d.IdentityID = ""
+	}
+	settingsWithPassword := func(d *flowData) {
+		settings(d)
+		pw := &store.Credential{ID: "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XN", Type: store.CredentialPassword, CreatedAt: sampleCreated.AddDate(0, 0, -10)}
+		d.settings.creds = append([]*store.Credential{pw}, d.settings.creds...)
+		d.settings.password = true
+	}
 	codeResult := map[string]any{"type": "authorization_code", "code": "Y29kZS1zYW1wbGUtMDAx", "state": "af0ifjsldkj"}
 
 	specs := []sampleSpec{
@@ -389,6 +403,36 @@ func ContractSamples() ([]ContractSample, error) {
 			result: map[string]any{"type": "signed_out", "redirect_to": "http://localhost:3000/signed-out"}},
 		{id: "logout.browser.cancelled", desc: "A cancelled sign-out: the result redirect with redirect_to null. The session stays.",
 			typ: typeLogout, mode: modeBrowser, state: stateCompleted, result: map[string]any{"type": "redirect", "redirect_to": nil}},
+
+		// passwords
+		{id: "sign_in.native.identifier.password", desc: "The identifier step of a tenant with passwords: the password button after the email code.",
+			typ: typeSignIn, mode: modeNative, step: stepIdentifier, start: true, data: withPassword},
+		{id: "sign_in.native.password", desc: "The password step: the identifier as a hidden input for password managers, and the password.",
+			typ: typeSignIn, mode: modeNative, step: stepPassword},
+		{id: "sign_in.native.password.invalid", desc: "An incorrect password: status 400 with the flow and a step message. An unknown identifier gets the same response.",
+			typ: typeSignIn, mode: modeNative, step: stepPassword, status: http.StatusBadRequest,
+			fb: &feedback{step: []message{msgPasswordInvalid}}},
+		{id: "sign_in.native.password_create", desc: "The new password of a registration in the sign_in flow, after the code. The input has the length hint.",
+			typ: typeSignIn, mode: modeNative, step: stepPasswordCreate, data: registrationWithPassword},
+		{id: "sign_in.native.password_create.length", desc: "A new password with a length out of the range: the message on the node password, with min and max in its context.",
+			typ: typeSignIn, mode: modeNative, step: stepPasswordCreate, data: registrationWithPassword, status: http.StatusBadRequest,
+			fb: &feedback{nodes: map[string][]message{"password": {msgPasswordLength(store.DefaultPasswordMinLength)}}}},
+		{id: "sign_in.native.password_create.breached", desc: "A new password from the list of breached passwords: the message on the node password.",
+			typ: typeSignIn, mode: modeNative, step: stepPasswordCreate, data: registrationWithPassword, status: http.StatusBadRequest,
+			fb: &feedback{nodes: map[string][]message{"password": {msgPasswordBreached}}}},
+		{id: "registration.native.identifier.password", desc: "The start response of a registration with passwords: the button that registers with a password.",
+			typ: typeRegistration, mode: modeNative, step: stepIdentifier, start: true, data: registrationWithPassword},
+		{id: "registration.native.password_create", desc: "The new password of a registration, after the code to the new address.",
+			typ: typeRegistration, mode: modeNative, step: stepPasswordCreate, data: registrationWithPassword},
+		{id: "recovery.native.password_create", desc: "The password reset of a recovery, with the skip button.",
+			typ: typeRecovery, mode: modeNative, step: stepPasswordCreate, data: recoveryMethods},
+		{id: "settings.native.settings.password", desc: "The settings step of a tenant with passwords: the password group with the change and remove buttons.",
+			typ: typeSettings, mode: modeNative, step: stepSettings, data: settingsWithPassword},
+		{id: "settings.native.password_create", desc: "A new password after set_password or change_password, with the cancel button.",
+			typ: typeSettings, mode: modeNative, step: stepPasswordCreate},
+		{id: "settings.native.settings.password_saved", desc: "The settings step after a new password: the success message.",
+			typ: typeSettings, mode: modeNative, step: stepSettings, data: settingsWithPassword,
+			fb: &feedback{step: []message{msgPasswordSaved}}},
 	}
 	out := make([]ContractSample, 0, len(specs))
 	for _, s := range specs {

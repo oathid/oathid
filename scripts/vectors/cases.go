@@ -1,9 +1,7 @@
 package main
 
 import (
-	"fmt"
 	"slices"
-	"strconv"
 
 	"github.com/oathid/oathid/internal/flow"
 )
@@ -83,11 +81,8 @@ type contractCase struct {
 
 // The values of the contract cases.
 const (
-	contractIssuer    = "http://localhost:8000"
-	contractFlowID    = "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC"
-	contractEmail     = "ada@example.com"
-	contractMinLength = 15
-	contractMaxLength = 128
+	contractIssuer = "http://localhost:8000"
+	contractFlowID = "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC"
 )
 
 // label returns a label, and a context if ctx is not nil.
@@ -113,17 +108,6 @@ func redirectNode(id, provider, name string) map[string]any {
 	}
 }
 
-// hiddenIdentifier is the hidden input identifier of the steps password and
-// password_create. It lets a password manager keep the identifier and the password
-// as a pair.
-func hiddenIdentifier() map[string]any {
-	return map[string]any{
-		"type": "input", "name": "identifier", "input_type": "hidden", "required": false, "value": contractEmail,
-		"label": label("field.identifier", "Email address", nil), "attributes": map[string]any{"autocomplete": "username"},
-		"messages": []any{},
-	}
-}
-
 var contractCases = []contractCase{
 	{id: "sign_in.browser.identifier.connections", desc: "A browser sign-in with the method password and two connections: the password button, and a redirect node for each connection with its start URL.",
 		base: "sign_in.browser.identifier", ops: []patch{
@@ -131,40 +115,6 @@ var contractCases = []contractCase{
 			{"add", "/step/nodes/4", redirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XN", "google", "Google")},
 			{"add", "/step/nodes/5", redirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XP", "saml", "Example Corp")},
 		}},
-	{id: "sign_in.native.password", desc: "The password step: the hidden input identifier for the password manager, the password, and the buttons submit and back.",
-		base: "sign_in.native.code", ops: []patch{{"replace", "/step", map[string]any{
-			"name": "password",
-			"nodes": []any{
-				hiddenIdentifier(),
-				map[string]any{
-					"type": "input", "name": "password", "input_type": "password", "required": true,
-					"label": label("field.password", "Password", nil), "attributes": map[string]any{"autocomplete": "current-password"},
-					"messages": []any{},
-				},
-				button("action", "submit", "button.sign_in", "Sign in"),
-				button("action", "back", "button.use_other_method", "Use a different method"),
-			},
-			"messages": []any{},
-		}}}},
-	{id: "registration.native.password_create", desc: "A new password after the code of a registration: the hidden input identifier, and the password with the length limits and the hint.",
-		base: "registration.native.code", ops: []patch{{"replace", "/step", map[string]any{
-			"name": "password_create",
-			"nodes": []any{
-				hiddenIdentifier(),
-				map[string]any{
-					"type": "input", "name": "password", "input_type": "password", "required": true,
-					"label": label("field.new_password", "New password", nil),
-					"hint": label("hint.password_length", fmt.Sprintf("Use %d to %d characters.", contractMinLength, contractMaxLength),
-						map[string]any{"min": contractMinLength, "max": contractMaxLength}),
-					"attributes": map[string]any{
-						"autocomplete": "new-password", "minlength": strconv.Itoa(contractMinLength), "maxlength": strconv.Itoa(contractMaxLength),
-					},
-					"messages": []any{},
-				},
-				button("action", "submit", "button.continue", "Continue"),
-			},
-			"messages": []any{},
-		}}}},
 }
 
 // errorRule is the typed error of a problem code.

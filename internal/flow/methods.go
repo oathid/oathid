@@ -178,7 +178,10 @@ func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error)
 	if len(m.totp) > 0 && !o.d.Auth.did(methodTOTP) {
 		offer = append(offer, methodTOTP)
 	}
-	if m.email && emailOK && !o.d.Auth.did(methodEmailCode) {
+	// After a password, an identity with a second factor must use that factor: a
+	// password and an email code are not sufficient. Else a person with the password
+	// and the email account does not need the second factor.
+	if m.email && emailOK && !o.d.Auth.did(methodEmailCode) && !(m.mfa() && o.d.Auth.did(methodPassword)) {
 		offer = append(offer, methodEmailCode)
 	}
 	if m.recoveryLeft > 0 && !o.d.Auth.did(methodRecoveryCode) {

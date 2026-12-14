@@ -24,6 +24,7 @@ import (
 	"github.com/oathid/oathid/internal/i18n"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/keys"
+	"github.com/oathid/oathid/internal/password"
 	"github.com/oathid/oathid/internal/risk"
 	"github.com/oathid/oathid/internal/session"
 	"github.com/oathid/oathid/internal/store"
@@ -54,6 +55,9 @@ type Deps struct {
 	Keys     *keys.Manager
 	Risk     *risk.Engine
 	Hooks    *hooks.Client
+	// Breached is the check of new passwords against a list of breached passwords.
+	// Nil: no list (password.NoList).
+	Breached password.BreachedChecker
 }
 
 // Engine runs the flows.
@@ -68,7 +72,15 @@ type Engine struct {
 }
 
 // New makes an engine.
-func New(d Deps) *Engine { return &Engine{d: d, wait: sleep, wa: map[string]cachedWebAuthn{}} }
+func New(d Deps) *Engine {
+	if d.Breached == nil {
+		d.Breached = password.NoList{}
+	}
+	// Make the dummy hash now. Else the first password check of an unknown
+	// identifier makes it, and takes more time than a check of a known identifier.
+	password.Dummy()
+	return &Engine{d: d, wait: sleep, wa: map[string]cachedWebAuthn{}}
+}
 
 // sleep waits for the duration d. It returns false if ctx stops before the end of d.
 func sleep(ctx context.Context, d time.Duration) bool {
@@ -110,12 +122,17 @@ const (
 	stepTOTPEnroll    = "totp_enroll"
 	stepRecoveryCodes = "recovery_codes"
 	stepRecoveryCode  = "recovery_code"
+	// stepPassword gets the password of an identifier, and stepPasswordCreate
+	// gets a new password.
+	stepPassword       = "password"
+	stepPasswordCreate = "password_create"
 
 	methodPasskey      = "passkey"
 	methodEmailCode    = "email_code"
 	methodSecurityKey  = "security_key"
 	methodTOTP         = "totp"
 	methodRecoveryCode = "recovery_code"
+	methodPassword     = "password"
 
 	flowCookieBase = "oathid_flow"
 	csrfHeader     = "X-OathID-CSRF"
@@ -142,6 +159,13 @@ type flowData struct {
 	IdentityID   string `json:"identity_id,omitempty"`
 	Name         string `json:"name,omitempty"`
 	Registration bool   `json:"registration,omitempty"`
+	// PasswordChosen tells that the person selected the password method at the
+	// identifier step. A registration then shows the password_create step after the
+	// code.
+	PasswordChosen bool `json:"password_chosen,omitempty"`
+	// CodeVerified tells that the person gave the correct code of a registration. The
+	// password_create step of the registration must have it.
+	CodeVerified bool `json:"code_verified,omitempty"`
 	// NoCode tells that no code was sent and that no code is correct.
 	NoCode      bool       `json:"no_code,omitempty"`
 	CodeHash    []byte     `json:"code_hash,omitempty"`
@@ -186,6 +210,8 @@ type flowData struct {
 	// The data of the view functions. The flow does not store them.
 	settings *settingsView
 	totpView *totpView
+	// passwordMin is the minimum length of a new password of the tenant.
+	passwordMin int
 	// newCodes are the recovery codes that the submit made. Only the response of
 	// that submit shows them: the flow never stores them.
 	newCodes []string

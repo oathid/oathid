@@ -240,8 +240,15 @@ func (o *op) code(v string) error {
 			return o.complete()
 		}
 		return o.factorDone()
+	case o.d.Registration && o.d.PasswordChosen:
+		// The person selected a password: the new password comes before the identity.
+		o.consumeCode()
+		o.d.CodeVerified = true
+		next := stepPasswordCreate
+		o.f.Step = &next
+		return nil
 	case o.d.Registration:
-		return o.register()
+		return o.register("")
 	default:
 		o.status = http.StatusBadRequest
 		o.fb.node("code", msgCodeInvalid)

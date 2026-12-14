@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
@@ -26,6 +27,9 @@ type settingsView struct {
 	// account is the data of the profile and email groups.
 	account  *accountView
 	consents []*store.Consent
+	// password tells that the sign_in flow of the tenant has the password method.
+	// Only then does the step show the password group.
+	password bool
 }
 
 // viewSettings reads the credentials and the consents of the identity, and the data
@@ -39,7 +43,11 @@ func viewSettings(v *viewCtx) error {
 	if err != nil {
 		return err
 	}
-	v.d.settings = &settingsView{creds: creds, consents: consents}
+	methods, err := signInMethods(v.ctx, v.e.d.Store.Q(), v.t.ID)
+	if err != nil {
+		return err
+	}
+	v.d.settings = &settingsView{creds: creds, consents: consents, password: slices.Contains(methods, methodPassword)}
 	return viewAccount(v)
 }
 
@@ -53,6 +61,8 @@ func credentialName(c *store.Credential) string {
 		return "Security key"
 	case store.CredentialTOTP:
 		return "Authenticator app"
+	case store.CredentialPassword:
+		return "Password"
 	}
 	return "Passkey"
 }
@@ -73,8 +83,8 @@ func credentialNodes(c *store.Credential, group string) []node {
 }
 
 // buildSettings adds the nodes of the settings step: the groups profile, email,
-// passkey, security_key, totp, recovery_codes, consent and delete, and the done
-// button.
+// passkey, security_key, totp, recovery_codes, password, consent and delete, and the
+// done button.
 func buildSettings(f *store.Flow, d *flowData, s *step) {
 	buildAccountGroups(d, s)
 	var creds []*store.Credential
@@ -126,6 +136,9 @@ func buildSettings(f *store.Flow, d *flowData, s *step) {
 		s.Nodes = append(s.Nodes,
 			node{Type: "text", Name: "recovery_codes_left", Group: "recovery_codes", Text: recoveryCodesLeftText(left)}, b)
 	}
+	if d.settings != nil && d.settings.password {
+		buildPasswordGroup(creds, s)
+	}
 	s.Nodes = append(s.Nodes, consentNodes(consents)...)
 	buildDeleteGroup(s)
 	s.Nodes = append(s.Nodes, buttonNode("action", "done", lblDone))
@@ -163,6 +176,13 @@ func handleSettings(o *op, values map[string]json.RawMessage) error {
 			if !o.d.has(methodRecoveryCode) {
 				return invalidValue("action")
 			}
+		case "set_password", "change_password":
+			if ok, err := o.passwordSignIn(); err != nil || !ok {
+				if err != nil {
+					return err
+				}
+				return invalidValue("action")
+			}
 		default:
 			return invalidValue("action")
 		}
@@ -192,6 +212,8 @@ func applySettings(o *op, values map[string]json.RawMessage) error {
 		return o.startEmailChange(values)
 	case "delete_account":
 		return o.toDeleteAccount()
+	case "set_password", "change_password":
+		return o.startPasswordCreate()
 	}
 	if raw, found := values["passkey"]; found {
 		return o.addSettingsWebAuthn(raw, store.CredentialPasskey)
@@ -319,7 +341,8 @@ func (o *op) secondFactorAdded(typ string) error {
 }
 
 // removeCredential removes a credential of the identity. It refuses the removal of
-// the last sign-in method.
+// the last sign-in method: a passkey or a password, if no other passkey, no
+// password and no email code can sign in.
 func (o *op) removeCredential(credentialID string) error {
 	// The row lock of the identity makes the count of the passkeys safe against a
 	// removal in a second flow.
@@ -331,24 +354,20 @@ func (o *op) removeCredential(credentialID string) error {
 		return err
 	}
 	var target *store.Credential
-	passkeys := 0
 	for _, c := range creds {
 		if c.ID == credentialID {
 			target = c
-		}
-		if c.Type == store.CredentialPasskey {
-			passkeys++
 		}
 	}
 	if target == nil || target.Type == store.CredentialRecoveryCodes {
 		return invalidValue("remove_credential")
 	}
-	if target.Type == store.CredentialPasskey && passkeys == 1 {
-		emailOK, err := o.emailSignIn()
+	if target.Type == store.CredentialPasskey || target.Type == store.CredentialPassword {
+		other, err := o.otherSignIn(creds, target)
 		if err != nil {
 			return err
 		}
-		if !emailOK {
+		if !other {
 			if err := o.toSettings(nil); err != nil {
 				return err
 			}
@@ -385,6 +404,43 @@ func (o *op) removeCredential(credentialID string) error {
 	}
 	m := msgCredentialGone
 	return o.toSettings(&m)
+}
+
+// otherSignIn tells if the identity can sign in without the credential target: with
+// a different passkey, with a password if the sign_in flow has the password method,
+// or with an email code.
+func (o *op) otherSignIn(creds []*store.Credential, target *store.Credential) (bool, error) {
+	pwOK, err := o.passwordSignIn()
+	if err != nil {
+		return false, err
+	}
+	for _, c := range creds {
+		if c.ID == target.ID {
+			continue
+		}
+		if c.Type == store.CredentialPasskey || (c.Type == store.CredentialPassword && pwOK) {
+			return true, nil
+		}
+	}
+	return o.emailSignIn()
+}
+
+// buildPasswordGroup adds the nodes of the password group: the password with the
+// change and remove buttons, or the button that sets a password.
+func buildPasswordGroup(creds []*store.Credential, s *step) {
+	for _, c := range creds {
+		if c.Type != store.CredentialPassword {
+			continue
+		}
+		nodes := credentialNodes(c, "password")
+		change := buttonNode("action", "change_password", lblPasswordChange)
+		change.Group = "password"
+		s.Nodes = append(s.Nodes, nodes[0], change, nodes[1])
+		return
+	}
+	b := buttonNode("action", "set_password", lblPasswordSet)
+	b.Group = "password"
+	s.Nodes = append(s.Nodes, b)
 }
 
 // emailSignIn tells if the identity can sign in with an email code: the sign_in flow
