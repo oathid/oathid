@@ -35,13 +35,19 @@ type e2e struct {
 
 func newE2E(t *testing.T) *e2e {
 	t.Helper()
+	return newE2EConfig(t, config.Config{Role: config.RoleAll, SeedDev: true})
+}
+
+// newE2EConfig starts the two listeners with the configuration cfg.
+func newE2EConfig(t *testing.T, cfg config.Config) *e2e {
+	t.Helper()
 	s := storetest.New(t)
 	ctx := context.Background()
 	km := keys.NewManager(s, storetest.MasterKey(t))
 	if err := tenant.SeedDev(ctx, s, km, devKey); err != nil {
 		t.Fatal(err)
 	}
-	app, err := New(config.Config{Role: config.RoleAll, SeedDev: true}, s, km)
+	app, err := New(cfg, s, km)
 	if err != nil {
 		t.Fatal(err)
 	}

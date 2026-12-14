@@ -80,12 +80,6 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, r, oidc.ErrUnauthorizedClient().WithDescription("the client cannot use this grant type"))
 		return
 	}
-	// Release 0.1 has no consent screen: only a first-party client gets the tokens
-	// of a person. client_credentials gives no tokens of a person.
-	if gt != oidc.GrantTypeClientCredentials && !c.FirstParty {
-		writeOAuthError(w, r, oidc.ErrUnauthorizedClient().WithDescription("%s", httpx.ErrConsentNotSupported.Title))
-		return
-	}
 	var resp *oidc.AccessTokenResponse
 	switch gt {
 	case oidc.GrantTypeCode:
@@ -197,6 +191,10 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 	}
 	ident, err := activeIdentity(ctx, p.d.Store.Q(), t, *ar.Subject)
 	if err != nil {
+		return nil, err
+	}
+	// The person can revoke the consent after the issue of the code.
+	if _, err := consentFor(ctx, p.d.Store.Q(), t, c, ident.ID, ar.Scopes, ar.CreatedAt); err != nil {
 		return nil, err
 	}
 	g := grant{
@@ -332,6 +330,13 @@ func (p *Provider) refreshGrant(ctx context.Context, r *http.Request, t *store.T
 		}
 		ident, err := activeIdentity(ctx, q, t, rt.IdentityID)
 		if err != nil {
+			return err
+		}
+		// A revocation of the consent revokes the refresh tokens. This check also
+		// refuses a refresh token that a token request issued during the revocation.
+		// It examines the scopes of this issue: after a consent for fewer scopes, a
+		// refresh for the remaining scopes stays possible.
+		if _, err := consentFor(ctx, q, t, c, rt.IdentityID, scopes, rt.CreatedAt); err != nil {
 			return err
 		}
 		g := grant{

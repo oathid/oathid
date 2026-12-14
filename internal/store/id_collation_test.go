@@ -84,7 +84,7 @@ func lists() []list {
 				l, next, err := q.ListAPIKeys(ctx, p(c))
 				return idsOf(l, func(v *store.APIKey) string { return v.ID }), next, err
 			}},
-		{name: "ListClients", index: "clients_pkey", want: byteOrder("cli_", mixedIDs, false),
+		{name: "ListClients", index: "clients_pkey", since: "0005", want: byteOrder("cli_", mixedIDs, false),
 			page: func(ctx context.Context, q *store.Q, c string) ([]string, string, error) {
 				l, next, err := q.ListClients(ctx, mixedTenant, p(c))
 				return idsOf(l, func(v *store.Client) string { return v.ID }), next, err
@@ -337,7 +337,10 @@ func seedMixed(t *testing.T, s *store.Store) {
 	}
 	empty := json.RawMessage(`{}`)
 	for _, m := range mixedIDs {
-		must(q.CreateClient(ctx, &store.Client{TenantID: mixedTenant, ID: "cli_" + m, Name: m, TokenEndpointAuthMethod: "none"}))
+		// The INSERT of the previous release: it names no column of a subsequent migration.
+		_, err := s.Pool().Exec(ctx, `INSERT INTO clients (tenant_id, id, name, token_endpoint_auth_method)
+			VALUES ($1, $2, $3, 'none')`, mixedTenant, "cli_"+m, m)
+		must(err)
 		must(q.CreateSchema(ctx, &store.IdentitySchema{TenantID: mixedTenant, ID: "sch_" + m, Name: m, Schema: empty}))
 		must(q.CreateTheme(ctx, &store.Theme{TenantID: mixedTenant, ID: "thm_" + m, Name: m, Document: empty}))
 		i := &store.Identity{TenantID: mixedTenant, ID: "idn_" + m, SchemaID: "sch_alpha", State: "active", Traits: empty}

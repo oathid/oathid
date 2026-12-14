@@ -1000,7 +1000,7 @@ func TestStartAuthorizeFlow(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/oauth2/authorize?client_id=cli_app", nil)
 	returnTo := "http://localhost:8000/oauth2/authorize?client_id=cli_app&state=s"
-	flowID, err := h.eng.StartAuthorizeFlow(rec, req, h.ten, c, returnTo)
+	flowID, err := h.eng.StartAuthorizeFlow(rec, req, h.ten, c, returnTo, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

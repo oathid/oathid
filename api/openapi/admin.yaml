@@ -69,6 +69,11 @@ paths:
       responses:
         '200':
           description: A page of tenants.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -94,6 +99,10 @@ paths:
         '201':
           description: The tenant.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -117,6 +126,10 @@ paths:
         '200':
           description: The tenant.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -147,6 +160,10 @@ paths:
         '200':
           description: The changed tenant.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -165,6 +182,11 @@ paths:
       responses:
         '204':
           description: The tenant is deleted.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -182,6 +204,11 @@ paths:
       responses:
         '200':
           description: A page of clients.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -207,6 +234,10 @@ paths:
         '201':
           description: The client.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -229,6 +260,10 @@ paths:
         '200':
           description: The client.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -258,6 +293,10 @@ paths:
         '200':
           description: The changed client.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -275,6 +314,11 @@ paths:
       responses:
         '204':
           description: The client is deleted.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -293,6 +337,11 @@ paths:
       responses:
         '200':
           description: The client with the new secret.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -320,6 +369,11 @@ paths:
       responses:
         '200':
           description: A page of identities.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -344,6 +398,10 @@ paths:
         '201':
           description: The identity.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -352,6 +410,11 @@ paths:
                 $ref: '#/components/schemas/Identity'
         '409':
           description: Problem `identifier_taken`.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/problem+json:
               schema:
@@ -372,6 +435,10 @@ paths:
         '200':
           description: The identity.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -402,6 +469,10 @@ paths:
         '200':
           description: The changed identity.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -420,6 +491,11 @@ paths:
       responses:
         '204':
           description: The identity is deleted.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -435,6 +511,11 @@ paths:
       responses:
         '200':
           description: The credentials. Secrets and public keys are not in the response.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -460,6 +541,11 @@ paths:
       responses:
         '204':
           description: The credential is deleted.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -485,6 +571,11 @@ paths:
       responses:
         '200':
           description: A page of sessions.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -501,6 +592,11 @@ paths:
       responses:
         '204':
           description: The sessions are revoked.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -518,6 +614,11 @@ paths:
       responses:
         '200':
           description: The identity, without a lock.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -543,6 +644,11 @@ paths:
       responses:
         '204':
           description: The second factors are removed.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -560,6 +666,11 @@ paths:
       responses:
         '200':
           description: A page of schemas.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -584,6 +695,11 @@ paths:
       responses:
         '201':
           description: The schema.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -608,6 +724,11 @@ paths:
       responses:
         '200':
           description: The schema.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -633,6 +754,10 @@ paths:
         '200':
           description: The flow definition.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -659,6 +784,10 @@ paths:
         '200':
           description: The changed flow definition.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -682,6 +811,11 @@ paths:
       responses:
         '200':
           description: A page of themes.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -706,6 +840,10 @@ paths:
         '201':
           description: The theme.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -733,6 +871,10 @@ paths:
         '200':
           description: The theme.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -762,6 +904,10 @@ paths:
         '200':
           description: The changed theme.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -779,6 +925,11 @@ paths:
       responses:
         '204':
           description: The theme is deleted.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -794,6 +945,10 @@ paths:
         '200':
           description: The risk policy.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -820,6 +975,10 @@ paths:
         '200':
           description: The changed risk policy.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -840,6 +999,11 @@ paths:
       responses:
         '200':
           description: The signing keys. Private keys are not in the response.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -864,6 +1028,11 @@ paths:
       responses:
         '200':
           description: The signing keys after the rotation.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -885,6 +1054,11 @@ paths:
       responses:
         '200':
           description: A page of webhooks.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -910,6 +1084,10 @@ paths:
         '201':
           description: The webhook with its secret.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -932,6 +1110,10 @@ paths:
         '200':
           description: The webhook.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -961,6 +1143,10 @@ paths:
         '200':
           description: The changed webhook.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -978,6 +1164,11 @@ paths:
       responses:
         '204':
           description: The webhook is deleted.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -996,6 +1187,11 @@ paths:
       responses:
         '202':
           description: The test event is in the outbox.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -1028,6 +1224,11 @@ paths:
       responses:
         '200':
           description: A page of audit events.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -1066,6 +1267,11 @@ paths:
       responses:
         '200':
           description: A page of audit events.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -1086,6 +1292,11 @@ paths:
       responses:
         '200':
           description: A page of API keys. The secret part is not in the response.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -1110,6 +1321,11 @@ paths:
       responses:
         '201':
           description: The API key with its secret.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -1134,6 +1350,11 @@ paths:
       responses:
         '204':
           description: The API key is revoked.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -1149,6 +1370,36 @@ components:
       description: The version of the resource. Send it in `If-Match` with an update.
       schema:
         type: string
+    RateLimit-Policy:
+      description: |
+        The rate limit of the Admin API. The syntax is from the IETF draft
+        `draft-ietf-httpapi-ratelimit-headers-12`: the policy name `admin`, the quota
+        `q` (a number of requests) and the window `w` (in seconds).
+
+        The quota applies to each API key. A request without a valid API key (`401`)
+        does not have this header and does not use a quota. The operator sets the
+        quota and the window in the configuration of the process, and they do not
+        change at runtime.
+
+        Each api process has its own counters. Thus, with more than one api process,
+        the header gives the limit of the process that sent the response. If the
+        operator sets no limit, the responses do not have this header.
+      schema:
+        type: string
+      example: '"admin";q=1200;w=60'
+    RateLimit:
+      description: |
+        The rate limit of the API key at the time of the response. The syntax is
+        from the IETF draft `draft-ietf-httpapi-ratelimit-headers-12`: the policy name,
+        the available quota `a` (the number of requests that stay in the current
+        window) and the effective window `w` (the number of seconds to the end of the
+        current window). The header is on the same responses as `RateLimit-Policy`.
+
+        A request over the quota gets `429` with the problem `rate_limited`, the
+        `Retry-After` header and `a=0`.
+      schema:
+        type: string
+      example: '"admin";a=1199;w=60'
   parameters:
     TenantId:
       name: tenant_id
@@ -1249,8 +1500,17 @@ components:
       description: |
         An error. The codes include `unauthenticated` (401), `forbidden` (403),
         `not_found` (404), `identifier_taken` (409), `precondition_failed` (412),
-        `precondition_required` (428), `validation_failed` (400) and
-        `idempotency_key_reused` (422).
+        `precondition_required` (428), `validation_failed` (400),
+        `idempotency_key_reused` (422) and `rate_limited` (429, with `Retry-After`).
+      headers:
+        RateLimit:
+          $ref: '#/components/headers/RateLimit'
+        RateLimit-Policy:
+          $ref: '#/components/headers/RateLimit-Policy'
+        Retry-After:
+          description: Only with `rate_limited`. The number of seconds to wait before the next request.
+          schema:
+            type: integer
       content:
         application/problem+json:
           schema:
@@ -1503,9 +1763,11 @@ components:
           type: boolean
           default: false
           description: |
-            Only a first-party client can start native flows. Release 0.1 has no
-            consent screen: the authorize endpoint gives codes to each client of the
-            tenant without a consent step.
+            Only a first-party client can start native flows and use the session
+            endpoints with an access token. A client without this flag gets the codes
+            and the tokens of a person only after the consent of the person: the
+            sign-in flow then has the step `consent`. The person can revoke the
+            consent in the `settings` flow.
         redirect_uris:
           type: array
           items:
@@ -1548,6 +1810,19 @@ components:
             uses an RSA key. ES256 uses an EC key on the curve P-256.
         theme_id:
           type: [string, 'null']
+        consent_policy_version:
+          type: string
+          maxLength: 64
+          default: '1'
+          description: |
+            The version of the consent policy text of the client. A consent of a person
+            applies to one version. After a change of the version, the next
+            authorization request of the client shows the consent step again. The
+            tokens of the previous consent stay valid until the person accepts the new
+            version. Then a token is valid only if the new consent contains its
+            scopes. A refresh can ask for fewer scopes. An empty value or `null` in a
+            merge patch sets the default.
+          example: '2026-12'
     ClientCreate:
       allOf:
         - $ref: '#/components/schemas/ClientFields'

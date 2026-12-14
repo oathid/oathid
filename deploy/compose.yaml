@@ -15,6 +15,13 @@
 # Start:  docker compose -f deploy/compose.yaml up --build
 # Stop:   docker compose -f deploy/compose.yaml down
 #
+# "oathid version" shows "dev". To set the version, the commit and the build
+# date of the oathid image, set these variables before the build:
+#   OATHID_VERSION="$(git describe --tags --always)" \
+#   OATHID_COMMIT="$(git rev-parse HEAD)" \
+#   OATHID_DATE="$(git log -1 --format=%cI)" \
+#     docker compose -f deploy/compose.yaml up --build
+#
 # Observability (record 0020): the profile "observability" adds the
 # OpenTelemetry Collector, Prometheus and Jaeger. Set the OTLP endpoint for
 # oathid too. Read docs/how-to/observability.md:
@@ -32,6 +39,10 @@ name: oathid
 x-oathid-build: &oathid-build
   context: ..
   dockerfile: deploy/oathid.Dockerfile
+  args:
+    VERSION: ${OATHID_VERSION:-dev}
+    COMMIT: ${OATHID_COMMIT:-}
+    DATE: ${OATHID_DATE:-}
 
 x-oathid-env: &oathid-env
   OATHID_DATABASE_URL: postgres://oathid:oathid-dev-only@postgres:5432/oathid?sslmode=disable

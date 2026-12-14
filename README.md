@@ -27,6 +27,7 @@ Follow the [quickstart](docs/how-to/quickstart.md). It starts the server, the UI
 sample app with one command, and signs in with an email code and with a passkey.
 
 To monitor the server, see the [observability guide](docs/how-to/observability.md).
+To set the rate limits, see the [rate limit guide](docs/how-to/rate-limits.md).
 
 ## Verify a release
 

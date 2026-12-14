@@ -415,13 +415,13 @@ func TestClients(t *testing.T) {
 	}
 	h.expect(h.do("POST", base+"/cli_spa/rotate-secret", h.owner, nil), 409, "conflict")
 	h.expect(h.do("POST", base, h.owner, map[string]any{"id": "cli_spa", "name": "SPA", "token_endpoint_auth_method": "none", "first_party": true}), 409, "conflict")
-	// Release 0.1 has no consent screen: a client with the authorization_code grant
-	// must be first-party. A machine client with client_credentials only need not be.
+	// A client without the first-party flag can have the authorization_code grant:
+	// it gets the codes of a person after the consent of the person.
 	r = h.do("POST", base, h.owner, map[string]any{"name": "Third party", "token_endpoint_auth_method": "none",
 		"redirect_uris": []string{"https://other.example.com/cb"}})
-	h.expect(r, 400, "validation_failed")
-	if !strings.Contains(string(r.body), `"pointer":"/first_party","code":"consent_not_supported"`) {
-		t.Fatalf("errors %s", r.body)
+	h.expect(r, 201, "")
+	if tp := r.m(t); tp["first_party"] != false || tp["consent_policy_version"] != "1" {
+		t.Fatalf("third-party client %s", r.body)
 	}
 	h.expect(h.do("POST", base, h.owner, map[string]any{"name": "Machine", "token_endpoint_auth_method": "client_secret_basic",
 		"grant_types": []string{"client_credentials"}}), 201, "")
