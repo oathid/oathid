@@ -8,17 +8,17 @@ import (
 )
 
 func TestRegistry(t *testing.T) {
-	for _, name := range []string{stepIdentifier, stepCode, stepPasskeyEnroll} {
+	for _, name := range []string{stepIdentifier, stepCode, stepPasskeyEnroll, stepSecondFactor, stepStepUp, stepSettings, stepTOTPEnroll} {
 		if _, ok := steps[name]; !ok {
 			t.Errorf("step %q is not registered", name)
 		}
 	}
-	for _, name := range []string{typeSignIn, typeRegistration, typeVerification} {
+	for _, name := range []string{typeSignIn, typeRegistration, typeVerification, typeSettings} {
 		if _, ok := flowKinds[name]; !ok {
 			t.Errorf("flow type %q is not registered", name)
 		}
 	}
-	if got := flowKindList(); got != "registration, sign_in or verification" {
+	if got := flowKindList(); got != "registration, settings, sign_in or verification" {
 		t.Errorf("flowKindList = %q", got)
 	}
 	expectPanic(t, "step", func() { registerStep(stepCode, steps[stepCode]) })
@@ -49,16 +49,24 @@ func TestAuthState(t *testing.T) {
 		t.Fatalf("email code: acr %s", a.acr())
 	}
 	a.add(factor{Method: methodPasskey, AMR: []string{"hwk", "user", "otp"}, UserVerified: true})
-	if got := a.amr(); !reflect.DeepEqual(got, []string{"otp", "hwk", "user"}) {
+	if got := a.amr(); !reflect.DeepEqual(got, []string{"otp", "hwk", "user", "mfa"}) {
 		t.Errorf("amr = %v", got)
 	}
 	if got := a.methods(); !reflect.DeepEqual(got, []string{methodEmailCode, methodPasskey}) {
 		t.Errorf("methods = %v", got)
 	}
 	if a.acr() != session.AAL2 {
-		t.Errorf("acr = %s, want AAL2 for a passkey with user verification", a.acr())
+		t.Errorf("acr = %s, want AAL2 for two factors", a.acr())
 	}
-	b := authState{Factors: []factor{{Method: methodPasskey, AMR: []string{"hwk"}}}}
+	uv := authState{Factors: []factor{{Method: methodPasskey, AMR: webAuthnAMR(true), UserVerified: true}}}
+	if uv.acr() != session.AAL2 || !reflect.DeepEqual(uv.amr(), []string{"hwk", "user"}) {
+		t.Errorf("passkey with user verification: %s %v", uv.acr(), uv.amr())
+	}
+	same := authState{Factors: []factor{{Method: methodEmailCode, AMR: []string{"otp"}}, {Method: methodEmailCode, AMR: []string{"otp"}}}}
+	if same.acr() != session.AAL1 || !reflect.DeepEqual(same.amr(), []string{"otp"}) {
+		t.Errorf("two email codes: %s %v", same.acr(), same.amr())
+	}
+	b := authState{Factors: []factor{{Method: methodPasskey, AMR: webAuthnAMR(false)}}}
 	if b.acr() != session.AAL1 {
 		t.Errorf("acr = %s, want AAL1 for a passkey without user verification", b.acr())
 	}

@@ -9,6 +9,76 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+### Fixed
+
+- An image that you build with `deploy/oathid.Dockerfile` or with the Compose stack
+  shows its version, commit and build date. Set them with the build arguments
+  `VERSION`, `COMMIT` and `DATE`, or with `OATHID_VERSION`, `OATHID_COMMIT` and
+  `OATHID_DATE` in Compose. `oathid version` shows them, and the OCI labels have the
+  same values. Without these values, the version is `dev`, also in a binary that
+  `go build` makes without `-ldflags`.
+
+### Security
+
+- If a client sends an authorization code a second time, OathID revokes the tokens of
+  the code (RFC 6749, section 4.1.2). It revokes the session of the code with its
+  refresh tokens. The access tokens of the code then stop at the userinfo endpoint and
+  at `/v1/session`. The risk engine records a `block` decision with the cause code
+  `authorization_code_reuse` in the audit event and in the event
+  `oathid.risk.decision`. The request gets `invalid_grant`, as before. Only the client
+  of the code, with the correct code verifier, can cause the revocation. A code after a
+  failed check does not revoke the session.
+
+## [0.4.0] - 2026-12-14
+
+### Added
+
+- Security keys as a second factor. The `settings` flow adds and removes security keys.
+  The steps `second_factor` and `step_up` accept each passkey and security key of the
+  identity, also from a phone with the hybrid transport.
+- Recovery codes: 10 codes, and each code works one time. OathID makes them with the
+  first second factor and on request, and shows them one time. The database keeps only
+  hashes. A new set makes the previous set invalid. Incorrect codes count for each
+  identity. The rule `code_guessing` of the risk policy gives the limit. Then the risk
+  engine blocks the codes of that identity with the cause code `recovery_code_guessing`.
+- The support task "reset MFA" (`POST /admin/v1/tenants/{tenant_id}/identities/{identity_id}/reset-mfa`)
+  removes the authenticator apps, the security keys and the recovery codes of an
+  identity. The passkeys stay.
+- The Admin API tenant field `reauthentication_max_age_seconds` (60 to 86400, default
+  900), and the flow definition of the `settings` flow, with the methods `passkey`,
+  `security_key`, `totp` and `recovery_code`.
+
+## [0.3.0] - 2026-12-14
+
+### Added
+
+- An authenticator app (TOTP, RFC 6238) as a second factor. The `settings` flow adds
+  the app with a QR code and a confirmation code. OathID refuses a code that it
+  accepted before. After 5 incorrect codes in 15 minutes, the risk engine blocks the
+  codes of that identity with the cause code `totp_guessing`.
+- The `second_factor` step in the `sign_in` and `registration` flows. If the identity
+  has a second factor, OathID makes the session only after the second factor. The
+  session then has the `amr` value `mfa` and the `acr` value `urn:oathid:aal2`.
+- The `settings` flow, which starts only with the current session. It lists, adds and
+  removes passkeys and the authenticator app. A change of a credential must have a
+  recent sign-in. The tenant value `reauthentication_max_age_seconds` (default 900)
+  gives the maximum age. If the last sign-in is older, the step `step_up` asks for a
+  sign-in method first.
+- Each session keeps the list of its sign-in methods (`methods`).
+
+### Changed
+
+- A passkey sign-in without user verification gives the `amr` value `hwk` only. The
+  value `user` occurs only after user verification.
+
+### Security
+
+- The `acr` value of a passkey sign-in comes from the user verification of that
+  sign-in. Before, a passkey that did user verification one time always gave
+  `urn:oathid:aal2`, also without user verification.
+
+## [0.2.0] - 2026-12-14
+
 ### Added
 
 - The Flow API has the self-service session endpoints. `GET /v1/sessions` lists the
@@ -65,12 +135,6 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
   are also in the audit events of each of these tenants. Thus the staff of a
   tenant can find the keys that can use the tenant. This applies to the events after
   the update to this version.
-- An image that you build with `deploy/oathid.Dockerfile` or with the Compose stack
-  shows its version, commit and build date. Set them with the build arguments
-  `VERSION`, `COMMIT` and `DATE`, or with `OATHID_VERSION`, `OATHID_COMMIT` and
-  `OATHID_DATE` in Compose. `oathid version` shows them, and the OCI labels have the
-  same values. Without these values, the version is `dev`, also in a binary that
-  `go build` makes without `-ldflags`.
 
 ## [0.1.0] - 2026-12-13
 
@@ -95,5 +159,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/oathid/oathid/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/oathid/oathid/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/oathid/oathid/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/oathid/oathid/releases/tag/v0.1.0

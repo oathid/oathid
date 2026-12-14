@@ -19,6 +19,9 @@ type stepDef struct {
 	handle func(o *op, values map[string]json.RawMessage) error
 	// build adds the UI nodes of the step to s.
 	build func(f *store.Flow, d *flowData, s *step)
+	// view reads the data that build needs from the store, before each render. It
+	// keeps the data in the fields of d that are not stored. It is optional.
+	view func(v *viewCtx) error
 }
 
 // steps holds the steps by name.
@@ -45,6 +48,25 @@ type flowKind struct {
 	// result returns the result of the completed flow. It is optional: the default
 	// is the result of a sign-in (defaultResult).
 	result func(o *op) (any, error)
+
+	// session tells that the flow starts only with the current session and belongs
+	// to that session.
+	session bool
+	// firstStep is the step of a new flow. The default is the identifier step.
+	firstStep string
+	// choiceStep is the step that offers the authentication methods when the flow
+	// needs one more factor: second_factor or step_up. The default is
+	// second_factor.
+	choiceStep string
+	// satisfied tells if the factors of the flow are sufficient. It is optional:
+	// the default is the rule of a sign-in (signInSatisfied).
+	satisfied func(o *op, m *identityMethods) bool
+	// authenticated continues the flow when the factors are sufficient. It is
+	// optional: the default makes the session and completes the flow.
+	authenticated func(o *op) error
+	// cancel processes the cancel action at the choice step. It is optional: the
+	// default fails the flow.
+	cancel func(o *op) error
 }
 
 // flowKinds holds the flow types by name.

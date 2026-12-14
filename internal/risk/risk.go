@@ -27,12 +27,16 @@ const (
 	CauseCodeGuessing       = "code_guessing"
 	CauseIdentityLocked     = "identity_locked"
 	CauseRefreshReuse       = "refresh_token_reuse"
+	CauseTOTPGuessing       = "totp_guessing"
+	CauseRecoveryGuessing   = "recovery_code_guessing"
+	CauseCodeReuse          = "authorization_code_reuse"
 )
 
 // The operations.
 const (
 	OpFlowSubmit   = "flow_submit"
 	OpTokenRefresh = "token_refresh"
+	OpTokenCode    = "token_code"
 )
 
 // The kinds of signals in the store.
@@ -42,6 +46,13 @@ const (
 	sigIPIdentifier     = "ip_identifier"
 	sigCodeFailure      = "code_failure"
 )
+
+// factorSignals are the kinds of signals of incorrect second-factor codes, by cause
+// code. The key of each signal is the identity ID.
+var factorSignals = map[string]string{
+	CauseTOTPGuessing:     "totp_failure",
+	CauseRecoveryGuessing: "recovery_code_failure",
+}
 
 // Input is the context of one evaluation.
 type Input struct {
@@ -283,7 +294,8 @@ func (e *Engine) Locked(ctx context.Context, q *store.Q, t *store.Tenant, in Inp
 	return e.record(ctx, q, t.ID, in, Decision{Action: Block, CauseCodes: []string{CauseIdentityLocked}}, nil)
 }
 
-// Unlock removes the lock of an identity and the code failures of its identifiers.
+// Unlock removes the lock of an identity, the code failures of its identifiers and
+// the incorrect second-factor codes of the identity.
 // Call it in a transaction.
 func (e *Engine) Unlock(ctx context.Context, q *store.Q, tenantID, identityID string) error {
 	if err := q.UnlockIdentity(ctx, tenantID, identityID); err != nil {
@@ -298,7 +310,19 @@ func (e *Engine) Unlock(ctx context.Context, q *store.Q, tenantID, identityID st
 			return err
 		}
 	}
+	for _, kind := range factorSignals {
+		if err := q.DeleteRiskSignals(ctx, tenantID, kind, identityID); err != nil {
+			return err
+		}
+	}
 	return q.DeleteRiskSignals(ctx, tenantID, sigCodeFailure, identityID)
+}
+
+// CodeReuse records the reuse of an authorization code: a block with the cause
+// code authorization_code_reuse. Call it in a transaction.
+func (e *Engine) CodeReuse(ctx context.Context, q *store.Q, t *store.Tenant, in Input) error {
+	in.Operation = OpTokenCode
+	return e.record(ctx, q, t.ID, in, Decision{Action: Block, CauseCodes: []string{CauseCodeReuse}}, nil)
 }
 
 // RefreshReuse records the reuse of a refresh token: a block with the cause code
@@ -306,4 +330,63 @@ func (e *Engine) Unlock(ctx context.Context, q *store.Q, tenantID, identityID st
 func (e *Engine) RefreshReuse(ctx context.Context, q *store.Q, t *store.Tenant, in Input) error {
 	in.Operation = OpTokenRefresh
 	return e.record(ctx, q, t.ID, in, Decision{Action: Block, CauseCodes: []string{CauseRefreshReuse}}, nil)
+}
+
+// FactorFailure records an incorrect second-factor code of an identity. cause is
+// CauseTOTPGuessing or CauseRecoveryGuessing. The code_guessing rule of the policy
+// gives the numbers. After the maximum number of failures in the window, it records a
+// block decision with the cause code and returns the end of the block. It does not
+// lock the identity (record 0023). Call it in a transaction.
+func (e *Engine) FactorFailure(ctx context.Context, q *store.Q, t *store.Tenant, in Input, cause string) (*time.Time, error) {
+	kind, ok := factorSignals[cause]
+	if !ok || in.IdentityID == "" {
+		return nil, nil
+	}
+	now := e.now().UTC()
+	rule, window, err := e.codeRule(ctx, q, t)
+	if err != nil || rule.MaxFailures <= 0 {
+		return nil, err
+	}
+	if err := q.InsertRiskSignal(ctx, t.ID, kind, in.IdentityID, in.FlowID, now); err != nil {
+		return nil, err
+	}
+	n, err := q.CountRiskSignals(ctx, t.ID, kind, in.IdentityID, now.Add(-window))
+	if err != nil || n < rule.MaxFailures {
+		return nil, err
+	}
+	until := now.Add(window)
+	in.Operation = OpFlowSubmit
+	if err := e.record(ctx, q, t.ID, in, Decision{Action: Block, CauseCodes: []string{cause}}, nil); err != nil {
+		return nil, err
+	}
+	return &until, nil
+}
+
+// FactorBlocked tells if the incorrect second-factor codes of the identity block the
+// method of the cause code. It returns the end of the block, or nil. A blocked submit
+// records a block decision with the cause code. Call it in a transaction.
+func (e *Engine) FactorBlocked(ctx context.Context, q *store.Q, t *store.Tenant, in Input, cause string) (*time.Time, error) {
+	kind, ok := factorSignals[cause]
+	if !ok || in.IdentityID == "" {
+		return nil, nil
+	}
+	now := e.now().UTC()
+	rule, window, err := e.codeRule(ctx, q, t)
+	if err != nil || rule.MaxFailures <= 0 {
+		return nil, err
+	}
+	n, err := q.CountRiskSignals(ctx, t.ID, kind, in.IdentityID, now.Add(-window))
+	if err != nil || n < rule.MaxFailures {
+		return nil, err
+	}
+	latest, ok, err := q.LatestRiskSignal(ctx, t.ID, kind, in.IdentityID, now.Add(-window))
+	if err != nil || !ok {
+		return nil, err
+	}
+	until := latest.Add(window)
+	in.Operation = OpFlowSubmit
+	if err := e.record(ctx, q, t.ID, in, Decision{Action: Block, CauseCodes: []string{cause}}, nil); err != nil {
+		return nil, err
+	}
+	return &until, nil
 }

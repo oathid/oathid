@@ -8,12 +8,12 @@ import (
 )
 
 const sessionCols = `tenant_id, id, identity_id, token_hash, amr, acr, authenticated_at, expires_at, revoked_at,
-	revoke_cause, ip_address, user_agent, created_at`
+	revoke_cause, ip_address, user_agent, created_at, methods`
 
 func scanSession(row pgx.Row) (*Session, error) {
 	var s Session
 	if err := row.Scan(&s.TenantID, &s.ID, &s.IdentityID, &s.TokenHash, &s.AMR, &s.ACR, &s.AuthenticatedAt, &s.ExpiresAt,
-		&s.RevokedAt, &s.RevokeCause, &s.IPAddress, &s.UserAgent, &s.CreatedAt); err != nil {
+		&s.RevokedAt, &s.RevokeCause, &s.IPAddress, &s.UserAgent, &s.CreatedAt, &s.Methods); err != nil {
 		return nil, mapErr(err)
 	}
 	return &s, nil
@@ -22,8 +22,8 @@ func scanSession(row pgx.Row) (*Session, error) {
 // CreateSession inserts a session.
 func (q *Q) CreateSession(ctx context.Context, s *Session) error {
 	got, err := scanSession(q.db.QueryRow(ctx, `INSERT INTO sessions (tenant_id, id, identity_id, token_hash, amr, acr,
-		authenticated_at, expires_at, ip_address, user_agent) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+sessionCols,
-		s.TenantID, s.ID, s.IdentityID, s.TokenHash, nz(s.AMR), s.ACR, s.AuthenticatedAt, s.ExpiresAt, s.IPAddress, s.UserAgent))
+		authenticated_at, expires_at, ip_address, user_agent, methods) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING `+sessionCols,
+		s.TenantID, s.ID, s.IdentityID, s.TokenHash, nz(s.AMR), s.ACR, s.AuthenticatedAt, s.ExpiresAt, s.IPAddress, s.UserAgent, nz(s.Methods)))
 	if err != nil {
 		return err
 	}
@@ -41,6 +41,14 @@ func (q *Q) GetSession(ctx context.Context, tenantID, id string) (*Session, erro
 func (q *Q) GetSessionForUpdate(ctx context.Context, tenantID, id string) (*Session, error) {
 	return scanSession(q.db.QueryRow(ctx, `SELECT `+sessionCols+` FROM sessions WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
 		tenantID, id))
+}
+
+// UpdateSessionAuthentication writes a new authentication of an active session: the
+// AMR values, the ACR value, the methods and the authentication time.
+func (q *Q) UpdateSessionAuthentication(ctx context.Context, s *Session) error {
+	return one(q.db.Exec(ctx, `UPDATE sessions SET amr = $3, acr = $4, methods = $5, authenticated_at = $6
+		WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL`,
+		s.TenantID, s.ID, nz(s.AMR), s.ACR, nz(s.Methods), s.AuthenticatedAt))
 }
 
 // GetSessionByToken reads a session by the hash of its cookie token.

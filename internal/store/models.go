@@ -21,16 +21,19 @@ type Tenant struct {
 
 // TenantSettings holds the settings of a tenant. Zero values mean the defaults.
 type TenantSettings struct {
-	AccessTokenTTLSeconds  int          `json:"access_token_ttl_seconds,omitempty"`
-	RefreshTokenTTLSeconds int          `json:"refresh_token_ttl_seconds,omitempty"`
-	SessionTTLSeconds      int          `json:"session_ttl_seconds,omitempty"`
-	FlowTTLSeconds         int          `json:"flow_ttl_seconds,omitempty"`
-	CodeTTLSeconds         int          `json:"code_ttl_seconds,omitempty"`
-	EmailFrom              string       `json:"email_from,omitempty"`
-	DefaultLocale          string       `json:"default_locale,omitempty"`
-	Locales                []string     `json:"locales,omitempty"`
-	WebAuthn               WebAuthnConf `json:"webauthn"`
-	Hooks                  HookSettings `json:"hooks"`
+	AccessTokenTTLSeconds  int `json:"access_token_ttl_seconds,omitempty"`
+	RefreshTokenTTLSeconds int `json:"refresh_token_ttl_seconds,omitempty"`
+	SessionTTLSeconds      int `json:"session_ttl_seconds,omitempty"`
+	FlowTTLSeconds         int `json:"flow_ttl_seconds,omitempty"`
+	CodeTTLSeconds         int `json:"code_ttl_seconds,omitempty"`
+	// ReauthenticationMaxAgeSeconds is the maximum age of the last authentication
+	// of a session for a change of a credential or an identifier (record 0023).
+	ReauthenticationMaxAgeSeconds int          `json:"reauthentication_max_age_seconds,omitempty"`
+	EmailFrom                     string       `json:"email_from,omitempty"`
+	DefaultLocale                 string       `json:"default_locale,omitempty"`
+	Locales                       []string     `json:"locales,omitempty"`
+	WebAuthn                      WebAuthnConf `json:"webauthn"`
+	Hooks                         HookSettings `json:"hooks"`
 }
 
 // WebAuthnConf is the WebAuthn relying party of a tenant.
@@ -62,6 +65,9 @@ const (
 	DefaultSessionTTL      = 30 * 24 * time.Hour
 	DefaultFlowTTL         = 15 * time.Minute
 	DefaultCodeTTL         = 10 * time.Minute
+	// DefaultReauthenticationMaxAge is the default maximum age of the last
+	// authentication of a session for a change of a credential.
+	DefaultReauthenticationMaxAge = 15 * time.Minute
 )
 
 func secondsOr(v int, d time.Duration) time.Duration {
@@ -91,6 +97,12 @@ func (s TenantSettings) FlowTTL() time.Duration { return secondsOr(s.FlowTTLSeco
 
 // CodeTTL returns the lifetime of email codes.
 func (s TenantSettings) CodeTTL() time.Duration { return secondsOr(s.CodeTTLSeconds, DefaultCodeTTL) }
+
+// ReauthenticationMaxAge returns the maximum age of the last authentication of a
+// session for a change of a credential or an identifier.
+func (s TenantSettings) ReauthenticationMaxAge() time.Duration {
+	return secondsOr(s.ReauthenticationMaxAgeSeconds, DefaultReauthenticationMaxAge)
+}
 
 // Client is an OAuth client of a tenant.
 type Client struct {
@@ -165,6 +177,8 @@ func DefaultFlowDefinition(flowType string) FlowDefinitionDoc {
 		d.PasskeyEnrollment = "offer"
 	case "verification":
 		d.Methods = []string{"email_code"}
+	case "settings":
+		d.Methods = []string{"passkey", "security_key", "totp", "recovery_code"}
 	}
 	return d
 }
@@ -268,7 +282,16 @@ type Identifier struct {
 	CreatedAt  time.Time
 }
 
-// Credential is a passkey (or, after 0.1, a different credential) of an identity.
+// The types of credentials.
+const (
+	CredentialPasskey       = "passkey"
+	CredentialSecurityKey   = "security_key"
+	CredentialTOTP          = "totp"
+	CredentialRecoveryCodes = "recovery_codes"
+)
+
+// Credential is a passkey, a security key, an authenticator app (TOTP) or the set of
+// recovery codes of an identity.
 type Credential struct {
 	TenantID   string
 	ID         string
@@ -283,12 +306,14 @@ type Credential struct {
 
 // Session is a session of an identity.
 type Session struct {
-	TenantID        string
-	ID              string
-	IdentityID      string
-	TokenHash       []byte
-	AMR             []string
-	ACR             string
+	TenantID   string
+	ID         string
+	IdentityID string
+	TokenHash  []byte
+	AMR        []string
+	ACR        string
+	// Methods are the OathID methods of the authentications of the session.
+	Methods         []string
 	AuthenticatedAt time.Time
 	ExpiresAt       time.Time
 	RevokedAt       *time.Time

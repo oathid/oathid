@@ -43,10 +43,10 @@ func buildPasskeyEnroll(f *store.Flow, d *flowData, s *step) {
 	if len(d.PasskeyCreateOptions) > 0 {
 		s.Nodes = append(s.Nodes, node{
 			Type: "passkey", Name: "passkey", Ceremony: "create", Mediation: "optional",
-			Options: d.PasskeyCreateOptions, Label: &label{"button.passkey_create", "Add a passkey"},
+			Options: d.PasskeyCreateOptions, Label: &label{Key: "button.passkey_create", Text: "Add a passkey"},
 		})
 	}
-	s.Nodes = append(s.Nodes, buttonNode("action", "skip", label{"button.skip", "Not now"}))
+	s.Nodes = append(s.Nodes, buttonNode("action", "skip", label{Key: "button.skip", Text: "Not now"}))
 }
 
 // enroll processes a passkey registration at the passkey_enroll step.

@@ -25,6 +25,10 @@ type softAuthenticator struct {
 	credID     []byte
 	userHandle []byte
 	count      uint32
+	// noUV makes assertions without user verification.
+	noUV bool
+	// transports are the transports of a new credential. The default is internal.
+	transports []string
 }
 
 var b64 = base64.RawURLEncoding
@@ -97,7 +101,7 @@ func (a *softAuthenticator) create(t *testing.T, opts map[string]any) map[string
 		"response": map[string]any{
 			"clientDataJSON":    b64.EncodeToString(a.clientData("webauthn.create", opts["challenge"].(string))),
 			"attestationObject": b64.EncodeToString(att),
-			"transports":        []string{"internal"},
+			"transports":        a.transportList(),
 		},
 		"clientExtensionResults": map[string]any{},
 	}
@@ -107,7 +111,11 @@ func (a *softAuthenticator) create(t *testing.T, opts map[string]any) map[string
 func (a *softAuthenticator) get(t *testing.T, opts map[string]any) map[string]any {
 	t.Helper()
 	a.count++
-	ad := a.authData(0x05, false)
+	flags := byte(0x05)
+	if a.noUV {
+		flags = 0x01
+	}
+	ad := a.authData(flags, false)
 	cd := a.clientData("webauthn.get", opts["challenge"].(string))
 	h := sha256.Sum256(cd)
 	digest := sha256.Sum256(append(append([]byte{}, ad...), h[:]...))
@@ -226,4 +234,11 @@ func TestPasskeyEnrollAndSignIn(t *testing.T) {
 	if creds[0].LastUsedAt == nil {
 		t.Fatal("last_used_at is not set")
 	}
+}
+
+func (a *softAuthenticator) transportList() []string {
+	if len(a.transports) == 0 {
+		return []string{"internal"}
+	}
+	return a.transports
 }

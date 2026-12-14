@@ -26,6 +26,7 @@ const (
 	CauseSignOut         = "sign_out"
 	CauseAdmin           = "admin"
 	CauseRefreshReuse    = "refresh_token_reuse"
+	CauseCodeReuse       = "authorization_code_reuse"
 	CauseIdentityDeleted = "identity_deleted"
 )
 
@@ -48,6 +49,7 @@ type CreateParams struct {
 	IdentityID string
 	AMR        []string
 	ACR        string
+	Methods    []string
 	ClientID   string
 	IP         string
 	UserAgent  string
@@ -77,6 +79,7 @@ func (m *Manager) Create(ctx context.Context, q *store.Q, t *store.Tenant, p Cre
 		TokenHash:       id.Hash(token),
 		AMR:             p.AMR,
 		ACR:             p.ACR,
+		Methods:         p.Methods,
 		AuthenticatedAt: now,
 		ExpiresAt:       now.Add(t.Settings.SessionTTL()),
 		IPAddress:       ptr(p.IP),
@@ -87,7 +90,7 @@ func (m *Manager) Create(ctx context.Context, q *store.Q, t *store.Tenant, p Cre
 	}
 	if err := audit.Write(ctx, q, t.ID, audit.Entry{
 		Action: "session.created", TargetType: "session", TargetID: s.ID,
-		Details: map[string]any{"identity_id": s.IdentityID, "amr": s.AMR, "acr": s.ACR},
+		Details: map[string]any{"identity_id": s.IdentityID, "amr": s.AMR, "acr": s.ACR, "methods": s.Methods},
 	}); err != nil {
 		return nil, "", err
 	}
@@ -101,6 +104,21 @@ func (m *Manager) Create(ctx context.Context, q *store.Q, t *store.Tenant, p Cre
 		return nil, "", err
 	}
 	return s, token, nil
+}
+
+// Reauthenticate records a new authentication of an active session: the time, and
+// the AMR values, the ACR value and the methods. The caller merges the values. It
+// writes the audit event session.reauthenticated. Call it in a transaction.
+func (m *Manager) Reauthenticate(ctx context.Context, q *store.Q, t *store.Tenant, s *store.Session, amr []string, acr string, methods []string) error {
+	s.AMR, s.ACR, s.Methods = amr, acr, methods
+	s.AuthenticatedAt = time.Now().UTC()
+	if err := q.UpdateSessionAuthentication(ctx, s); err != nil {
+		return err
+	}
+	return audit.Write(ctx, q, t.ID, audit.Entry{
+		Action: "session.reauthenticated", TargetType: "session", TargetID: s.ID,
+		Details: map[string]any{"identity_id": s.IdentityID, "amr": s.AMR, "acr": s.ACR, "methods": s.Methods},
+	})
 }
 
 // SetCookie sets the session cookie.

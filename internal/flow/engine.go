@@ -76,6 +76,7 @@ const (
 	typeSignIn       = "sign_in"
 	typeRegistration = "registration"
 	typeVerification = "verification"
+	typeSettings     = "settings"
 
 	modeBrowser = "browser"
 	modeNative  = "native"
@@ -88,9 +89,18 @@ const (
 	stepIdentifier    = "identifier"
 	stepCode          = "code"
 	stepPasskeyEnroll = "passkey_enroll"
+	stepSecondFactor  = "second_factor"
+	stepStepUp        = "step_up"
+	stepSettings      = "settings"
+	stepTOTPEnroll    = "totp_enroll"
+	stepRecoveryCodes = "recovery_codes"
+	stepRecoveryCode  = "recovery_code"
 
-	methodPasskey   = "passkey"
-	methodEmailCode = "email_code"
+	methodPasskey      = "passkey"
+	methodEmailCode    = "email_code"
+	methodSecurityKey  = "security_key"
+	methodTOTP         = "totp"
+	methodRecoveryCode = "recovery_code"
 
 	flowCookieBase = "oathid_flow"
 	csrfHeader     = "X-OathID-CSRF"
@@ -125,6 +135,9 @@ type flowData struct {
 	PasskeyGetOptions    json.RawMessage       `json:"passkey_get_options,omitempty"`
 	PasskeyCreate        *webauthn.SessionData `json:"passkey_create,omitempty"`
 	PasskeyCreateOptions json.RawMessage       `json:"passkey_create_options,omitempty"`
+	// SecurityKeyCreate holds the options of a new security key (settings flow).
+	SecurityKeyCreate        *webauthn.SessionData `json:"security_key_create,omitempty"`
+	SecurityKeyCreateOptions json.RawMessage       `json:"security_key_create_options,omitempty"`
 
 	SessionID  string `json:"session_id,omitempty"`
 	Registered bool   `json:"registered,omitempty"`
@@ -134,6 +147,25 @@ type flowData struct {
 	// Methods is a copy of the methods of Auth. A flow of an earlier release has
 	// only this field. Remove it in a release after Preview 2.
 	Methods []string `json:"methods,omitempty"`
+
+	// Offer are the methods that the choice step (second_factor or step_up)
+	// offers. MFA tells that the identity has a second factor.
+	Offer []string `json:"offer,omitempty"`
+	MFA   bool     `json:"mfa,omitempty"`
+
+	// Pending holds the values of a settings change that waits for a recent
+	// authentication (record 0023).
+	Pending json.RawMessage `json:"pending,omitempty"`
+	// TOTPEnroll is the new TOTP secret of the totp_enroll step, encrypted with the
+	// master key.
+	TOTPEnroll []byte `json:"totp_enroll,omitempty"`
+
+	// The data of the view functions. The flow does not store them.
+	settings *settingsView
+	totpView *totpView
+	// newCodes are the recovery codes that the submit made. Only the response of
+	// that submit shows them: the flow never stores them.
+	newCodes []string
 }
 
 func (d *flowData) has(method string) bool {
@@ -266,6 +298,35 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := &flowData{Def: def.Definition, Locale: localeOf(r, t, i18n.Hints{Requested: req.Locale})}
+	kind := flowKinds[req.Type]
+	if kind.session {
+		// Only a first-party client can start a flow of the current session, in
+		// the two modes. Else a different client could change the credentials.
+		if !c.FirstParty {
+			httpx.WriteProblem(w, r, httpx.E(httpx.ErrFirstPartyRequired, ""))
+			return
+		}
+		// The flow belongs to the current session of the request.
+		s, err := e.flowSession(r, t, req.Mode)
+		if errors.Is(err, session.ErrNoSession) {
+			httpx.WriteProblem(w, r, httpx.E(httpx.ErrUnauthenticated, ""))
+			return
+		}
+		if err != nil {
+			httpx.WriteProblem(w, r, err)
+			return
+		}
+		ident, err := q.GetIdentity(ctx, t.ID, s.IdentityID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && ident.State != "active") {
+			httpx.WriteProblem(w, r, httpx.E(httpx.ErrUnauthenticated, ""))
+			return
+		}
+		if err != nil {
+			httpx.WriteProblem(w, r, err)
+			return
+		}
+		d.SessionID, d.IdentityID, d.Identifier = s.ID, ident.ID, emailOf(ident)
+	}
 	var returnTo *string
 	if req.Mode == modeBrowser {
 		if req.ReturnTo != nil && *req.ReturnTo != "" {
@@ -281,6 +342,10 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteProblem(w, r, httpx.E(httpx.ErrFirstPartyRequired, ""))
 			return
 		}
+	}
+	// In native mode, a flow of the current session gives no authorization code,
+	// thus it needs no PKCE values.
+	if req.Mode == modeNative && !kind.session {
 		if req.CodeChallengeMethod == "" {
 			req.CodeChallengeMethod = "S256"
 		}
@@ -298,6 +363,10 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 	f, flowToken, err := e.create(w, r, t, c, req.Type, req.Mode, returnTo, d)
 	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	if err := e.view(ctx, t, f, d); err != nil {
 		httpx.WriteProblem(w, r, err)
 		return
 	}
@@ -353,6 +422,9 @@ func (e *Engine) create(w http.ResponseWriter, r *http.Request, t *store.Tenant,
 	ctx := r.Context()
 	now := time.Now().UTC()
 	step := stepIdentifier
+	if k := flowKinds[typ]; k.firstStep != "" {
+		step = k.firstStep
+	}
 	f := &store.Flow{
 		TenantID: t.ID, ID: id.New(id.Flow), Type: typ, Mode: mode, State: stateActive, ClientID: c.ID,
 		Step: &step, ReturnTo: returnTo, ExpiresAt: now.Add(t.Settings.FlowTTL()),
@@ -440,7 +512,43 @@ func (e *Engine) load(r *http.Request, t *store.Tenant, csrf bool) (*store.Flow,
 	if err := checkBinding(r, t, f, csrf); err != nil {
 		return nil, err
 	}
+	if err := e.checkSession(r, t, f); err != nil {
+		return nil, err
+	}
 	return f, nil
+}
+
+// flowSession returns the current session of a request for a flow of the current
+// session. In native mode, only the bearer access token gives the session.
+func (e *Engine) flowSession(r *http.Request, t *store.Tenant, mode string) (*store.Session, error) {
+	if mode == modeNative && r.Header.Get("Authorization") == "" {
+		return nil, session.ErrNoSession
+	}
+	return e.currentSession(r, t)
+}
+
+// checkSession makes sure that a request for a flow of the current session comes
+// with that session. Without an active session, the problem is unauthenticated. With
+// a different session, the problem is forbidden.
+func (e *Engine) checkSession(r *http.Request, t *store.Tenant, f *store.Flow) error {
+	if !flowKinds[f.Type].session || f.State != stateActive {
+		return nil
+	}
+	d, err := decodeData(f)
+	if err != nil {
+		return err
+	}
+	s, err := e.flowSession(r, t, f.Mode)
+	if errors.Is(err, session.ErrNoSession) {
+		return httpx.E(httpx.ErrUnauthenticated, "")
+	}
+	if err != nil {
+		return err
+	}
+	if d.SessionID == "" || subtle.ConstantTimeCompare([]byte(s.ID), []byte(d.SessionID)) != 1 {
+		return httpx.E(httpx.ErrForbidden, "the flow belongs to a different session")
+	}
+	return nil
 }
 
 // expire sets the state of an active flow to expired.
@@ -480,6 +588,10 @@ func (e *Engine) handleGet(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := decodeData(f)
 	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	if err := e.view(ctx, t, f, d); err != nil {
 		httpx.WriteProblem(w, r, err)
 		return
 	}
@@ -527,7 +639,8 @@ func (e *Engine) handleCancel(w http.ResponseWriter, r *http.Request) {
 // oathid.flow.failed event. The caller writes the flow.
 func failFlow(ctx context.Context, q *store.Q, t *store.Tenant, f *store.Flow, d *flowData, failure string) error {
 	f.State, f.Step, f.Result = stateFailed, nil, nil
-	d.CodeHash, d.PasskeyGet, d.PasskeyCreate = nil, nil, nil
+	d.CodeHash, d.PasskeyGet, d.PasskeyCreate, d.Pending, d.TOTPEnroll = nil, nil, nil, nil, nil
+	d.SecurityKeyCreate = nil
 	data, err := json.Marshal(d)
 	if err != nil {
 		return err

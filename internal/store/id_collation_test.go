@@ -46,8 +46,18 @@ type list struct {
 	newestFirst bool
 	// want is the IDs of seedMixed in the order of the list.
 	want []string
+	// since is the first migration that adds a column that the query names. The
+	// code of release N runs only on schema N (the migration job runs before the
+	// rolling restart), and the deployment needs only N-1 code on schema N. Thus a
+	// list with a later column does not run on the previous schema.
+	since string
 	// page reads one page of one item after the cursor.
 	page func(ctx context.Context, q *store.Q, cursor string) (ids []string, next string, err error)
+}
+
+// onSchema tells if the query of the list can run on the schema.
+func (l list) onSchema(schema string) bool {
+	return schema == "latest" || l.since == "" || l.since <= schema
 }
 
 // lists returns each list that orders by a text ID.
@@ -105,7 +115,7 @@ func lists() []list {
 				l, next, err := q.ListWebhooks(ctx, mixedTenant, p(c))
 				return idsOf(l, func(v *store.Webhook) string { return v.ID }), next, err
 			}},
-		{name: "ListSessions", index: "sessions_pkey", newestFirst: true, want: byteOrder("ses_", mixedIDs, true),
+		{name: "ListSessions", index: "sessions_pkey", newestFirst: true, since: "0004", want: byteOrder("ses_", mixedIDs, true),
 			page: func(ctx context.Context, q *store.Q, c string) ([]string, string, error) {
 				l, next, err := q.ListSessions(ctx, mixedTenant, mixedIdentity, false, p(c))
 				return idsOf(l, func(v *store.Session) string { return v.ID }), next, err
@@ -132,6 +142,9 @@ func TestListsOnPreviousAndCurrentSchema(t *testing.T) {
 			checkPages := func(schema string) {
 				t.Helper()
 				for _, l := range lists() {
+					if !l.onSchema(schema) {
+						continue
+					}
 					if got := readPages(t, ctx, s.Q(), l); !slices.Equal(got, l.want) {
 						t.Errorf("schema %s, %s: pages give %v, want %v", schema, l.name, got, l.want)
 					}
@@ -185,6 +198,9 @@ func TestListPlansUseIndexOrder(t *testing.T) {
 			checkPlans := func(schema string, wantIndexOrder bool) {
 				t.Helper()
 				for _, l := range lists() {
+					if !l.onSchema(schema) {
+						continue
+					}
 					// The first page and a page after a cursor.
 					for _, cursor := range []string{"", l.want[0]} {
 						plan := explainList(t, ctx, s, l, cursor)
@@ -336,8 +352,11 @@ func seedMixed(t *testing.T, s *store.Store) {
 	}
 	now := time.Now()
 	for _, m := range mixedIDs {
-		must(q.CreateSession(ctx, &store.Session{TenantID: mixedTenant, ID: "ses_" + m, IdentityID: mixedIdentity,
-			TokenHash: id.Hash("ses_" + m), ACR: "aal1", AuthenticatedAt: now, ExpiresAt: now.Add(time.Hour)}))
+		// The seed runs on the previous schema: the INSERT of the previous release names no column of a later migration.
+		_, err := s.Pool().Exec(ctx, `INSERT INTO sessions (tenant_id, id, identity_id, token_hash, amr, acr,
+			authenticated_at, expires_at) VALUES ($1, $2, $3, $4, '{}', 'aal1', $5, $6)`,
+			mixedTenant, "ses_"+m, mixedIdentity, id.Hash("ses_"+m), now, now.Add(time.Hour))
+		must(err)
 	}
 }
 

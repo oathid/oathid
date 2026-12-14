@@ -131,3 +131,73 @@ func (e *Engine) beginRegistration(t *store.Tenant, d *flowData, creds []webauth
 	d.PasskeyCreate, d.PasskeyCreateOptions = sd, opts
 	return nil
 }
+
+// beginSecurityKeyRegistration makes the options of a new security key for the
+// identity of the flow and keeps the session data in d. A security key is a second
+// factor: the options discourage a discoverable credential and user verification.
+// They do not restrict the transports or the authenticator attachment.
+func (e *Engine) beginSecurityKeyRegistration(t *store.Tenant, d *flowData, creds []webauthn.Credential) error {
+	wa, err := e.webAuthn(t)
+	if err != nil {
+		return err
+	}
+	if d.IdentityID == "" {
+		return errors.New("flow: no identity for the security key")
+	}
+	user := &waUser{id: []byte(d.IdentityID), name: d.Identifier, creds: creds}
+	var exclude []protocol.CredentialDescriptor
+	for _, c := range creds {
+		exclude = append(exclude, c.Descriptor())
+	}
+	creation, sd, err := wa.BeginRegistration(user,
+		webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
+			ResidentKey:        protocol.ResidentKeyRequirementDiscouraged,
+			RequireResidentKey: protocol.ResidentKeyNotRequired(),
+			UserVerification:   protocol.VerificationDiscouraged,
+		}),
+		webauthn.WithExclusions(exclude),
+	)
+	if err != nil {
+		return err
+	}
+	opts, err := json.Marshal(creation.Response)
+	if err != nil {
+		return err
+	}
+	d.SecurityKeyCreate, d.SecurityKeyCreateOptions = sd, opts
+	return nil
+}
+
+// beginLoginFor makes the options of a sign-in with one of the WebAuthn credentials
+// of an identity (a passkey or a security key) and keeps the session data in d.
+// allowCredentials holds each credential with its stored transports. The options do
+// not restrict the transports or the authenticator attachment, thus a phone can
+// sign in across devices with the hybrid transport.
+func (e *Engine) beginLoginFor(t *store.Tenant, d *flowData, creds []*store.Credential) error {
+	wa, err := e.webAuthn(t)
+	if err != nil {
+		return err
+	}
+	if len(creds) == 0 {
+		return errors.New("flow: no WebAuthn credential")
+	}
+	user := &waUser{id: []byte(d.IdentityID), name: d.Identifier}
+	for _, c := range creds {
+		var wc webauthn.Credential
+		if err := json.Unmarshal(c.Data, &wc); err != nil {
+			return err
+		}
+		user.creds = append(user.creds, wc)
+	}
+	// BeginLogin puts each credential with its transports in allowCredentials.
+	assertion, sd, err := wa.BeginLogin(user, webauthn.WithUserVerification(protocol.VerificationPreferred))
+	if err != nil {
+		return err
+	}
+	opts, err := json.Marshal(assertion.Response)
+	if err != nil {
+		return err
+	}
+	d.PasskeyGet, d.PasskeyGetOptions = sd, opts
+	return nil
+}

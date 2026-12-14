@@ -1,0 +1,400 @@
+package flow
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/webauthn"
+
+	"github.com/oathid/oathid/internal/risk"
+	"github.com/oathid/oathid/internal/session"
+	"github.com/oathid/oathid/internal/store"
+)
+
+// identityMethods are the authentication methods of an identity.
+type identityMethods struct {
+	ident *store.Identity
+	// webauthn are the passkeys and the security keys.
+	webauthn []*store.Credential
+	totp     []*store.Credential
+	email    bool
+	// recoveryLeft is the number of unused recovery codes.
+	recoveryLeft int
+}
+
+// isWebAuthn tells if the method uses a WebAuthn credential.
+func isWebAuthn(method string) bool { return method == methodPasskey || method == methodSecurityKey }
+
+// mfa tells if the identity has a second factor: an authenticator app or a
+// security key.
+func (m *identityMethods) mfa() bool {
+	if len(m.totp) > 0 {
+		return true
+	}
+	for _, c := range m.webauthn {
+		if c.Type == store.CredentialSecurityKey {
+			return true
+		}
+	}
+	return false
+}
+
+// loadMethods reads the identity of the flow and its credentials.
+func (o *op) loadMethods() (*identityMethods, error) {
+	ident, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID)
+	if err != nil {
+		return nil, err
+	}
+	creds, err := o.q.ListCredentials(o.ctx, o.t.ID, ident.ID)
+	if err != nil {
+		return nil, err
+	}
+	m := &identityMethods{ident: ident, email: emailOf(ident) != ""}
+	for _, c := range creds {
+		switch c.Type {
+		case store.CredentialPasskey, store.CredentialSecurityKey:
+			m.webauthn = append(m.webauthn, c)
+		case store.CredentialTOTP:
+			m.totp = append(m.totp, c)
+		case store.CredentialRecoveryCodes:
+			m.recoveryLeft += recoveryLeft(c)
+		}
+	}
+	return m, nil
+}
+
+// signInSatisfied is the rule of a sign-in: if the identity has a second factor,
+// or if the flow has a target ACR value of AAL2, the factors must give AAL2. Else
+// one factor is sufficient.
+func signInSatisfied(o *op, m *identityMethods) bool {
+	if !o.d.Auth.authenticated() {
+		return false
+	}
+	if m.mfa() {
+		return o.d.Auth.meets(session.AAL2)
+	}
+	return o.d.Auth.meets(o.d.Auth.TargetACR)
+}
+
+// signInAuthenticated makes the session and completes the flow. The identity must be
+// active at this time: an administrator can disable it after the first factor.
+func signInAuthenticated(o *op) error {
+	ident, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if ident == nil || ident.State != "active" {
+		return failFlow(o.ctx, o.q, o.t, o.f, o.d, "identity_inactive")
+	}
+	if err := o.authenticate(o.d.IdentityID); err != nil {
+		return err
+	}
+	return o.complete()
+}
+
+// factorDone continues the flow after a completed factor. If the factors are
+// sufficient, the flow type continues. Else the flow goes to the choice step, which
+// offers the other methods of the identity.
+func (o *op) factorDone() error {
+	k := flowKinds[o.f.Type]
+	m, err := o.loadMethods()
+	if err != nil {
+		return err
+	}
+	satisfied := signInSatisfied
+	if k.satisfied != nil {
+		satisfied = k.satisfied
+	}
+	if satisfied(o, m) {
+		o.d.Offer, o.d.MFA = nil, false
+		if k.authenticated != nil {
+			return k.authenticated(o)
+		}
+		return signInAuthenticated(o)
+	}
+	choice := k.choiceStep
+	if choice == "" {
+		choice = stepSecondFactor
+	}
+	return o.enterChoice(choice, m)
+}
+
+// enterChoice sets the choice step: the methods of the identity that the person did
+// not use in the flow. For a passkey or a security key, it makes the sign-in
+// options with all WebAuthn credentials of the identity.
+func (o *op) enterChoice(stepName string, m *identityMethods) error {
+	var offer []string
+	o.d.PasskeyGet, o.d.PasskeyGetOptions = nil, nil
+	// The flow definition limits the passkeys and the email codes. The settings
+	// flow uses the email code only if the sign_in flow has it.
+	emailOK := o.d.has(methodEmailCode)
+	if o.f.Type == typeSettings {
+		var err error
+		if emailOK, err = o.emailSignIn(); err != nil {
+			return err
+		}
+	}
+	// A security key is a second factor: the choice offers it as TOTP. A passkey
+	// needs the passkey method of the flow definition.
+	var webauthnCreds []*store.Credential
+	for _, c := range m.webauthn {
+		if c.Type == store.CredentialSecurityKey || o.d.has(methodPasskey) {
+			webauthnCreds = append(webauthnCreds, c)
+		}
+	}
+	if len(webauthnCreds) > 0 && !o.d.Auth.did(methodPasskey) && !o.d.Auth.did(methodSecurityKey) {
+		if err := o.e.beginLoginFor(o.t, o.d, webauthnCreds); err != nil {
+			slog.WarnContext(o.ctx, "passkey options not available", "tenant", o.t.ID, "err", err)
+		} else {
+			offer = append(offer, methodPasskey)
+		}
+	}
+	if len(m.totp) > 0 && !o.d.Auth.did(methodTOTP) {
+		offer = append(offer, methodTOTP)
+	}
+	if m.email && emailOK && !o.d.Auth.did(methodEmailCode) {
+		offer = append(offer, methodEmailCode)
+	}
+	if m.recoveryLeft > 0 && !o.d.Auth.did(methodRecoveryCode) {
+		offer = append(offer, methodRecoveryCode)
+	}
+	o.d.Offer, o.d.MFA = offer, m.mfa()
+	o.f.Step = &stepName
+	o.dirty = true
+	return nil
+}
+
+func (d *flowData) offers(method string) bool {
+	for _, m := range d.Offer {
+		if m == method {
+			return true
+		}
+	}
+	return false
+}
+
+// handleChoice processes a submit at a choice step: a passkey, a method with its
+// values, or the cancel action.
+func handleChoice(o *op, values map[string]json.RawMessage) error {
+	if action, found := values["action"]; found {
+		var a string
+		if err := json.Unmarshal(action, &a); err != nil || a != "cancel" {
+			return invalidValue("action")
+		}
+		if k := flowKinds[o.f.Type]; k.cancel != nil {
+			return k.cancel(o)
+		}
+		o.status = http.StatusOK
+		return failFlow(o.ctx, o.q, o.t, o.f, o.d, "flow_cancelled")
+	}
+	if raw, ok := values["passkey"]; ok {
+		if !o.d.offers(methodPasskey) {
+			return invalidValue("passkey")
+		}
+		return o.passkeyFactor(raw)
+	}
+	method, ok := str(values, "method")
+	if !ok || !o.d.offers(method) {
+		return invalidValue("method")
+	}
+	switch method {
+	case methodTOTP:
+		code, ok := str(values, "totp_code")
+		if !ok {
+			return invalidValue("totp_code")
+		}
+		return o.totpFactor(code)
+	case methodEmailCode:
+		return o.emailFactor()
+	case methodRecoveryCode:
+		next := stepRecoveryCode
+		o.f.Step = &next
+		o.dirty = true
+		return nil
+	}
+	return invalidValue("method")
+}
+
+// buildChoice adds the nodes of a choice step after the intro text node. If the step
+// offers no method, it has only the text node step_up_unavailable and the cancel
+// button.
+func buildChoice(d *flowData, s *step, intro node, cancel *label) {
+	if len(d.Offer) == 0 {
+		m := msgACRUnavailable
+		l := lblCancel
+		if cancel != nil {
+			l = *cancel
+		}
+		s.Nodes = append(s.Nodes, node{Type: "text", Name: "step_up_unavailable", Text: &m}, buttonNode("action", "cancel", l))
+		return
+	}
+	s.Nodes = append(s.Nodes, intro)
+	for _, method := range d.Offer {
+		switch method {
+		case methodPasskey:
+			if len(d.PasskeyGetOptions) > 0 {
+				l := lblSecurityKey
+				s.Nodes = append(s.Nodes, node{
+					Type: "passkey", Name: "passkey", Group: "passkey", Ceremony: "get", Mediation: "optional",
+					Options: d.PasskeyGetOptions, Label: &l,
+				})
+			}
+		case methodTOTP:
+			n := inputNode("totp_code", "code", false, lblTOTPCode, totpAttributes())
+			n.Group = "totp"
+			b := buttonNode("method", methodTOTP, lblContinue)
+			b.Group = "totp"
+			s.Nodes = append(s.Nodes, n, b)
+		case methodEmailCode:
+			b := buttonNode("method", methodEmailCode, lblEmailCode)
+			b.Group = "email"
+			s.Nodes = append(s.Nodes, b)
+		case methodRecoveryCode:
+			b := buttonNode("method", methodRecoveryCode, lblUseRecoveryCode)
+			b.Group = "recovery_code"
+			s.Nodes = append(s.Nodes, b)
+		}
+	}
+	if cancel != nil {
+		s.Nodes = append(s.Nodes, buttonNode("action", "cancel", *cancel))
+	}
+}
+
+// totpAttributes are the HTML attributes of a TOTP code input.
+func totpAttributes() map[string]string {
+	return map[string]string{"autocomplete": "one-time-code", "inputmode": "numeric", "maxlength": "6", "pattern": "[0-9]{6}"}
+}
+
+// emailFactor sends an email code to the email address of the identity and goes to
+// the code step.
+func (o *op) emailFactor() error {
+	// Each email of the flow counts as a resend, thus a loop of cancel and email
+	// code cannot send more emails than a code step.
+	if o.d.CodeSentAt != nil {
+		if o.d.Resends >= maxResends || o.now.Sub(*o.d.CodeSentAt) < resendInterval {
+			o.status = http.StatusBadRequest
+			o.fb.step = append(o.fb.step, msgResendLimit)
+			return nil
+		}
+		o.d.Resends++
+	}
+	o.d.NoCode = false
+	if err := o.issueCode(true); err != nil {
+		return err
+	}
+	next := stepCode
+	o.f.Step = &next
+	o.dirty = true
+	return nil
+}
+
+// totpFactor does a check of a TOTP code of the identity. Incorrect codes count for
+// each identity in the risk engine.
+func (o *op) totpFactor(code string) error {
+	in := o.riskInput()
+	until, err := o.e.d.Risk.FactorBlocked(o.ctx, o.q, o.t, in, risk.CauseTOTPGuessing)
+	if err != nil {
+		return err
+	}
+	if until != nil {
+		o.problem = o.rateLimited(until)
+		return nil
+	}
+	ok, err := o.checkTOTP(code)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		until, err := o.e.d.Risk.FactorFailure(o.ctx, o.q, o.t, in, risk.CauseTOTPGuessing)
+		if err != nil {
+			return err
+		}
+		if until != nil {
+			o.problem = o.rateLimited(until)
+			return nil
+		}
+		o.status = http.StatusBadRequest
+		o.fb.node("totp_code", msgCodeInvalid)
+		return nil
+	}
+	o.addFactor(methodTOTP, []string{"otp"}, false)
+	return o.factorDone()
+}
+
+// passkeyFactor does a check of an assertion of a WebAuthn credential of the
+// identity at a choice step.
+func (o *op) passkeyFactor(raw json.RawMessage) error {
+	m, err := o.loadMethods()
+	if err != nil {
+		return err
+	}
+	fail := func(reason error) error {
+		slog.InfoContext(o.ctx, "passkey factor failed", "tenant", o.t.ID, "flow", o.f.ID, "err", reason)
+		o.status = http.StatusBadRequest
+		o.fb.node("passkey", msgPasskeyInvalid)
+		if err := o.e.beginLoginFor(o.t, o.d, m.webauthn); err == nil {
+			o.dirty = true
+		}
+		return nil
+	}
+	if o.d.PasskeyGet == nil || len(m.webauthn) == 0 {
+		return fail(errors.New("no passkey session"))
+	}
+	wa, err := o.e.webAuthn(o.t)
+	if err != nil {
+		return err
+	}
+	parsed, err := protocol.ParseCredentialRequestResponseBytes(raw)
+	if err != nil {
+		return fail(err)
+	}
+	user, err := waUserOf(m.ident, m.webauthn)
+	if err != nil {
+		return err
+	}
+	wc, err := wa.ValidateLogin(user, *o.d.PasskeyGet, parsed)
+	if err != nil {
+		return fail(err)
+	}
+	if wc.Authenticator.CloneWarning {
+		return fail(errors.New("the sign counter of the credential went back"))
+	}
+	var cred *store.Credential
+	for _, c := range m.webauthn {
+		if string(c.WebAuthnID) == string(wc.ID) {
+			cred = c
+		}
+	}
+	if cred == nil {
+		return fail(errors.New("unknown credential"))
+	}
+	data, err := json.Marshal(wc)
+	if err != nil {
+		return err
+	}
+	if err := o.q.UpdateCredentialUse(o.ctx, o.t.ID, cred.ID, data, o.now); err != nil {
+		return err
+	}
+	o.d.PasskeyGet, o.d.PasskeyGetOptions = nil, nil
+	// The user verification of this assertion counts, not the stored flag of the
+	// credential: go-webauthn keeps that flag true after one verification.
+	uv := parsed.Response.AuthenticatorData.Flags.HasUserVerified()
+	o.addFactor(cred.Type, webAuthnAMR(uv), uv)
+	return o.factorDone()
+}
+
+// waUserOf returns the WebAuthn user of an identity with its WebAuthn credentials.
+func waUserOf(ident *store.Identity, creds []*store.Credential) (*waUser, error) {
+	u := &waUser{id: []byte(ident.ID), name: emailOf(ident)}
+	for _, c := range creds {
+		var wc webauthn.Credential
+		if err := json.Unmarshal(c.Data, &wc); err != nil {
+			return nil, err
+		}
+		u.creds = append(u.creds, wc)
+	}
+	return u, nil
+}
