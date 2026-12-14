@@ -16,6 +16,7 @@ import (
 var forbiddenKeys = map[string]bool{
 	"token_hash": true, "code_hash": true, "key_hash": true, "secret": true, "secret_enc": true, "hash": true, "hashes": true,
 	"password": true, "password_hash": true, "public_key": true, "publicKey": true, "private_key": true, "data": true,
+	"secret_hash": true,
 }
 
 // findKeys returns the forbidden member names of v at each level.
@@ -82,6 +83,11 @@ func TestSessionExport(t *testing.T) {
 				IPAddress *string `json:"ip_address"`
 			} `json:"device"`
 		} `json:"sessions"`
+		Devices []struct {
+			ID        string  `json:"id"`
+			ExpiresAt string  `json:"expires_at"`
+			RevokedAt *string `json:"revoked_at"`
+		} `json:"devices"`
 		Consents []struct {
 			ClientID      string   `json:"client_id"`
 			ClientName    string   `json:"client_name"`
@@ -126,6 +132,14 @@ func TestSessionExport(t *testing.T) {
 	}
 	if len(doc.Sessions) != 2 || !found {
 		t.Fatalf("sessions: %s", res.raw)
+	}
+	// The known device of the browser of the registration (issue #142), without the
+	// device cookie.
+	if len(doc.Devices) != 1 || doc.Devices[0].ID != deviceIDOf(t, b) || doc.Devices[0].ExpiresAt == "" || doc.Devices[0].RevokedAt != nil {
+		t.Fatalf("devices: %s", res.raw)
+	}
+	if strings.Contains(string(res.raw), deviceCookieOf(t, b)) {
+		t.Fatal("the export contains the device cookie")
 	}
 	// The consents, also a revoked consent.
 	if len(doc.Consents) != 1 || doc.Consents[0].ClientID != "cli_third" || doc.Consents[0].ClientName != "Third" ||

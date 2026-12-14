@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/oathid/oathid/internal/audit"
+	"github.com/oathid/oathid/internal/device"
 	"github.com/oathid/oathid/internal/events"
 	"github.com/oathid/oathid/internal/session"
 )
@@ -141,6 +142,13 @@ func (o *op) authenticate(identityID string) error {
 	o.sess = s
 	if o.f.Mode == modeBrowser {
 		o.token = token
+		// Each sign-in in browser mode gives the browser a device cookie of the
+		// identity (issue #142).
+		dev, value, err := device.Issue(o.ctx, o.q, o.r, o.t, identityID, o.now)
+		if err != nil {
+			return err
+		}
+		o.deviceCookie, o.deviceExpires = value, dev.ExpiresAt
 	}
 	o.dirty = true
 	return nil

@@ -19,13 +19,14 @@ const ExportDisposition = `attachment; filename="oathid-export.json"`
 
 // Export is the IdentityExport schema.
 type Export struct {
-	ExportedAt  time.Time          `json:"exported_at"`
-	Identity    ExportIdentity     `json:"identity"`
-	Identifiers []ExportIdentifier `json:"identifiers"`
-	Credentials []ExportCredential `json:"credentials"`
-	Sessions    []ExportSession    `json:"sessions"`
-	Consents    []ExportConsent    `json:"consents"`
-	AuditEvents []ExportAuditEvent `json:"audit_events"`
+	ExportedAt  time.Time           `json:"exported_at"`
+	Identity    ExportIdentity      `json:"identity"`
+	Identifiers []ExportIdentifier  `json:"identifiers"`
+	Credentials []ExportCredential  `json:"credentials"`
+	Sessions    []ExportSession     `json:"sessions"`
+	Devices     []ExportKnownDevice `json:"devices"`
+	Consents    []ExportConsent     `json:"consents"`
+	AuditEvents []ExportAuditEvent  `json:"audit_events"`
 }
 
 // ExportIdentity is the identity and its traits.
@@ -75,6 +76,17 @@ type ExportSession struct {
 	ACR             string       `json:"acr"`
 	Methods         []string     `json:"methods"`
 	Device          ExportDevice `json:"device"`
+}
+
+// ExportKnownDevice is one known device (a browser with a device cookie of the
+// identity), without the hash of its secret.
+type ExportKnownDevice struct {
+	ID         string     `json:"id"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt time.Time  `json:"last_used_at"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	RevokedAt  *time.Time `json:"revoked_at"`
+	UserAgent  *string    `json:"user_agent"`
 }
 
 // ExportConsent is one consent record.
@@ -144,7 +156,7 @@ func BuildExport(ctx context.Context, q *store.Q, tenantID, identityID string) (
 			CreatedAt: ident.CreatedAt.UTC(), UpdatedAt: ident.UpdatedAt.UTC(),
 		},
 		Identifiers: []ExportIdentifier{}, Credentials: []ExportCredential{}, Sessions: []ExportSession{},
-		Consents: []ExportConsent{}, AuditEvents: []ExportAuditEvent{},
+		Devices: []ExportKnownDevice{}, Consents: []ExportConsent{}, AuditEvents: []ExportAuditEvent{},
 	}
 	for _, i := range ident.Identifiers {
 		x.Identifiers = append(x.Identifiers, ExportIdentifier{
@@ -178,6 +190,16 @@ func BuildExport(ctx context.Context, q *store.Q, tenantID, identityID string) (
 			break
 		}
 		page.Cursor = next
+	}
+	devices, err := q.ListAllDevices(ctx, tenantID, identityID)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range devices {
+		x.Devices = append(x.Devices, ExportKnownDevice{
+			ID: d.ID, CreatedAt: d.CreatedAt.UTC(), LastUsedAt: d.LastUsedAt.UTC(), ExpiresAt: d.ExpiresAt.UTC(),
+			RevokedAt: utcPtr(d.RevokedAt), UserAgent: d.UserAgent,
+		})
 	}
 	consents, err := q.ListConsents(ctx, tenantID, identityID)
 	if err != nil {

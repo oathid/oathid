@@ -34,6 +34,8 @@ tags:
     description: Start, read, submit and cancel flows.
   - name: session
     description: The session of the current browser or app.
+  - name: devices
+    description: The known devices of the current identity.
   - name: theme
     description: The theme document of a client.
   - name: operations
@@ -156,6 +158,15 @@ paths:
         response is `400` with the flow, and the nodes have the messages. The risk
         engine evaluates each submit. Its action is `allow`, `delay` or `block`. A
         `delay` makes the response slower. A `block` gives `429`.
+
+        Known devices: when a browser flow makes a session, the response also sets the
+        device cookie `__Host-oathid_device` for the identity (365 days). A browser
+        submit with a valid device cookie of the identity of the code address uses the
+        counters of that device for email codes: the wait between codes, the delay
+        after incorrect codes and the block of a source of incorrect codes. The shared
+        counters of the identifier do not apply to it. The limit of 5 tries for each
+        code stays. A code to a new address (the change of the email address) always
+        uses the shared counters.
       security:
         - flowCookie: []
         - flowToken: []
@@ -176,7 +187,9 @@ paths:
             RateLimit-Policy:
               $ref: '#/components/headers/RateLimit-Policy'
             Set-Cookie:
-              description: Browser mode only. The session cookie `__Host-oathid_session` when the flow makes a session.
+              description: |
+                Browser mode only. The session cookie `__Host-oathid_session` and the
+                device cookie `__Host-oathid_device` when the flow makes a session.
               schema:
                 type: string
           content:
@@ -407,6 +420,96 @@ paths:
           $ref: '#/components/responses/Problem404'
         default:
           $ref: '#/components/responses/ProblemDefault'
+  /v1/devices:
+    get:
+      tags: [devices]
+      operationId: listDevices
+      summary: List the known devices of the current identity
+      description: |
+        Returns the active known devices of the identity of the current session, the
+        newest first. A known device is a browser with a device cookie of the identity.
+        OathID sets the cookie when a browser flow makes a session. A device is active
+        if it is not revoked and not expired. The item of the device cookie of this
+        request has `current: true`. A browser sends the cookie `__Host-oathid_session`.
+        An app sends an access token of a first-party client in the `Authorization`
+        header.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          description: The `next_cursor` of the previous page.
+          schema:
+            type: string
+            maxLength: 200
+      responses:
+        '200':
+          description: The known devices.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+            Cache-Control:
+              schema:
+                type: string
+              example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceList'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        default:
+          $ref: '#/components/responses/ProblemDefault'
+  /v1/devices/{device_id}:
+    delete:
+      tags: [devices]
+      operationId: revokeDevice
+      summary: Revoke one known device of the current identity
+      description: |
+        Revokes the device. Then its device cookie uses the shared counters of the
+        identifier again. The device must be an active device of the identity of the
+        current session. The current device is permitted: then the response also
+        removes the device cookie. A device of a different identity, an unknown device
+        and a device that is not active give the same `404` response. In browser mode,
+        the header `X-OathID-CSRF` with the `csrf_token` of the session is required.
+        Without it or with an incorrect value, the response is `403` with the problem
+        `csrf_invalid`. The audit event is `device.revoked`.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/SessionCsrfHeader'
+      responses:
+        '204':
+          description: The device is revoked.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        default:
+          $ref: '#/components/responses/ProblemDefault'
   /v1/theme:
     get:
       tags: [theme]
@@ -569,6 +672,14 @@ components:
       schema:
         type: string
       example: ses_01JF6U
+    DeviceId:
+      name: device_id
+      in: path
+      required: true
+      description: The ID of a known device (`dvc_` prefix).
+      schema:
+        type: string
+      example: dvc_01JF6V
     SessionCsrfHeader:
       name: X-OathID-CSRF
       in: header
@@ -1265,7 +1376,7 @@ components:
         All data of one identity, without secrets: no token hashes, no TOTP secret, no
         hashes of recovery codes and no key material of passkeys. An audit event has
         `ip_address` only if the identity is its actor.
-      required: [exported_at, identity, identifiers, credentials, sessions, consents, audit_events]
+      required: [exported_at, identity, identifiers, credentials, sessions, devices, consents, audit_events]
       properties:
         exported_at:
           type: string
@@ -1375,6 +1486,33 @@ components:
                     type: [string, 'null']
                   ip_address:
                     type: [string, 'null']
+        devices:
+          type: array
+          description: |
+            All known devices of the identity (browsers with a device cookie of the
+            identity), also the revoked and the expired devices that the database keeps.
+            The export never gives the device cookie.
+          items:
+            type: object
+            required: [id, created_at, last_used_at, expires_at, revoked_at, user_agent]
+            properties:
+              id:
+                type: string
+                example: dvc_01JF6V
+              created_at:
+                type: string
+                format: date-time
+              last_used_at:
+                type: string
+                format: date-time
+              expires_at:
+                type: string
+                format: date-time
+              revoked_at:
+                type: [string, 'null']
+                format: date-time
+              user_agent:
+                type: [string, 'null']
         consents:
           type: array
           description: The consent records of the identity, also the revoked records.
@@ -1544,6 +1682,39 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SessionSummary'
+        next_cursor:
+          type: [string, 'null']
+          description: If `null`, the list has no more items.
+    DeviceSummary:
+      type: object
+      description: A known device of the identity. The list never shows the device cookie.
+      required: [id, current, created_at, last_used_at, user_agent]
+      properties:
+        id:
+          type: string
+          example: dvc_01JF6V
+        current:
+          type: boolean
+          description: True for the device of the device cookie of this request.
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: string
+          format: date-time
+          description: The last sign-in or email code with this device.
+        user_agent:
+          type: [string, 'null']
+          description: The User-Agent header of the last sign-in with this device.
+    DeviceList:
+      type: object
+      description: One page of known devices.
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeviceSummary'
         next_cursor:
           type: [string, 'null']
           description: If `null`, the list has no more items.

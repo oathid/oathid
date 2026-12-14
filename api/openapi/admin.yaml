@@ -2074,7 +2074,7 @@ components:
         All data of one identity, without secrets: no token hashes, no TOTP secret, no
         hashes of recovery codes and no key material of passkeys. An audit event has
         `ip_address` only if the identity is its actor.
-      required: [exported_at, identity, identifiers, credentials, sessions, consents, audit_events]
+      required: [exported_at, identity, identifiers, credentials, sessions, devices, consents, audit_events]
       properties:
         exported_at:
           type: string
@@ -2184,6 +2184,33 @@ components:
                     type: [string, 'null']
                   ip_address:
                     type: [string, 'null']
+        devices:
+          type: array
+          description: |
+            All known devices of the identity (browsers with a device cookie of the
+            identity), also the revoked and the expired devices that the database keeps.
+            The export never gives the device cookie.
+          items:
+            type: object
+            required: [id, created_at, last_used_at, expires_at, revoked_at, user_agent]
+            properties:
+              id:
+                type: string
+                example: dvc_01JF6V
+              created_at:
+                type: string
+                format: date-time
+              last_used_at:
+                type: string
+                format: date-time
+              expires_at:
+                type: string
+                format: date-time
+              revoked_at:
+                type: [string, 'null']
+                format: date-time
+              user_agent:
+                type: [string, 'null']
         consents:
           type: array
           description: The consent records of the identity, also the revoked records.

@@ -8,11 +8,13 @@ import (
 
 // EraseIdentity removes an identity and each row that holds its personal data
 // (issue #23). The foreign keys with ON DELETE CASCADE remove the identifiers, the
-// credentials, the sessions and the consents. EraseIdentity removes these rows:
+// credentials, the sessions, the consents and the known devices. EraseIdentity
+// removes these rows:
 //
 //   - the refresh tokens, the authorization requests and the flows
-//   - the risk signals of the identity, of its identifiers and of its previous
-//     email addresses (the recipients of the notice of an email change)
+//   - the risk signals of the identity, of its identifiers, of its known devices and
+//     of its previous email addresses (the recipients of the notice of an email
+//     change)
 //   - the emails of the identity and the emails to its addresses in the outbox
 //
 // A previous address that is an identifier of a different identity at this time
@@ -46,6 +48,11 @@ func (q *Q) EraseIdentity(ctx context.Context, tenantID, identityID, keepFlowID 
 		return err
 	}
 	addresses := append(append([]string{}, values...), previous...)
+	// The counters of the known devices have the device ID as the key.
+	devices, err := q.ListDeviceIDs(ctx, tenantID, identityID)
+	if err != nil {
+		return err
+	}
 	stmts := []struct {
 		sql  string
 		args []any
@@ -54,8 +61,8 @@ func (q *Q) EraseIdentity(ctx context.Context, tenantID, identityID, keepFlowID 
 		{`DELETE FROM auth_requests WHERE tenant_id = $1 AND subject = $2`, []any{tenantID, identityID}},
 		{`DELETE FROM flows WHERE tenant_id = $1 AND id <> $2 AND (data->>'identity_id' = $3 OR data->>'identifier' = ANY($4))`,
 			[]any{tenantID, keepFlowID, identityID, values}},
-		{`DELETE FROM risk_signals WHERE tenant_id = $1 AND (key = $2 OR key = ANY($3) OR value = ANY($3))`,
-			[]any{tenantID, identityID, addresses}},
+		{`DELETE FROM risk_signals WHERE tenant_id = $1 AND (key = $2 OR key = ANY($3) OR value = ANY($3) OR key = ANY($4))`,
+			[]any{tenantID, identityID, addresses, devices}},
 		{`DELETE FROM outbox WHERE tenant_id = $1 AND kind = 'email' AND (payload->>'to' = ANY($2) OR payload->>'identity_id' = $3)`,
 			[]any{tenantID, addresses, identityID}},
 		{`UPDATE audit_events SET ip_address = NULL WHERE tenant_id = $1 AND ip_address IS NOT NULL AND actor_type <> 'api_key'

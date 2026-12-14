@@ -381,7 +381,8 @@ func (q *Q) ListTenantIDs(ctx context.Context) ([]string, error) {
 }
 
 // DeleteExpired removes the expired flows, auth requests, refresh tokens and risk
-// signals of a tenant. The worker calls it.
+// signals of a tenant, and the devices that expired or were revoked more than one
+// day ago. The worker calls it.
 func (q *Q) DeleteExpired(ctx context.Context, tenantID string, now time.Time) error {
 	stmts := []string{
 		`DELETE FROM flows WHERE tenant_id = $1 AND expires_at < $2::timestamptz - interval '1 day'`,
@@ -390,6 +391,7 @@ func (q *Q) DeleteExpired(ctx context.Context, tenantID string, now time.Time) e
 		`DELETE FROM refresh_tokens WHERE tenant_id = $1 AND expires_at < $2::timestamptz - interval '1 day'`,
 		`DELETE FROM outbox WHERE tenant_id = $1 AND (delivered_at < $2::timestamptz - interval '7 days' OR failed_at < $2::timestamptz - interval '7 days')`,
 		`DELETE FROM client_assertions WHERE tenant_id = $1 AND expires_at < $2::timestamptz`,
+		`DELETE FROM devices WHERE tenant_id = $1 AND (expires_at < $2::timestamptz - interval '1 day' OR revoked_at < $2::timestamptz - interval '1 day')`,
 	}
 	for _, s := range stmts {
 		if _, err := q.db.Exec(ctx, s, tenantID, now); err != nil {

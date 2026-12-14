@@ -118,6 +118,15 @@ type Input struct {
 	// flow) gives recovery_code_guessing. The rule of the email codes applies to it,
 	// with the same signals.
 	CodeCause string
+	// DeviceID is the known device of the submit (issue #142): a valid device cookie
+	// of the identity of the code address. The submit then uses the counters of the
+	// device:
+	//   - Its code sends, incorrect codes and submits do not count for the
+	//     identifier or the source.
+	//   - The counters of the identifier and the block of the source do not apply.
+	// The limit of tries for each code stays. A code to a new address and a recovery
+	// code never use the counters of a device.
+	DeviceID string
 }
 
 // codeCause returns the cause code of the code_guessing rule for the input.
@@ -126,6 +135,16 @@ func codeCause(in Input) string {
 		return in.CodeCause
 	}
 	return CauseCodeGuessing
+}
+
+// device returns the device whose counters the submit uses, or an empty string. The
+// counters of a device apply only to the email codes for a current address of the
+// identity.
+func (in Input) device() string {
+	if in.NewAddressCode || in.CodeKey != "" || in.CodeCause != "" {
+		return ""
+	}
+	return in.DeviceID
 }
 
 // Decision is the result of one evaluation.
@@ -231,10 +250,15 @@ func (e *Engine) Evaluate(ctx context.Context, t *store.Tenant, in Input) (Decis
 			}
 		}
 		if in.Identifier != "" {
-			if err := q.InsertRiskSignal(ctx, t.ID, sigIdentifierSubmit, in.Identifier, "", now); err != nil {
+			// A known device has its own count of submits.
+			key := in.Identifier
+			if dev := in.device(); dev != "" {
+				key = dev
+			}
+			if err := q.InsertRiskSignal(ctx, t.ID, sigIdentifierSubmit, key, "", now); err != nil {
 				return err
 			}
-			n, err := q.CountRiskSignals(ctx, t.ID, sigIdentifierSubmit, in.Identifier, now.Add(-window(p.IdentifierVelocity)))
+			n, err := q.CountRiskSignals(ctx, t.ID, sigIdentifierSubmit, key, now.Add(-window(p.IdentifierVelocity)))
 			if err != nil {
 				return err
 			}
@@ -262,15 +286,16 @@ func (e *Engine) Evaluate(ctx context.Context, t *store.Tenant, in Input) (Decis
 // codeGuessing applies the code_guessing rule to a submit. A code submit or a resend
 // from a source with a block after incorrect codes gets block. The block does not
 // apply to other submits: the start of a flow, the identifier step, passkeys and
-// other methods stay possible. A code submit for an identifier with incorrect codes
-// in the window gets delay, and the function returns the delay.
+// other methods stay possible. It also does not apply to a submit of a known device.
+// A code submit for an identifier (or a known device) with incorrect codes in the
+// window gets delay, and the function returns the delay.
 func (e *Engine) codeGuessing(ctx context.Context, q *store.Q, t *store.Tenant, p store.RiskPolicyDoc, in Input, now time.Time, d *Decision) (time.Duration, error) {
 	rule := p.CodeGuessing
 	if rule.MaxFailures <= 0 {
 		return 0, nil
 	}
 	window := codeWindow(rule)
-	if in.CodeSubmit || in.CodeResend {
+	if (in.CodeSubmit || in.CodeResend) && in.device() == "" {
 		until, err := sourceBlock(ctx, q, t, in.IP, rule, now)
 		if err != nil {
 			return 0, err
@@ -324,8 +349,12 @@ func sourceBlock(ctx context.Context, q *store.Q, t *store.Tenant, ip string, ru
 // Thus a submit that the risk engine evaluated before the block started gets no code
 // check.
 // A blocked submit records a block decision with the cause code of the input
-// (codeCause). It returns the end of the block, or nil. Call it in a transaction.
+// (codeCause). It returns the end of the block, or nil. The block of a source does
+// not apply to a submit of a known device. Call it in a transaction.
 func (e *Engine) SourceBlocked(ctx context.Context, q *store.Q, t *store.Tenant, in Input) (*time.Time, error) {
+	if in.device() != "" {
+		return nil, nil
+	}
 	rule, _, err := e.codeRule(ctx, q, t)
 	if err != nil || rule.MaxFailures <= 0 {
 		return nil, err
@@ -474,10 +503,17 @@ func (e *Engine) codeRule(ctx context.Context, q *store.Q, t *store.Tenant) (sto
 // delay decision with the cause code code_send_velocity, one time in 24 hours. Call
 // it in a transaction: it locks the identifier until the transaction ends, thus
 // parallel requests count correctly.
+//
+// A known device has its own codes, with the same rule: the key is the device, not
+// the identifier. Its codes do not count for the identifier, and the wait of the
+// identifier does not apply to it.
 func (e *Engine) CodeSend(ctx context.Context, q *store.Q, t *store.Tenant, in Input) (time.Duration, error) {
 	key := in.Identifier
 	if key == "" {
 		return 0, nil
+	}
+	if dev := in.device(); dev != "" {
+		key = dev
 	}
 	if err := q.LockKey(ctx, "code_send:"+t.ID+":"+key); err != nil {
 		return 0, err
@@ -532,8 +568,11 @@ func CodeSendWait(k int, maxWait time.Duration) time.Duration {
 
 // failureKey is the key of the code failures of an identifier: the normalized
 // identifier. Thus a known and an unknown identifier get the same responses, and the
-// responses do not tell which accounts exist.
+// responses do not tell which accounts exist. A known device has its own key.
 func failureKey(in Input) string {
+	if dev := in.device(); dev != "" {
+		return dev
+	}
 	if in.CodeKey != "" {
 		return in.CodeKey
 	}
@@ -549,7 +588,9 @@ func failureKey(in Input) string {
 // one IP address in the window (networkFactor times as many from one network), the
 // email-code submits of the source get a block for the window. Then CodeFailure records a block decision with
 // the cause code of the input (codeCause) and returns the end of the block. Other sources for
-// the same identifier stay possible. Call it in a transaction.
+// the same identifier stay possible. An incorrect code of a known device counts only
+// for the device: not for the identifier and not for the source. Call it in a
+// transaction.
 func (e *Engine) CodeFailure(ctx context.Context, q *store.Q, t *store.Tenant, in Input) (*time.Time, error) {
 	now := e.now().UTC()
 	rule, window, err := e.codeRule(ctx, q, t)
@@ -560,6 +601,9 @@ func (e *Engine) CodeFailure(ctx context.Context, q *store.Q, t *store.Tenant, i
 		if err := q.InsertRiskSignal(ctx, t.ID, sigCodeFailure, key, in.FlowID, now); err != nil {
 			return nil, err
 		}
+	}
+	if in.device() != "" {
+		return nil, nil
 	}
 	blocked := false
 	// The cleanup removes signals after one day, thus a block lasts at most one day.
@@ -591,9 +635,9 @@ func (e *Engine) CodeFailure(ctx context.Context, q *store.Q, t *store.Tenant, i
 }
 
 // Unlock removes the lock of an identity, the code failures and the code sends of
-// its identifiers and the incorrect second-factor codes of the identity. Thus it also
-// removes the delays and the code waits of its identifiers. It does not remove the
-// block of a source.
+// its identifiers and of its known devices, and the incorrect second-factor codes of
+// the identity. Thus it also removes the delays and the code waits of its
+// identifiers and devices. It does not remove the block of a source.
 // Call it in a transaction.
 func (e *Engine) Unlock(ctx context.Context, q *store.Q, tenantID, identityID string) error {
 	if err := q.UnlockIdentity(ctx, tenantID, identityID); err != nil {
@@ -603,9 +647,17 @@ func (e *Engine) Unlock(ctx context.Context, q *store.Q, tenantID, identityID st
 	if err != nil {
 		return err
 	}
+	keys := make([]string, 0, len(idents))
 	for _, id := range idents {
+		keys = append(keys, id.Value)
+	}
+	devices, err := q.ListDeviceIDs(ctx, tenantID, identityID)
+	if err != nil {
+		return err
+	}
+	for _, key := range append(keys, devices...) {
 		for _, kind := range []string{sigCodeFailure, sigCodeSent, sigCodeSendNotice} {
-			if err := q.DeleteRiskSignals(ctx, tenantID, kind, id.Value); err != nil {
+			if err := q.DeleteRiskSignals(ctx, tenantID, kind, key); err != nil {
 				return err
 			}
 		}
