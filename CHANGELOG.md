@@ -4,10 +4,12 @@ This file gives all notable changes of the OathID server.
 
 The format obeys [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). The
 versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). Each
-`feat`, `fix` or `perf` commit, and each breaking change, adds an entry in the section
-"Unreleased". The release workflow moves these entries to the new version.
+`feat`, `fix` or `perf` commit, and each breaking change, adds a fragment in
+`changelog.d/`. The release workflow moves the fragments to the new version.
 
 ## [Unreleased]
+
+## [0.5.0] - 2026-12-14
 
 ### Added
 
@@ -18,34 +20,14 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
   only after the correct code. The previous address then gets a notice email. Each
   change writes the event `oathid.identity.updated` and the audit event
   `identity.updated`.
-- The consent step for clients without the first-party flag. After the sign-in, the
-  `sign_in` flow of the authorize endpoint shows the step `consent`. The step has one
-  text node for each requested scope and the buttons `accept` and `deny`. If the person
-  has a session but no consent for each requested scope, the authorize endpoint starts a
-  `sign_in` flow at the step `consent`. After `accept`, the client gets the code. After
-  `deny`, the client gets the OAuth error `access_denied`. `prompt=consent` shows the
-  step also with a consent. `prompt=none` without a consent gives `consent_required`.
-- Consent records. OathID keeps one consent for each person and client, with the
-  purpose, the version of the policy text, the scopes and the times. A second consent
-  for the same client adds the new scopes. The audit events are `consent.granted`,
-  `consent.denied` and `consent.revoked`.
-- The client field `consent_policy_version` (default `"1"`). After a change of the
-  version, the next authorization request shows the consent step again.
-- The group `consent` of the `settings` flow lists the consents of the person. The
-  button `revoke_consent` revokes a consent, and the refresh tokens and the codes of
-  that client for the person. A recent sign-in is not necessary for a revocation. The
-  token endpoint and the userinfo endpoint then refuse the tokens of that consent.
 
-### Changed
+### Fixed
 
-- A client without the first-party flag can use the grants `authorization_code` and
-  `refresh_token`. The Admin API accepts such a client. The authorize endpoint no longer
-  gives it the error `unauthorized_client` with `consent_not_supported`. It shows the
-  consent step to the person. Native flows and the session endpoints with an access
-  token stay available only to first-party clients.
-- A change of a client without the first-party flag keeps its refresh tokens. A client
-  that loses the first-party flag loses its refresh tokens.
-- The userinfo endpoint refuses the access token of a deleted client.
+- The authorization endpoint accepts POST with a form body, as OpenID Connect Core 1.0,
+  section 3.1.2.1 requires. Before, a POST request got the status 405. The endpoint
+  sends a 303 redirect to the same request with GET. Thus the browser sends the session
+  cookie also after a POST from a different site. If the redirect URL is longer than
+  8 KiB, the POST gets the problem `invalid_request`.
 
 ### Security
 
@@ -188,7 +170,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/oathid/oathid/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/oathid/oathid/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/oathid/oathid/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/oathid/oathid/compare/v0.1.0...v0.2.0

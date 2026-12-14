@@ -169,17 +169,27 @@ Conventional Commits since the last tag:
 
 ## Changelog
 
-`CHANGELOG.md` obeys [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
-Write the entries for the people who use OathID, not as a copy of the commit messages.
+`CHANGELOG.md` obeys [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Do
+not edit `CHANGELOG.md` for a change. Add a fragment in `changelog.d/`. Write the entries
+for the people who use OathID, not as a copy of the commit messages.
 
-- Each `feat`, `fix` or `perf` commit, and each breaking change, must have an entry in
-  the section `## [Unreleased]`, in the same push or pull request.
-- Put each entry in the correct subsection: `Added`, `Changed`, `Deprecated`,
-  `Removed`, `Fixed` or `Security`.
-- The `pre-push` hook and CI run `scripts/release/changelog.sh check`. If an entry is
-  missing, the check stops the push or the build.
+- Each `feat`, `fix` or `perf` commit, and each breaking change, must have a fragment in
+  `changelog.d/`, in the same push or pull request.
+- The name of a fragment is `<section>-<slug>.md`, for example
+  `changelog.d/added-totp-second-factor.md`. The section is `added`, `changed`,
+  `deprecated`, `removed`, `fixed` or `security`.
+- The text of a fragment is one or more Markdown list items. Read
+  [`changelog.d/README.md`](changelog.d/README.md).
+- The `pre-push` hook and CI run `scripts/release/changelog.sh check`. The check stops
+  the push or the build if a fragment is missing or incorrect, or if a change edits a
+  released section of `CHANGELOG.md`. The check examines the result of the merge of the
+  change into `main`.
+- Transition: until 2026-12-31, the check also accepts an entry in the section
+  `## [Unreleased]` of `CHANGELOG.md` in place of a fragment. After that date, only
+  fragments are permitted (issue #125).
 
-The release workflow moves the unreleased entries to the new version, commits
+The release workflow moves the fragments and the unreleased entries to the new version,
+deletes the fragments, commits
 `docs(changelog): release x.y.z`, and tags that commit. It pushes the commit and the tag
 together. The GitHub release uses the section of the version as its text. It builds the
 binaries and the image `ghcr.io/oathid/oathid`. A 0.x release is a prerelease. Do not

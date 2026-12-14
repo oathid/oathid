@@ -252,7 +252,8 @@ jobs:
           number=${VERSION#v}
           scripts/release/changelog.sh release "$number" "$(date -u +%F)"
           scripts/release/changelog.sh notes "$number" > "$RUNNER_TEMP/release-notes.md"
-          git add CHANGELOG.md
+          # The release deletes the fragments in changelog.d/ (record 0026).
+          git add -A CHANGELOG.md changelog.d
           git commit -s -m "docs(changelog): release $number"
           git tag -a "$VERSION" -m "OathID $VERSION"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
