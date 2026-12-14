@@ -18,6 +18,7 @@ A rate limit or the risk engine stopped the request. The risk engine writes the 
 - Too many requests from one IP address (cause code `ip_velocity`).
 - Too many different identifiers from one IP address (cause code `ip_identifiers`).
 - Too many incorrect email codes from one IP address or network (cause code `code_guessing`). The block applies only to the code submits and the resends of a code from that source. Other sources stay possible for the same identifier. A known device (a browser with a valid device cookie of the identity of the address) uses its own counters, and the block of its source does not stop it.
+- Too many incorrect passwords from one IP address or network (cause code `password_guessing`). Incorrect passwords for too many different identifiers from one IP address or network (cause code `password_spraying`). The block applies only to the password submits from that source. The other methods stay possible. A known device uses its own counters, as for the email codes.
 
 ## What to do
 

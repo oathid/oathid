@@ -135,7 +135,9 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	dec := risk.Decision{Action: risk.Allow}
 	if !flowKinds[f.Type].noRisk {
 		// The code_guessing rule applies to the code submits and to the resends of a code.
+		// The password rules apply to the password submits.
 		_, hasCode := req.Values["code"]
+		_, hasPassword := req.Values["password"]
 		action, _ := str(req.Values, "action")
 		in := risk.Input{
 			Operation: risk.OpFlowSubmit, IP: ip, Identifier: ident, IdentityID: d.IdentityID, FlowID: f.ID,
@@ -145,6 +147,7 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 			// the email address, and its resend.
 			NewAddressCode: (*f.Step == stepSettings && action == "change_email") ||
 				(*f.Step == stepCode && action == "resend" && d.EmailChange.pending()),
+			PasswordSubmit: *f.Step == stepPassword && hasPassword && (action == "" || action == "submit"),
 		}
 		if *f.Step == stepCode && d.EmailChange.pending() {
 			// The incorrect codes of a change of the email address count for the identity.

@@ -18,8 +18,9 @@ func init() {
 	registerFlowKind(typeRegistration, flowKind{})
 }
 
-// register makes the identity of a registration after a correct code.
-func (o *op) register() error {
+// register makes the identity of a registration after a correct code. passwordHash is
+// the hash of the new password of the identity, or an empty string.
+func (o *op) register(passwordHash string) error {
 	// A different flow can take the identifier after the identifier step.
 	if _, err := o.q.FindIdentifier(o.ctx, o.t.ID, "email", o.d.Identifier); err == nil {
 		o.status = http.StatusBadRequest
@@ -90,6 +91,11 @@ func (o *op) register() error {
 	}
 	o.consumeCode()
 	o.d.IdentityID, o.d.Registered, o.d.Registration = ident.ID, true, false
+	if passwordHash != "" {
+		if err := o.addPassword(passwordHash); err != nil {
+			return err
+		}
+	}
 	o.addFactor(methodEmailCode, []string{"otp"}, false)
 	if o.e.d.Hooks != nil {
 		traits := ident.Traits

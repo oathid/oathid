@@ -39,11 +39,20 @@ type settingsDoc struct {
 	Hooks                         store.HookSettings `json:"hooks"`
 	// Modules selects a module for each slot of the interface catalog.
 	Modules map[string]string `json:"modules,omitempty"`
+	// PasswordMinLength is the minimum length of a new password, in Unicode code
+	// points after the NFKC normalization.
+	PasswordMinLength *int `json:"password_min_length,omitempty"`
 	// stored holds the stored modules of the tenant for an update. The validation
 	// does not examine a module that does not change: thus a tenant whose module is
 	// not in the binary stays editable.
 	stored map[string]string
 }
+
+// The range of the setting password_min_length.
+const (
+	minPasswordMinLength = 8
+	maxPasswordMinLength = 64
+)
 
 // maxLocales is the maximum number of locales of a tenant.
 const maxLocales = 100
@@ -76,6 +85,7 @@ func settingsDocOf(s store.TenantSettings) settingsDoc {
 		WebAuthn:                      s.WebAuthn,
 		Hooks:                         s.Hooks,
 		Modules:                       s.Modules,
+		PasswordMinLength:             intPtr(s.PasswordMinLength),
 	}
 }
 
@@ -93,6 +103,7 @@ func (d settingsDoc) store() store.TenantSettings {
 		WebAuthn:                      d.WebAuthn,
 		Hooks:                         d.Hooks,
 		Modules:                       d.Modules,
+		PasswordMinLength:             intOr0(d.PasswordMinLength),
 	}
 }
 
@@ -116,6 +127,9 @@ func (d *settingsDoc) validate(e *fieldErrs) {
 	}
 	if v := d.ReauthenticationMaxAgeSeconds; v != nil && (*v < 60 || *v > 86400) {
 		e.add("/settings/reauthentication_max_age_seconds", "out_of_range", "the value must be from 60 to 86400")
+	}
+	if v := d.PasswordMinLength; v != nil && (*v < minPasswordMinLength || *v > maxPasswordMinLength) {
+		e.add("/settings/password_min_length", "out_of_range", "the value must be from "+itoa(minPasswordMinLength)+" to "+itoa(maxPasswordMinLength))
 	}
 	if len(d.EmailFrom) > 320 {
 		e.add("/settings/email_from", "too_long", "")
@@ -343,6 +357,7 @@ type settingsOut struct {
 	WebAuthn                      store.WebAuthnConf `json:"webauthn"`
 	Hooks                         hooksOut           `json:"hooks"`
 	Modules                       map[string]string  `json:"modules"`
+	PasswordMinLength             int                `json:"password_min_length"`
 }
 
 type tenantOut struct {
@@ -406,7 +421,8 @@ func tenantView(t *store.Tenant) tenantOut {
 				AfterRegistration:  hookView(s.Hooks.AfterRegistration),
 				BeforeToken:        hookView(s.Hooks.BeforeToken),
 			},
-			Modules: modulesView(s.Modules),
+			Modules:           modulesView(s.Modules),
+			PasswordMinLength: s.MinPasswordLength(),
 		},
 		CreatedAt: utc(t.CreatedAt), UpdatedAt: utc(t.UpdatedAt),
 	}

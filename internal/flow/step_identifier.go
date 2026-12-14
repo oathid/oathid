@@ -21,7 +21,7 @@ func init() {
 }
 
 // handleIdentifier processes a submit at the identifier step: an identifier with the
-// email_code method, or a passkey sign-in.
+// email_code or the password method, or a passkey sign-in.
 func handleIdentifier(o *op, values map[string]json.RawMessage) error {
 	if raw, ok := values["passkey"]; ok {
 		if o.f.Type != typeSignIn || !o.d.has(methodPasskey) {
@@ -29,13 +29,13 @@ func handleIdentifier(o *op, values map[string]json.RawMessage) error {
 		}
 		return o.passkeyLogin(raw)
 	}
+	method := methodEmailCode
 	if m, found := values["method"]; found {
-		var method string
-		if err := json.Unmarshal(m, &method); err != nil || method != methodEmailCode {
+		if err := json.Unmarshal(m, &method); err != nil || (method != methodEmailCode && method != methodPassword) {
 			return invalidValue("method")
 		}
 	}
-	if !o.d.has(methodEmailCode) {
+	if !o.d.has(method) || (method == methodPassword && o.f.Type != typeSignIn && o.f.Type != typeRegistration) {
 		return invalidValue("method")
 	}
 	raw, ok := str(values, "identifier")
@@ -51,6 +51,9 @@ func handleIdentifier(o *op, values map[string]json.RawMessage) error {
 			}
 			name = strings.TrimSpace(v)
 		}
+	}
+	if method == methodPassword {
+		return o.passwordIdentifier(raw, name)
 	}
 	return o.identifier(raw, name)
 }
@@ -75,6 +78,13 @@ func buildIdentifier(f *store.Flow, d *flowData, s *step) {
 	}
 	if d.has(methodEmailCode) {
 		s.Nodes = append(s.Nodes, buttonNode("method", methodEmailCode, label{Key: "button.email_code", Text: "Email me a code"}))
+	}
+	switch {
+	case !d.has(methodPassword):
+	case f.Type == typeSignIn:
+		s.Nodes = append(s.Nodes, buttonNode("method", methodPassword, lblPasswordButton))
+	case f.Type == typeRegistration:
+		s.Nodes = append(s.Nodes, buttonNode("method", methodPassword, lblPasswordRegister))
 	}
 }
 

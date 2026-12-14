@@ -5446,6 +5446,2521 @@
       }
     },
     {
+      "id": "sign_in.native.identifier.password",
+      "description": "The identifier step of a tenant with passwords: the password button after the email code.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "step": {
+            "name": "identifier",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "input_type": "email",
+                "required": true,
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "ceremony": "get",
+                "mediation": "conditional",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "timeout": 300000,
+                  "rpId": "localhost",
+                  "userVerification": "preferred"
+                },
+                "label": {
+                  "key": "button.passkey",
+                  "text": "Sign in with a passkey"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "value": "email_code",
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "value": "password",
+                "label": {
+                  "key": "button.password",
+                  "text": "Sign in with a password"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.native.password",
+      "description": "The password step: the identifier as a hidden input for password managers, and the password.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "password",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "input_type": "hidden",
+                "required": false,
+                "value": "ada@example.com",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "attributes": {
+                  "autocomplete": "username"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "password",
+                "input_type": "password",
+                "required": true,
+                "label": {
+                  "key": "field.password",
+                  "text": "Password"
+                },
+                "attributes": {
+                  "autocomplete": "current-password"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.sign_in",
+                  "text": "Sign in"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "back",
+                "label": {
+                  "key": "button.use_other_method",
+                  "text": "Use a different method"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "password",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "password",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.native.password.invalid",
+      "description": "An incorrect password: status 400 with the flow and a step message. An unknown identifier gets the same response.",
+      "source": "flow_api",
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "password",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "input_type": "hidden",
+                "required": false,
+                "value": "ada@example.com",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "attributes": {
+                  "autocomplete": "username"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "password",
+                "input_type": "password",
+                "required": true,
+                "label": {
+                  "key": "field.password",
+                  "text": "Password"
+                },
+                "attributes": {
+                  "autocomplete": "current-password"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.sign_in",
+                  "text": "Sign in"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "back",
+                "label": {
+                  "key": "button.use_other_method",
+                  "text": "Use a different method"
+                },
+                "messages": []
+              }
+            ],
+            "messages": [
+              {
+                "key": "error.password_invalid",
+                "text": "The identifier or the password is not correct.",
+                "type": "error"
+              }
+            ]
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "password",
+            "messages": [
+              "error.password_invalid"
+            ],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "password",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.native.password_create",
+      "description": "The new password of a registration in the sign_in flow, after the code. The input has the length hint.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "password_create",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "input_type": "hidden",
+                "required": false,
+                "value": "ada@example.com",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "attributes": {
+                  "autocomplete": "username"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "password",
+                "input_type": "password",
+                "required": true,
+                "label": {
+                  "key": "field.new_password",
+                  "text": "New password"
+                },
+                "hint": {
+                  "key": "hint.password_length",
+                  "text": "Use 15 to 128 characters.",
+                  "context": {
+                    "max": 128,
+                    "min": 15
+                  }
+                },
+                "attributes": {
+                  "autocomplete": "new-password",
+                  "maxlength": "128",
+                  "minlength": "15"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "password_create",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "password",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.native.password_create.length",
+      "description": "A new password with a length out of the range: the message on the node password, with min and max in its context.",
+      "source": "flow_api",
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "password_create",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "input_type": "hidden",
+                "required": false,
+                "value": "ada@example.com",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "attributes": {
+                  "autocomplete": "username"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "password",
+                "input_type": "password",
+                "required": true,
+                "label": {
+                  "key": "field.new_password",
+                  "text": "New password"
+                },
+                "hint": {
+                  "key": "hint.password_length",
+                  "text": "Use 15 to 128 characters.",
+                  "context": {
+                    "max": 128,
+                    "min": 15
+                  }
+                },
+                "attributes": {
+                  "autocomplete": "new-password",
+                  "maxlength": "128",
+                  "minlength": "15"
+                },
+                "messages": [
+                  {
+                    "key": "error.password_length",
+                    "text": "Use {min} to {max} characters.",
+                    "type": "error",
+                    "context": {
+                      "max": 128,
+                      "min": 15
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "password_create",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "password",
+                "group": null,
+                "messages": [
+                  "error.password_length"
+                ]
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.native.password_create.breached",
+      "description": "A new password from the list of breached passwords: the message on the node password.",
+      "source": "flow_api",
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "password_create",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "input_type": "hidden",
+                "required": false,
+                "value": "ada@example.com",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "attributes": {
+                  "autocomplete": "username"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "password",
+                "input_type": "password",
+                "required": true,
+                "label": {
+                  "key": "field.new_password",
+                  "text": "New password"
+                },
+                "hint": {
+                  "key": "hint.password_length",
+                  "text": "Use 15 to 128 characters.",
+                  "context": {
+                    "max": 128,
+                    "min": 15
+                  }
+                },
+                "attributes": {
+                  "autocomplete": "new-password",
+                  "maxlength": "128",
+                  "minlength": "15"
+                },
+                "messages": [
+                  {
+                    "key": "error.password_breached",
+                    "text": "This password is in a list of breached passwords. Use a different password.",
+                    "type": "error"
+                  }
+                ]
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "password_create",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "password",
+                "group": null,
+                "messages": [
+                  "error.password_breached"
+                ]
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "registration.native.identifier.password",
+      "description": "The start response of a registration with passwords: the button that registers with a password.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "registration",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "step": {
+            "name": "identifier",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "input_type": "email",
+                "required": true,
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "attributes": {
+                  "autocomplete": "email"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "name",
+                "input_type": "text",
+                "required": false,
+                "label": {
+                  "key": "field.name",
+                  "text": "Name"
+                },
+                "attributes": {
+                  "autocomplete": "name"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "value": "email_code",
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "value": "password",
+                "label": {
+                  "key": "button.password_register",
+                  "text": "Register with a password"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "registration",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "name",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "registration.native.password_create",
+      "description": "The new password of a registration, after the code to the new address.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "registration",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "password_create",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "input_type": "hidden",
+                "required": false,
+                "value": "ada@example.com",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "attributes": {
+                  "autocomplete": "username"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "password",
+                "input_type": "password",
+                "required": true,
+                "label": {
+                  "key": "field.new_password",
+                  "text": "New password"
+                },
+                "hint": {
+                  "key": "hint.password_length",
+                  "text": "Use 15 to 128 characters.",
+                  "context": {
+                    "max": 128,
+                    "min": 15
+                  }
+                },
+                "attributes": {
+                  "autocomplete": "new-password",
+                  "maxlength": "128",
+                  "minlength": "15"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "registration",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "password_create",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "password",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "recovery.native.password_create",
+      "description": "The password reset of a recovery, with the skip button.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "recovery",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "password_create",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "input_type": "hidden",
+                "required": false,
+                "value": "ada@example.com",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "attributes": {
+                  "autocomplete": "username"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "password",
+                "input_type": "password",
+                "required": true,
+                "label": {
+                  "key": "field.new_password",
+                  "text": "New password"
+                },
+                "hint": {
+                  "key": "hint.password_length",
+                  "text": "Use 15 to 128 characters.",
+                  "context": {
+                    "max": 128,
+                    "min": 15
+                  }
+                },
+                "attributes": {
+                  "autocomplete": "new-password",
+                  "maxlength": "128",
+                  "minlength": "15"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "skip",
+                "label": {
+                  "key": "button.skip",
+                  "text": "Not now"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "recovery",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "password_create",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "password",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "settings.native.settings.password",
+      "description": "The settings step of a tenant with passwords: the password group with the change and remove buttons.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "settings",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "traits.name",
+                "group": "profile",
+                "input_type": "text",
+                "required": false,
+                "value": "Ada Lovelace",
+                "label": {
+                  "key": "field.name",
+                  "text": "Name"
+                },
+                "attributes": {
+                  "autocomplete": "name"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "profile",
+                "value": "save_profile",
+                "label": {
+                  "key": "button.save",
+                  "text": "Save"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "email",
+                "group": "email",
+                "input_type": "email",
+                "required": true,
+                "value": "ada@example.com",
+                "label": {
+                  "key": "field.new_email",
+                  "text": "New email address"
+                },
+                "attributes": {
+                  "autocomplete": "email"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "email",
+                "value": "change_email",
+                "label": {
+                  "key": "button.change_email",
+                  "text": "Change the email address"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                "group": "passkey",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-11-14T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                    "last_used_at": "2026-12-14T08:00:00Z",
+                    "name": "Passkey",
+                    "type": "passkey"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "passkey",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "ceremony": "create",
+                "mediation": "optional",
+                "options": {
+                  "rp": {
+                    "name": "OathID",
+                    "id": "localhost"
+                  },
+                  "user": {
+                    "name": "ada@example.com",
+                    "displayName": "ada@example.com",
+                    "id": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF"
+                  },
+                  "challenge": "MDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk8",
+                  "pubKeyCredParams": [
+                    {
+                      "type": "public-key",
+                      "alg": -7
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -35
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -36
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -257
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -258
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -259
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -37
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -38
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -39
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -8
+                    }
+                  ],
+                  "timeout": 300000,
+                  "excludeCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "authenticatorSelection": {
+                    "requireResidentKey": true,
+                    "residentKey": "required",
+                    "userVerification": "preferred"
+                  }
+                },
+                "label": {
+                  "key": "button.passkey_create",
+                  "text": "Add a passkey"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                "group": "security_key",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-11-14T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                    "last_used_at": "2026-12-14T08:00:00Z",
+                    "name": "Security key",
+                    "type": "security_key"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "security_key",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "security_key",
+                "group": "security_key",
+                "ceremony": "create",
+                "mediation": "optional",
+                "options": {
+                  "rp": {
+                    "name": "OathID",
+                    "id": "localhost"
+                  },
+                  "user": {
+                    "name": "ada@example.com",
+                    "displayName": "ada@example.com",
+                    "id": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF"
+                  },
+                  "challenge": "UFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm8",
+                  "pubKeyCredParams": [
+                    {
+                      "type": "public-key",
+                      "alg": -7
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -35
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -36
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -257
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -258
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -259
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -37
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -38
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -39
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -8
+                    }
+                  ],
+                  "timeout": 120000,
+                  "excludeCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "authenticatorSelection": {
+                    "requireResidentKey": false,
+                    "residentKey": "discouraged",
+                    "userVerification": "discouraged"
+                  }
+                },
+                "label": {
+                  "key": "button.security_key_create",
+                  "text": "Add a security key"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                "group": "totp",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-12-07T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                    "last_used_at": null,
+                    "name": "Phone",
+                    "type": "totp"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "totp",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "recovery_codes_left",
+                "group": "recovery_codes",
+                "text": {
+                  "key": "info.recovery_codes_left",
+                  "text": "{count} recovery codes are left.",
+                  "type": "info",
+                  "context": {
+                    "count": 2
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "recovery_codes",
+                "value": "new_recovery_codes",
+                "label": {
+                  "key": "button.recovery_codes_new",
+                  "text": "Make new recovery codes"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XN",
+                "group": "password",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-12-04T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XN",
+                    "last_used_at": null,
+                    "name": "Password",
+                    "type": "password"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "password",
+                "value": "change_password",
+                "label": {
+                  "key": "button.password_change",
+                  "text": "Change the password"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "password",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XN",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "consent.cli_partner",
+                "group": "consent",
+                "text": {
+                  "key": "info.consent",
+                  "text": "{client_name} has access to: {scopes}",
+                  "type": "info",
+                  "context": {
+                    "client_id": "cli_partner",
+                    "client_name": "Partner shop",
+                    "granted_at": "2026-12-11T09:00:00Z",
+                    "scopes": [
+                      "openid",
+                      "email"
+                    ]
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "revoke_consent",
+                "group": "consent",
+                "value": "cli_partner",
+                "label": {
+                  "key": "button.revoke",
+                  "text": "Revoke"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "delete_info",
+                "group": "delete",
+                "text": {
+                  "key": "info.delete_account",
+                  "text": "You can delete your account and all its data.",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "delete",
+                "value": "delete_account",
+                "label": {
+                  "key": "button.delete_account",
+                  "text": "Delete the account"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "done",
+                "label": {
+                  "key": "button.done",
+                  "text": "Done"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "settings",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "traits.name",
+                "group": "profile",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "profile",
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "email",
+                "group": "email",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "email",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                "group": "security_key",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "security_key",
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "security_key",
+                "group": "security_key",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "recovery_codes_left",
+                "group": "recovery_codes",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "recovery_codes",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XN",
+                "group": "password",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "password",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "password",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "consent.cli_partner",
+                "group": "consent",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "revoke_consent",
+                "group": "consent",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "delete_info",
+                "group": "delete",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "delete",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "settings.native.password_create",
+      "description": "A new password after set_password or change_password, with the cancel button.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "password_create",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "input_type": "hidden",
+                "required": false,
+                "value": "ada@example.com",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "attributes": {
+                  "autocomplete": "username"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "password",
+                "input_type": "password",
+                "required": true,
+                "label": {
+                  "key": "field.new_password",
+                  "text": "New password"
+                },
+                "hint": {
+                  "key": "hint.password_length",
+                  "text": "Use 15 to 128 characters.",
+                  "context": {
+                    "max": 128,
+                    "min": 15
+                  }
+                },
+                "attributes": {
+                  "autocomplete": "new-password",
+                  "maxlength": "128",
+                  "minlength": "15"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "cancel",
+                "label": {
+                  "key": "button.cancel",
+                  "text": "Cancel"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "password_create",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "password",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "settings.native.settings.password_saved",
+      "description": "The settings step after a new password: the success message.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "settings",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "traits.name",
+                "group": "profile",
+                "input_type": "text",
+                "required": false,
+                "value": "Ada Lovelace",
+                "label": {
+                  "key": "field.name",
+                  "text": "Name"
+                },
+                "attributes": {
+                  "autocomplete": "name"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "profile",
+                "value": "save_profile",
+                "label": {
+                  "key": "button.save",
+                  "text": "Save"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "email",
+                "group": "email",
+                "input_type": "email",
+                "required": true,
+                "value": "ada@example.com",
+                "label": {
+                  "key": "field.new_email",
+                  "text": "New email address"
+                },
+                "attributes": {
+                  "autocomplete": "email"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "email",
+                "value": "change_email",
+                "label": {
+                  "key": "button.change_email",
+                  "text": "Change the email address"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                "group": "passkey",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-11-14T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                    "last_used_at": "2026-12-14T08:00:00Z",
+                    "name": "Passkey",
+                    "type": "passkey"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "passkey",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "ceremony": "create",
+                "mediation": "optional",
+                "options": {
+                  "rp": {
+                    "name": "OathID",
+                    "id": "localhost"
+                  },
+                  "user": {
+                    "name": "ada@example.com",
+                    "displayName": "ada@example.com",
+                    "id": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF"
+                  },
+                  "challenge": "MDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk8",
+                  "pubKeyCredParams": [
+                    {
+                      "type": "public-key",
+                      "alg": -7
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -35
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -36
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -257
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -258
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -259
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -37
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -38
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -39
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -8
+                    }
+                  ],
+                  "timeout": 300000,
+                  "excludeCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "authenticatorSelection": {
+                    "requireResidentKey": true,
+                    "residentKey": "required",
+                    "userVerification": "preferred"
+                  }
+                },
+                "label": {
+                  "key": "button.passkey_create",
+                  "text": "Add a passkey"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                "group": "security_key",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-11-14T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                    "last_used_at": "2026-12-14T08:00:00Z",
+                    "name": "Security key",
+                    "type": "security_key"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "security_key",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "security_key",
+                "group": "security_key",
+                "ceremony": "create",
+                "mediation": "optional",
+                "options": {
+                  "rp": {
+                    "name": "OathID",
+                    "id": "localhost"
+                  },
+                  "user": {
+                    "name": "ada@example.com",
+                    "displayName": "ada@example.com",
+                    "id": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF"
+                  },
+                  "challenge": "UFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm8",
+                  "pubKeyCredParams": [
+                    {
+                      "type": "public-key",
+                      "alg": -7
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -35
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -36
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -257
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -258
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -259
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -37
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -38
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -39
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -8
+                    }
+                  ],
+                  "timeout": 120000,
+                  "excludeCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "authenticatorSelection": {
+                    "requireResidentKey": false,
+                    "residentKey": "discouraged",
+                    "userVerification": "discouraged"
+                  }
+                },
+                "label": {
+                  "key": "button.security_key_create",
+                  "text": "Add a security key"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                "group": "totp",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-12-07T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                    "last_used_at": null,
+                    "name": "Phone",
+                    "type": "totp"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "totp",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "recovery_codes_left",
+                "group": "recovery_codes",
+                "text": {
+                  "key": "info.recovery_codes_left",
+                  "text": "{count} recovery codes are left.",
+                  "type": "info",
+                  "context": {
+                    "count": 2
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "recovery_codes",
+                "value": "new_recovery_codes",
+                "label": {
+                  "key": "button.recovery_codes_new",
+                  "text": "Make new recovery codes"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XN",
+                "group": "password",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-12-04T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XN",
+                    "last_used_at": null,
+                    "name": "Password",
+                    "type": "password"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "password",
+                "value": "change_password",
+                "label": {
+                  "key": "button.password_change",
+                  "text": "Change the password"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "password",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XN",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "consent.cli_partner",
+                "group": "consent",
+                "text": {
+                  "key": "info.consent",
+                  "text": "{client_name} has access to: {scopes}",
+                  "type": "info",
+                  "context": {
+                    "client_id": "cli_partner",
+                    "client_name": "Partner shop",
+                    "granted_at": "2026-12-11T09:00:00Z",
+                    "scopes": [
+                      "openid",
+                      "email"
+                    ]
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "revoke_consent",
+                "group": "consent",
+                "value": "cli_partner",
+                "label": {
+                  "key": "button.revoke",
+                  "text": "Revoke"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "delete_info",
+                "group": "delete",
+                "text": {
+                  "key": "info.delete_account",
+                  "text": "You can delete your account and all its data.",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "delete",
+                "value": "delete_account",
+                "label": {
+                  "key": "button.delete_account",
+                  "text": "Delete the account"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "done",
+                "label": {
+                  "key": "button.done",
+                  "text": "Done"
+                },
+                "messages": []
+              }
+            ],
+            "messages": [
+              {
+                "key": "success.password_saved",
+                "text": "The password is saved.",
+                "type": "success"
+              }
+            ]
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "settings",
+            "messages": [
+              "success.password_saved"
+            ],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "traits.name",
+                "group": "profile",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "profile",
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "email",
+                "group": "email",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "email",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                "group": "security_key",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "security_key",
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "security_key",
+                "group": "security_key",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "recovery_codes_left",
+                "group": "recovery_codes",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "recovery_codes",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XN",
+                "group": "password",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "password",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "password",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "consent.cli_partner",
+                "group": "consent",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "revoke_consent",
+                "group": "consent",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "delete_info",
+                "group": "delete",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "delete",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
       "id": "sign_in.browser.identifier.connections",
       "description": "A browser sign-in with the method password and two connections: the password button, and a redirect node for each connection with its start URL.",
       "source": "flow_api",
@@ -5599,244 +8114,6 @@
               {
                 "type": "redirect",
                 "name": "connection",
-                "group": null,
-                "messages": []
-              }
-            ]
-          },
-          "result": null
-        },
-        "unknown": [],
-        "ignored": []
-      }
-    },
-    {
-      "id": "sign_in.native.password",
-      "description": "The password step: the hidden input identifier for the password manager, the password, and the buttons submit and back.",
-      "source": "flow_api",
-      "response": {
-        "status": 200,
-        "headers": {
-          "Content-Type": "application/json"
-        },
-        "body": {
-          "client_id": "cli_sample",
-          "expires_at": "2026-12-14T09:15:00Z",
-          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-          "issued_at": "2026-12-14T09:00:00Z",
-          "locale": "en",
-          "mode": "native",
-          "result": null,
-          "return_to": null,
-          "state": "active",
-          "step": {
-            "messages": [],
-            "name": "password",
-            "nodes": [
-              {
-                "attributes": {
-                  "autocomplete": "username"
-                },
-                "input_type": "hidden",
-                "label": {
-                  "key": "field.identifier",
-                  "text": "Email address"
-                },
-                "messages": [],
-                "name": "identifier",
-                "required": false,
-                "type": "input",
-                "value": "ada@example.com"
-              },
-              {
-                "attributes": {
-                  "autocomplete": "current-password"
-                },
-                "input_type": "password",
-                "label": {
-                  "key": "field.password",
-                  "text": "Password"
-                },
-                "messages": [],
-                "name": "password",
-                "required": true,
-                "type": "input"
-              },
-              {
-                "label": {
-                  "key": "button.sign_in",
-                  "text": "Sign in"
-                },
-                "messages": [],
-                "name": "action",
-                "type": "button",
-                "value": "submit"
-              },
-              {
-                "label": {
-                  "key": "button.use_other_method",
-                  "text": "Use a different method"
-                },
-                "messages": [],
-                "name": "action",
-                "type": "button",
-                "value": "back"
-              }
-            ]
-          },
-          "type": "sign_in"
-        }
-      },
-      "expect": {
-        "outcome": "flow",
-        "flow": {
-          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-          "type": "sign_in",
-          "mode": "native",
-          "state": "active",
-          "flow_token": null,
-          "csrf_token": null,
-          "step": {
-            "name": "password",
-            "messages": [],
-            "nodes": [
-              {
-                "type": "input",
-                "name": "identifier",
-                "group": null,
-                "messages": []
-              },
-              {
-                "type": "input",
-                "name": "password",
-                "group": null,
-                "messages": []
-              },
-              {
-                "type": "button",
-                "name": "action",
-                "group": null,
-                "messages": []
-              },
-              {
-                "type": "button",
-                "name": "action",
-                "group": null,
-                "messages": []
-              }
-            ]
-          },
-          "result": null
-        },
-        "unknown": [],
-        "ignored": []
-      }
-    },
-    {
-      "id": "registration.native.password_create",
-      "description": "A new password after the code of a registration: the hidden input identifier, and the password with the length limits and the hint.",
-      "source": "flow_api",
-      "response": {
-        "status": 200,
-        "headers": {
-          "Content-Type": "application/json"
-        },
-        "body": {
-          "client_id": "cli_sample",
-          "expires_at": "2026-12-14T09:15:00Z",
-          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-          "issued_at": "2026-12-14T09:00:00Z",
-          "locale": "en",
-          "mode": "native",
-          "result": null,
-          "return_to": null,
-          "state": "active",
-          "step": {
-            "messages": [],
-            "name": "password_create",
-            "nodes": [
-              {
-                "attributes": {
-                  "autocomplete": "username"
-                },
-                "input_type": "hidden",
-                "label": {
-                  "key": "field.identifier",
-                  "text": "Email address"
-                },
-                "messages": [],
-                "name": "identifier",
-                "required": false,
-                "type": "input",
-                "value": "ada@example.com"
-              },
-              {
-                "attributes": {
-                  "autocomplete": "new-password",
-                  "maxlength": "128",
-                  "minlength": "15"
-                },
-                "hint": {
-                  "context": {
-                    "max": 128,
-                    "min": 15
-                  },
-                  "key": "hint.password_length",
-                  "text": "Use 15 to 128 characters."
-                },
-                "input_type": "password",
-                "label": {
-                  "key": "field.new_password",
-                  "text": "New password"
-                },
-                "messages": [],
-                "name": "password",
-                "required": true,
-                "type": "input"
-              },
-              {
-                "label": {
-                  "key": "button.continue",
-                  "text": "Continue"
-                },
-                "messages": [],
-                "name": "action",
-                "type": "button",
-                "value": "submit"
-              }
-            ]
-          },
-          "type": "registration"
-        }
-      },
-      "expect": {
-        "outcome": "flow",
-        "flow": {
-          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-          "type": "registration",
-          "mode": "native",
-          "state": "active",
-          "flow_token": null,
-          "csrf_token": null,
-          "step": {
-            "name": "password_create",
-            "messages": [],
-            "nodes": [
-              {
-                "type": "input",
-                "name": "identifier",
-                "group": null,
-                "messages": []
-              },
-              {
-                "type": "input",
-                "name": "password",
-                "group": null,
-                "messages": []
-              },
-              {
-                "type": "button",
-                "name": "action",
                 "group": null,
                 "messages": []
               }

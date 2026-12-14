@@ -34,6 +34,11 @@ const (
 	CauseTOTPGuessing       = "totp_guessing"
 	CauseRecoveryGuessing   = "recovery_code_guessing"
 	CauseCodeReuse          = "authorization_code_reuse"
+	// CausePasswordGuessing is incorrect passwords for one identifier, and
+	// CausePasswordSpraying is incorrect passwords for many identifiers from one
+	// source.
+	CausePasswordGuessing = "password_guessing"
+	CausePasswordSpraying = "password_spraying"
 )
 
 // The operations.
@@ -60,6 +65,17 @@ const (
 	// sigCodeSendNotice the risk decision when the identifier passed the free codes.
 	sigCodeSent       = "code_sent"
 	sigCodeSendNotice = "code_send_notice"
+	// sigPasswordFailure is an incorrect password for an identifier. These signals
+	// give the delay for the identifier.
+	sigPasswordFailure = "password_failure"
+	// The incorrect passwords from one source, with the identifier in the value, and
+	// the blocks of that source for each cause code.
+	sigPasswordFailureIP        = "password_failure_ip"
+	sigPasswordFailureNetwork   = "password_failure_network"
+	sigPasswordGuessingBlockIP  = "password_guessing_block_ip"
+	sigPasswordGuessingBlockNet = "password_guessing_block_network"
+	sigPasswordSprayingBlockIP  = "password_spraying_block_ip"
+	sigPasswordSprayingBlockNet = "password_spraying_block_network"
 )
 
 // The window of the code sends for an identifier, and the unit of the wait.
@@ -127,6 +143,9 @@ type Input struct {
 	// The limit of tries for each code stays. A code to a new address and a recovery
 	// code never use the counters of a device.
 	DeviceID string
+	// PasswordSubmit tells that the submit sends a password for the identifier. The
+	// password rules apply to it (PasswordFailure).
+	PasswordSubmit bool
 }
 
 // codeCause returns the cause code of the code_guessing rule for the input.
@@ -269,11 +288,15 @@ func (e *Engine) Evaluate(ctx context.Context, t *store.Tenant, in Input) (Decis
 		if err != nil {
 			return err
 		}
+		passwordDelay, err := e.passwordGuessing(ctx, q, t, p, in, now, &d)
+		if err != nil {
+			return err
+		}
 		switch d.Action {
 		case Allow:
 			return nil
 		case Delay:
-			d.Delay = codeDelay
+			d.Delay = max(codeDelay, passwordDelay)
 			if base := time.Duration(p.DelayMS) * time.Millisecond; velocityDelay && base > d.Delay {
 				d.Delay = base
 			}
@@ -634,10 +657,10 @@ func (e *Engine) CodeFailure(ctx context.Context, q *store.Q, t *store.Tenant, i
 	return &until, nil
 }
 
-// Unlock removes the lock of an identity, the code failures and the code sends of
-// its identifiers and of its known devices, and the incorrect second-factor codes of
-// the identity. Thus it also removes the delays and the code waits of its
-// identifiers and devices. It does not remove the block of a source.
+// Unlock removes the lock of an identity, the code failures, the code sends and the
+// incorrect passwords of its identifiers and of its known devices, and the incorrect
+// second-factor codes of the identity. Thus it also removes the delays and the code
+// waits of its identifiers and devices. It does not remove the block of a source.
 // Call it in a transaction.
 func (e *Engine) Unlock(ctx context.Context, q *store.Q, tenantID, identityID string) error {
 	if err := q.UnlockIdentity(ctx, tenantID, identityID); err != nil {
@@ -656,7 +679,7 @@ func (e *Engine) Unlock(ctx context.Context, q *store.Q, tenantID, identityID st
 		return err
 	}
 	for _, key := range append(keys, devices...) {
-		for _, kind := range []string{sigCodeFailure, sigCodeSent, sigCodeSendNotice} {
+		for _, kind := range []string{sigCodeFailure, sigCodeSent, sigCodeSendNotice, sigPasswordFailure} {
 			if err := q.DeleteRiskSignals(ctx, tenantID, kind, key); err != nil {
 				return err
 			}

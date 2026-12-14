@@ -38,6 +38,9 @@ type TenantSettings struct {
 	// to the module ID, for example "keys.driver" to "keys.local". A slot without a
 	// value uses its built-in module.
 	Modules map[string]string `json:"modules,omitempty"`
+	// PasswordMinLength is the minimum length of a new password, in Unicode code
+	// points after the NFKC normalization. 0: DefaultPasswordMinLength.
+	PasswordMinLength int `json:"password_min_length,omitempty"`
 }
 
 // WebAuthnConf is the WebAuthn relying party of a tenant.
@@ -74,6 +77,10 @@ const (
 	DefaultReauthenticationMaxAge = 15 * time.Minute
 )
 
+// DefaultPasswordMinLength is the default minimum length of a new password (NIST SP
+// 800-63B-4 for a password as a single factor).
+const DefaultPasswordMinLength = 15
+
 func secondsOr(v int, d time.Duration) time.Duration {
 	if v <= 0 {
 		return d
@@ -106,6 +113,14 @@ func (s TenantSettings) CodeTTL() time.Duration { return secondsOr(s.CodeTTLSeco
 // session for a change of a credential or an identifier.
 func (s TenantSettings) ReauthenticationMaxAge() time.Duration {
 	return secondsOr(s.ReauthenticationMaxAgeSeconds, DefaultReauthenticationMaxAge)
+}
+
+// MinPasswordLength returns the minimum length of a new password.
+func (s TenantSettings) MinPasswordLength() int {
+	if s.PasswordMinLength <= 0 {
+		return DefaultPasswordMinLength
+	}
+	return s.PasswordMinLength
 }
 
 // Client is an OAuth client of a tenant.
@@ -352,10 +367,18 @@ const (
 	CredentialSecurityKey   = "security_key"
 	CredentialTOTP          = "totp"
 	CredentialRecoveryCodes = "recovery_codes"
+	// CredentialPassword is a password. Its data is PasswordData.
+	CredentialPassword = "password"
 )
 
-// Credential is a passkey, a security key, an authenticator app (TOTP) or the set of
-// recovery codes of an identity.
+// PasswordData is the data of a password credential: the hash in the PHC string
+// format. No response contains it.
+type PasswordData struct {
+	Hash string `json:"hash"`
+}
+
+// Credential is a passkey, a security key, an authenticator app (TOTP), the set of
+// recovery codes or the password of an identity.
 type Credential struct {
 	TenantID   string
 	ID         string

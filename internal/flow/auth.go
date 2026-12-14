@@ -13,8 +13,8 @@ import (
 
 // factor is one authentication factor that the person completed in the flow.
 type factor struct {
-	// Method is the OathID method: email_code, passkey, security_key, totp or
-	// recovery_code.
+	// Method is the OathID method: email_code, passkey, security_key, totp,
+	// recovery_code or password.
 	Method string `json:"method"`
 	// AMR are the RFC 8176 values of the factor.
 	AMR []string `json:"amr"`

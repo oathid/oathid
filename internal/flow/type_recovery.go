@@ -22,7 +22,9 @@ import (
 // verified address and a recovery code. After the email code, the second_factor
 // step follows if the identity has a second factor. A recovery code alone is
 // sufficient, because it is the backup of the second factor. Then the flow makes the
-// session, sends a notice to the verified address and offers a new passkey.
+// session and sends a notice to the verified address. If the sign_in flow has the
+// password method, it shows the password_create step (the password reset). Last, it offers
+// a new passkey.
 const typeRecovery = "recovery"
 
 func init() {
@@ -207,8 +209,8 @@ func recoverySatisfied(o *op, m *identityMethods) bool {
 }
 
 // recoveryAuthenticated makes the session, writes the audit event, sends the notice
-// to the verified address, and goes to the passkey_enroll step. The identity must
-// be active at this time.
+// to the verified address, and goes to the password_create step or to the
+// passkey_enroll step. The identity must be active at this time.
 func recoveryAuthenticated(o *op) error {
 	ident, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -232,7 +234,25 @@ func recoveryAuthenticated(o *op) error {
 			return err
 		}
 	}
-	offer, err := o.recoveryPasskeyOffer(ident.ID)
+	// The password reset: if the sign_in flow has the password method, the person
+	// can set a new password.
+	reset, err := o.passwordSignIn()
+	if err != nil {
+		return err
+	}
+	if reset {
+		next := stepPasswordCreate
+		o.f.Step = &next
+		o.dirty = true
+		return nil
+	}
+	return o.recoveryFinish(nil)
+}
+
+// recoveryFinish goes to the passkey_enroll step with the step message msg (if it is
+// not nil), or completes the flow if no new passkey is possible.
+func (o *op) recoveryFinish(msg *message) error {
+	offer, err := o.recoveryPasskeyOffer(o.d.IdentityID)
 	if err != nil {
 		return err
 	}
@@ -240,6 +260,9 @@ func recoveryAuthenticated(o *op) error {
 		next := stepPasskeyEnroll
 		o.f.Step = &next
 		o.dirty = true
+		if msg != nil {
+			o.fb.step = append(o.fb.step, *msg)
+		}
 		return nil
 	}
 	return o.complete()

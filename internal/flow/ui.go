@@ -41,6 +41,7 @@ type node struct {
 	Width      int               `json:"width,omitempty"`
 	Height     int               `json:"height,omitempty"`
 	Label      *label            `json:"label,omitempty"`
+	Hint       *label            `json:"hint,omitempty"`
 	ValueLabel *label            `json:"value_label,omitempty"`
 	Attributes map[string]string `json:"attributes,omitempty"`
 	Messages   []message         `json:"messages"`
