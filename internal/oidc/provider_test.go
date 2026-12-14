@@ -45,11 +45,22 @@ const (
 type fakeFlows struct {
 	returnTo string
 	client   string
+	// logout is the request of the last logout flow, and logoutClient its client.
+	logout       *flow.LogoutRequest
+	logoutClient string
 }
 
 func (f *fakeFlows) StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, returnTo string) (string, error) {
 	f.returnTo, f.client = returnTo, c.ID
 	return "flw_test", nil
+}
+
+func (f *fakeFlows) StartLogoutFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, req flow.LogoutRequest) (string, error) {
+	f.logout, f.logoutClient = &req, ""
+	if c != nil {
+		f.logoutClient = c.ID
+	}
+	return "flw_logout", nil
 }
 
 type env struct {
@@ -66,7 +77,13 @@ type env struct {
 	jwtKey   *rsa.PrivateKey
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return makeEnv(t, false) }
+
+// newFlowEnv makes an environment with the flow engine in place of the fake flows.
+// The Flow API is at "/v1".
+func newFlowEnv(t *testing.T) *env { return makeEnv(t, true) }
+
+func makeEnv(t *testing.T, realFlows bool) *env {
 	t.Helper()
 	s := storetest.New(t)
 	ctx := context.Background()
@@ -74,10 +91,16 @@ func newEnv(t *testing.T) *env {
 	e.km = keys.NewManager(s, storetest.MasterKey(t))
 	e.sessions = session.New(s)
 	res := tenant.NewResolver(s, "")
-	p, err := oidc.New(oidc.Deps{
+	deps := oidc.Deps{
 		Store: s, Tenants: res, Sessions: e.sessions, Keys: e.km, Risk: risk.New(s),
 		Hooks: hooks.New(e.km.MasterKey()), Flows: e.flows,
-	})
+	}
+	var eng *flow.Engine
+	if realFlows {
+		eng = flow.New(flow.Deps{Store: s, Tenants: res, Sessions: e.sessions, Keys: e.km, Risk: deps.Risk, Hooks: deps.Hooks})
+		deps.Flows = eng
+	}
+	p, err := oidc.New(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +108,10 @@ func newEnv(t *testing.T) *env {
 	r := chi.NewRouter()
 	r.Use(res.Middleware, res.CORS)
 	p.Routes(r)
+	if eng != nil {
+		eng.SetCodeIssuer(p)
+		r.Route("/v1", eng.Routes)
+	}
 	e.srv = httptest.NewServer(r)
 	t.Cleanup(e.srv.Close)
 	host := strings.TrimPrefix(e.srv.URL, "http://")
@@ -601,45 +628,6 @@ func TestRevoke(t *testing.T) {
 	}
 	if status, body := e.post("/oauth2/revoke", url.Values{"token": {"x"}}, svcClient, "wrong"); status != http.StatusUnauthorized || body["error"] != "invalid_client" {
 		t.Fatalf("revoke with a bad client: %d %v", status, body)
-	}
-}
-
-func TestEndSession(t *testing.T) {
-	e := newEnv(t)
-	_, sess, cookie := e.signIn("di@example.com", "Di")
-	tok := e.codeTokens(cookie, "openid")
-	q := url.Values{
-		"id_token_hint": {tok["id_token"].(string)}, "post_logout_redirect_uri": {spaPostLogout}, "state": {"bye"},
-	}
-	resp := e.get("/oauth2/end_session?"+q.Encode(), cookie, nil)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != spaPostLogout+"?state=bye" {
-		t.Fatalf("end_session: %d %s", resp.StatusCode, resp.Header.Get("Location"))
-	}
-	cleared := false
-	for _, c := range resp.Cookies() {
-		cleared = cleared || (c.Name == session.CookieBase && c.MaxAge < 0)
-	}
-	if !cleared {
-		t.Fatal("the session cookie is not cleared")
-	}
-	got, _ := e.s.Q().GetSession(e.ctx, e.ten.ID, sess.ID)
-	if got.RevokedAt == nil || *got.RevokeCause != session.CauseSignOut {
-		t.Fatalf("session = %+v", got)
-	}
-
-	// A post-logout URI that is not registered.
-	q.Set("post_logout_redirect_uri", "https://evil.example/")
-	resp = e.get("/oauth2/end_session?"+q.Encode(), "", nil)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("bad post-logout URI: %d", resp.StatusCode)
-	}
-
-	// No URI: JSON.
-	resp = e.get("/oauth2/end_session", "", nil)
-	if b := readJSON(t, resp); resp.StatusCode != http.StatusOK || b["signed_out"] != true {
-		t.Fatalf("end_session without URI: %d %v", resp.StatusCode, b)
 	}
 }
 

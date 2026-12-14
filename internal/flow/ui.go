@@ -59,7 +59,7 @@ type flowResponse struct {
 	Type      string          `json:"type"`
 	Mode      string          `json:"mode"`
 	State     string          `json:"state"`
-	ClientID  string          `json:"client_id"`
+	ClientID  string          `json:"client_id,omitempty"`
 	ReturnTo  *string         `json:"return_to"`
 	Locale    string          `json:"locale"`
 	IssuedAt  string          `json:"issued_at"`

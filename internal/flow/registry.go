@@ -67,6 +67,9 @@ type flowKind struct {
 	// cancel processes the cancel action at the choice step. It is optional: the
 	// default fails the flow.
 	cancel func(o *op) error
+	// internal tells that only OathID starts the flow, for example the end session
+	// endpoint. POST /v1/flows refuses the type.
+	internal bool
 }
 
 // flowKinds holds the flow types by name.
@@ -80,12 +83,14 @@ func registerFlowKind(name string, k flowKind) {
 	flowKinds[name] = k
 }
 
-// flowKindList returns the names of the flow types in sorted sequence, for an error
-// detail: "a, b or c".
+// flowKindList returns the names of the flow types that POST /v1/flows accepts, in
+// sorted sequence, for an error detail: "a, b or c".
 func flowKindList() string {
 	names := make([]string, 0, len(flowKinds))
-	for n := range flowKinds {
-		names = append(names, n)
+	for n, k := range flowKinds {
+		if !k.internal {
+			names = append(names, n)
+		}
 	}
 	sort.Strings(names)
 	if len(names) < 2 {

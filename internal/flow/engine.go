@@ -158,6 +158,9 @@ type flowData struct {
 	// The data of the view functions. The flow does not store them.
 	settings *settingsView
 	totpView *totpView
+
+	// Logout holds the values of a logout flow.
+	Logout *logoutData `json:"logout,omitempty"`
 }
 
 func (d *flowData) has(method string) bool {
@@ -247,7 +250,7 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, err)
 		return
 	}
-	if _, ok := flowKinds[req.Type]; !ok {
+	if k, ok := flowKinds[req.Type]; !ok || k.internal {
 		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/type", Code: "invalid", Detail: "use " + flowKindList()}))
 		return
 	}
@@ -408,7 +411,7 @@ func returnToAllowed(c *store.Client, raw string) bool {
 	return false
 }
 
-// create inserts a new flow at the identifier step. In browser mode, it sets the
+// create adds a new flow at the first step of its type. In browser mode, it sets the
 // flow cookie on w. In native mode, it returns the flow token.
 func (e *Engine) create(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, typ, mode string, returnTo *string, d *flowData) (*store.Flow, string, error) {
 	ctx := r.Context()

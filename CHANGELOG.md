@@ -24,17 +24,46 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
   gives the maximum age. If the last sign-in is older, the step `step_up` asks for a
   sign-in method first.
 - Each session keeps the list of its sign-in methods (`methods`).
+- With the flow type `logout`, the person confirms a sign-out. Only the end session
+  endpoint starts it, in browser mode. `POST /v1/flows` refuses the type. The step
+  `logout` has the buttons `action` = `logout` and `action` = `cancel`. After `logout`,
+  the result is `signed_out`, and the response removes the session cookie.
+  `redirect_to` is the `post_logout_redirect_uri` of the request with `state`, if the
+  client registered the URI, else `null`. After `cancel`, the result is `redirect` with
+  `redirect_to` = `null`, and the session stays. The events `oathid.flow.completed` and
+  `oathid.flow.failed` can have the `flow_type` value `logout`. In the event schema, the
+  values of `flow_type` are the flow types of the Flow API.
 
 ### Changed
 
 - A passkey sign-in without user verification gives the `amr` value `hwk` only. The
   value `user` occurs only after user verification.
+- The end session endpoint (`GET` and `POST /oauth2/end_session`) ends the session
+  without a screen only for a request with a valid `id_token_hint`. For a request
+  without `id_token_hint`, it starts a `logout` flow and sends the browser to
+  `{ui_url}/logout?flow={id}`. The person confirms the sign-out there. A client that
+  calls the endpoint without a hint gets this confirmation screen. To keep the
+  sign-out without a screen, send `id_token_hint`. Without a hint, an unknown
+  `client_id` and a `post_logout_redirect_uri` that the client did not register give
+  no error. The flow then has no client or no redirect URI.
+- With a valid `id_token_hint`, the end session endpoint ends the session of the hint
+  (the `sid` claim). If the session cookie is a different session of the same identity,
+  that session also ends. A session cookie of a different identity stays. A
+  `post_logout_redirect_uri` that the client did not register no longer gives an error:
+  the session ends, and the response is `{"signed_out": true}` without a redirect.
 
 ### Security
 
 - The `acr` value of a passkey sign-in comes from the user verification of that
   sign-in. Before, a passkey that did user verification one time always gave
   `urn:oathid:aal2`, also without user verification.
+- A different site cannot sign a person out (logout CSRF). Before this change, a
+  request to the end session endpoint without `id_token_hint` ended the session of the
+  browser immediately. With this change, the person must confirm the sign-out in the
+  `logout` flow, which uses the CSRF token of the flow. An `id_token_hint` that is not
+  an ID token of the tenant gets `400`, and the session stays. Examples are an ID token
+  of a different tenant, a changed signature and an access token. A `client_id` that is
+  not the audience of the hint also gets `400`.
 
 ## [0.2.0] - 2026-12-14
 

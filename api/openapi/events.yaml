@@ -304,7 +304,7 @@ components:
                   example: flw_01JF6R
                 flow_type:
                   type: string
-                  enum: [sign_in, registration, verification, settings]
+                  enum: [sign_in, registration, verification, recovery, settings, step_up, logout]
                 mode:
                   type: string
                   enum: [browser, native]

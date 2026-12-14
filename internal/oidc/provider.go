@@ -30,10 +30,12 @@ import (
 	"github.com/oathid/oathid/internal/tenant"
 )
 
-// FlowStarter starts a sign_in flow for the authorize endpoint. The flow module
-// implements it.
+// FlowStarter starts the browser flows of the OAuth endpoints: a sign_in flow for
+// the authorize endpoint, and a logout flow for the end session endpoint. The flow
+// module implements it.
 type FlowStarter interface {
 	StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, returnTo string) (string, error)
+	StartLogoutFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, req flow.LogoutRequest) (string, error)
 }
 
 // Deps are the dependencies of the provider.

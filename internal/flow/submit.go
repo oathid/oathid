@@ -56,6 +56,8 @@ type op struct {
 	sess    *store.Session
 	token   string
 	after   []func()
+	// signedOut tells that the response must remove the session cookie.
+	signedOut bool
 }
 
 func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
@@ -177,6 +179,9 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	if o.token != "" && o.sess != nil {
 		session.SetCookie(w, t, o.token, o.sess.ExpiresAt)
+	}
+	if o.signedOut {
+		session.ClearCookie(w, t)
 	}
 	if o.problem != nil {
 		httpx.WriteProblem(w, r, o.problem)
