@@ -40,13 +40,22 @@ With the two secrets, the workflow does these steps:
 Without `deploy/cosign.pub`, the release has no public key. Then the workflow shows a
 warning, and step 4 uses the public key of the private key.
 
-If step 3 or step 4 stops the job, the workflow makes the release a draft again. Thus
-a release that does not pass its own check is not public. Find the cause in the log
-of the job. When the cause is corrected, publish the release again:
+If GoReleaser, the prerelease step, step 3 or step 4 stops the job, the workflow
+makes the release a draft again. Thus a release that does not pass all its steps is
+not public. Find the cause in the log of the job:
 
-```bash
-gh release edit vX.Y.Z --draft=false --repo oathid/oathid
-```
+- If GoReleaser stopped the job, the draft can lack files or signatures. Do not
+  publish it. The tag exists, thus a new run does not make the release again. The
+  workflow has no automatic recovery for this case. The maintainers must build and
+  sign the release of the tag, or remove the tag and the release.
+- Step 3, step 4 or the prerelease step can stop the job for a cause outside the
+  release files, for example a network error. Then examine the draft files with the
+  procedure in [Examine the signatures of a release](verify-signatures.md). If they
+  pass, publish the release again. For a 0.x release, also mark it as a prerelease:
+
+  ```bash
+  gh release edit vX.Y.Z --draft=false --prerelease --repo oathid/oathid
+  ```
 
 The signatures do not go into the public transparency log of Sigstore
 (`--tlog-upload=false`). A key signature has no certificate.
@@ -175,9 +184,9 @@ deploy key can. The workflow has no fallback to `GITHUB_TOKEN`:
   "Branch and deploy key", before the tag. A CI run without a release passes.
 - A release on a different branch than `main` stops at the same step.
 - The checkout uses HTTPS and keeps no credentials. Only the step "Push the changelog
-  commit and the tag" writes the key to a file, and it removes the file at its end.
-  That step runs no repository script and no third-party action. The clone and the
-  push do not use the git configuration of the workspace, the user or the system.
+  commit and the tag" writes the key to a file. That step runs no repository script
+  and no third-party action, and its shell does not read `BASH_ENV`. The clone and
+  the push do not use the git configuration of the workspace, the user or the system.
   They also run without templates and hooks, and with a minimal environment. The step
   removes the key file directly after the push.
 - If `git push` gives an error, but `origin` has the tag of the run and `main`
@@ -187,12 +196,11 @@ deploy key can. The workflow has no fallback to `GITHUB_TOKEN`:
   newer run on main releases these commits". The newer run releases all the commits
   when its CI passes. If the new tip does not contain the commit, the step stops with
   an error.
-- The tag of the version can exist on `origin` with a published release (a
-  prerelease for 0.x) that contains the commit of the run. Then the run ends with
-  success and without a new release. If the tag exists in a different condition, the
-  step
-  "Release the changelog and tag (record 0022)" stops with an error. Examine that tag
-  and its release.
+- If the tag of the version exists on `origin`, a previous run made it. If the tag
+  contains the commit of the run and has a published release (a prerelease for 0.x),
+  the run ends with success and without a new release. Else the step "Release the
+  changelog and tag (record 0022)" stops with an error, and the message gives the
+  state of the release. Examine that tag and its release.
 - The checks before the changelog commit read `origin` over HTTPS without
   credentials. Thus the repository must be public.
 

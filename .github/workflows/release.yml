@@ -53,7 +53,8 @@ jobs:
       HAS_RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY != '' }}
     steps:
       # The checkout uses HTTPS and keeps no credentials. Only the push step
-      # loads the deploy key RELEASE_DEPLOY_KEY, and removes it at its end.
+      # loads the deploy key RELEASE_DEPLOY_KEY. It removes the key file
+      # directly after the push.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -150,7 +151,8 @@ jobs:
       # credentials: the repository must be public.
       #   - The tag of the version exists, contains the commit of this run, and
       #     has a published release (a prerelease for 0.x). Then the run ends
-      #     with success, without a new release.
+      #     with success, without a new release. The draft fallback at the end
+      #     of the job makes an incomplete release a draft.
       #   - The tag exists in a different condition: an error.
       #   - main moved after the commit of this run, and the new tip contains
       #     that commit: the run ends with success and without a tag. A newer
@@ -164,32 +166,23 @@ jobs:
         run: |
           tags=$(git ls-remote --tags origin "refs/tags/$VERSION")
           if [ -n "$tags" ]; then
-            git fetch origin "refs/tags/$VERSION:refs/tags/$VERSION"
-            if ! git merge-base --is-ancestor "$GITHUB_SHA" "refs/tags/$VERSION^{commit}"; then
-              echo "::error::The tag $VERSION exists on origin, but it does not contain the commit of this run ($GITHUB_SHA). Examine that tag."
-              exit 1
-            fi
             # 0.x releases are prereleases (record 0018).
-            want=false
-            case "$VERSION" in v0.*) want=true ;; esac
+            want="draft=false, prerelease=false"
+            case "$VERSION" in v0.*) want="draft=false, prerelease=true" ;; esac
             if ! state=$(gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease \
-              --jq '"\(.isDraft) \(.isPrerelease)"' 2> "$RUNNER_TEMP/gh-release.err"); then
-              if grep -q "release not found" "$RUNNER_TEMP/gh-release.err"; then
-                echo "::error::The tag $VERSION exists on origin, but it has no release. A previous run stopped after the push. Examine that tag."
-              else
-                cat "$RUNNER_TEMP/gh-release.err" >&2
-                echo "::error::gh cannot read the release $VERSION."
-              fi
-              exit 1
+              --jq '"draft=\(.isDraft), prerelease=\(.isPrerelease)"' 2> "$RUNNER_TEMP/gh-release.err"); then
+              cat "$RUNNER_TEMP/gh-release.err" >&2
+              state="no release, or gh cannot read it"
             fi
-            if [ "$state" != "false $want" ]; then
-              echo "::error::The release $VERSION exists, but it is a draft, or its prerelease mark is not correct ($state). A previous run stopped. Examine that release."
-              exit 1
+            git fetch origin "+refs/tags/$VERSION:refs/release-check/$VERSION"
+            if [ "$state" = "$want" ] && git merge-base --is-ancestor "$GITHUB_SHA" "refs/release-check/$VERSION^{commit}"; then
+              echo "already released: $VERSION has a published release" >> "$GITHUB_STEP_SUMMARY"
+              echo "::notice::$VERSION has a published release that contains this commit. This run makes no release."
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
             fi
-            echo "already released: $VERSION has a published release" >> "$GITHUB_STEP_SUMMARY"
-            echo "::notice::$VERSION has a published release. This run makes no release."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "::error::The tag $VERSION exists on origin (release: $state). A previous run made it. This run makes no release. Examine that tag and its release."
+            exit 1
           fi
           git fetch origin main
           tip=$(git rev-parse FETCH_HEAD)
@@ -211,12 +204,16 @@ jobs:
           git add CHANGELOG.md
           git commit -s -m "docs(changelog): release $number"
           git tag -a "$VERSION" -m "OathID $VERSION"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag_object=$(git rev-parse "refs/tags/$VERSION")" >> "$GITHUB_OUTPUT"
           # For the push step: the host keys of github.com, from the API of
           # GitHub (HTTPS).
           gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/github_known_hosts"
           echo "ready=true" >> "$GITHUB_OUTPUT"
       # The only step with the deploy key. It runs no repository script and
-      # no third-party action. The clone and the push do not use the git
+      # no third-party action. "bash -p" does not read BASH_ENV. The step
+      # makes a private folder with /usr/bin/mktemp, writes the key file in it
+      # with shell builtins, and removes the key from the environment. The clone and the push do not use the git
       # configuration of the workspace, the user or the system. They run
       # without templates and hooks, and with a minimal environment (env -i,
       # /usr/bin/git, /usr/bin/ssh). The step removes the key file directly
@@ -232,28 +229,32 @@ jobs:
       - name: Push the changelog commit and the tag
         id: push
         if: steps.tag.outputs.ready == 'true'
+        shell: bash -p -e {0}
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          COMMIT: ${{ steps.tag.outputs.commit }}
+          TAG_OBJECT: ${{ steps.tag.outputs.tag_object }}
           RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
         run: |
-          commit=$(git rev-parse HEAD)
-          tag_object=$(git rev-parse "refs/tags/$VERSION")
-          ssh_dir=$(mktemp -d "$RUNNER_TEMP/ssh.XXXXXX")
-          trap 'rm -rf "$ssh_dir"' EXIT
-          clean() {
-            env -i PATH=/usr/bin:/bin HOME="$ssh_dir" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@"
-          }
-          clean /usr/bin/git clone --quiet --bare --template= "$GITHUB_WORKSPACE" "$ssh_dir/push.git"
-          (umask 077 && printf '%s\n' "$RELEASE_DEPLOY_KEY" > "$ssh_dir/key")
+          umask 077
+          dir=$(/usr/bin/mktemp -d "$RUNNER_TEMP/release-push.XXXXXX")
+          trap '/bin/rm -rf "$dir"' EXIT
+          key="$dir/key"
+          clone="$dir/push.git"
+          printf '%s\n' "$RELEASE_DEPLOY_KEY" > "$key"
           unset RELEASE_DEPLOY_KEY
+          clean() {
+            /usr/bin/env -i PATH=/usr/bin:/bin HOME="$dir" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@"
+          }
+          clean /usr/bin/git clone --quiet --bare --template= "$GITHUB_WORKSPACE" "$clone"
           pushed=true
-          if ! clean GIT_SSH_COMMAND="/usr/bin/ssh -F /dev/null -i '$ssh_dir/key' -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$RUNNER_TEMP/github_known_hosts'" \
-            /usr/bin/git --git-dir="$ssh_dir/push.git" -c core.hooksPath=/dev/null push --no-verify --atomic \
-            "git@github.com:$GITHUB_REPOSITORY.git" "$commit:refs/heads/main" "refs/tags/$VERSION" 2> "$ssh_dir/push.err"; then
+          if ! clean GIT_SSH_COMMAND="/usr/bin/ssh -F /dev/null -i '$key' -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$RUNNER_TEMP/github_known_hosts'" \
+            /usr/bin/git --git-dir="$clone" -c core.hooksPath=/dev/null push --no-verify --atomic \
+            "git@github.com:$GITHUB_REPOSITORY.git" "$COMMIT:refs/heads/main" "refs/tags/$VERSION" 2> "$RUNNER_TEMP/push.err"; then
             pushed=false
           fi
-          rm -f "$ssh_dir/key"
-          cat "$ssh_dir/push.err" >&2
+          /bin/rm -f "$key"
+          cat "$RUNNER_TEMP/push.err" >&2
           if [ "$pushed" = true ]; then
             echo "release=true" >> "$GITHUB_OUTPUT"
             exit 0
@@ -262,12 +263,12 @@ jobs:
           tip=$(git rev-parse FETCH_HEAD)
           refs=$(git ls-remote --tags origin "refs/tags/$VERSION")
           remote_tag=${refs%%[[:space:]]*}
-          if [ "$remote_tag" = "$tag_object" ] && git merge-base --is-ancestor "$commit" "$tip"; then
+          if [ "$remote_tag" = "$TAG_OBJECT" ] && git merge-base --is-ancestor "$COMMIT" "$tip"; then
             echo "::warning::git push gave an error, but origin has the commit and the tag $VERSION."
             echo "release=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ -z "$remote_tag" ] && grep -qE "\((fetch first|non-fast-forward)\)|cannot lock ref 'refs/heads/main'" "$ssh_dir/push.err" &&
+          if [ -z "$remote_tag" ] && grep -qE "\((fetch first|non-fast-forward)\)|cannot lock ref 'refs/heads/main'" "$RUNNER_TEMP/push.err" &&
             git merge-base --is-ancestor "$GITHUB_SHA" "$tip"; then
             echo "superseded: a newer run on main releases these commits" >> "$GITHUB_STEP_SUMMARY"
             echo "::warning::main moved to $tip. A newer run on main releases these commits when its CI passes."
@@ -287,6 +288,7 @@ jobs:
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         if: steps.push.outputs.release == 'true'
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        id: goreleaser
         if: steps.push.outputs.release == 'true'
         with:
           distribution: goreleaser
@@ -342,12 +344,25 @@ jobs:
             key="$release/cosign.pub"
           fi
           scripts/release/verify-signatures.sh "$key" "$release"
-      # A release that does not pass its own check must not stay public.
-      - name: Make the release a draft if it does not pass its check
-        if: failure() && (steps.prerelease.outcome == 'failure' || steps.attach.outcome == 'failure' || steps.examine.outcome == 'failure')
+      # A release that does not pass all its steps must not stay public. If
+      # GoReleaser stopped before it made the release, there is no release.
+      - name: Make the release a draft if a step after the push fails
+        if: >-
+          failure() && (steps.goreleaser.outcome == 'failure' || steps.prerelease.outcome == 'failure' ||
+          steps.attach.outcome == 'failure' || steps.examine.outcome == 'failure')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          if ! gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2> "$RUNNER_TEMP/gh-view.err"; then
+            if grep -q "release not found" "$RUNNER_TEMP/gh-view.err"; then
+              echo "::error::GoReleaser made no release. The tag $VERSION exists without a release. Read docs/how-to/release-signing-setup.md."
+            else
+              cat "$RUNNER_TEMP/gh-view.err" >&2
+              echo "::error::gh cannot read the release $VERSION. Examine it."
+            fi
+            exit 1
+          fi
           gh release edit "$VERSION" --draft=true --repo "$GITHUB_REPOSITORY"
-          echo "::error::The release $VERSION did not pass its signature check. It is a draft again. Read docs/how-to/release-signing-setup.md."
+          echo "::error::A step after the push of $VERSION stopped the job. The release is a draft again. Read docs/how-to/release-signing-setup.md."
+          exit 1
