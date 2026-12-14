@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -435,7 +436,9 @@ func (h *harness) createIdentity(email string) *store.Identity {
 	var ident *store.Identity
 	err := h.s.Tx(ctx, func(q *store.Q) error {
 		var err error
-		ident, err = identity.Create(ctx, q, h.ten.ID, identity.CreateParams{Traits: json.RawMessage(`{"email":"` + email + `"}`), Verified: true})
+		ident, err = identity.Create(ctx, q, h.ten.ID, identity.CreateParams{
+			Traits: json.RawMessage(`{"email":"` + email + `"}`), Verified: []identity.IdentifierRef{{Type: "email", Value: email}},
+		})
 		return err
 	})
 	if err != nil {
@@ -1226,5 +1229,84 @@ func TestBeforeRegistrationDeny(t *testing.T) {
 	msgs = res.body["step"].(map[string]any)["messages"].([]any)
 	if len(msgs) != 1 || msgs[0].(map[string]any)["key"] != "error.registration_failed" {
 		t.Fatalf("failure: %s", res.raw)
+	}
+}
+
+// A before_registration hook can add identifier traits. The person proved only the
+// email address of the flow with the code. Thus only that identifier is verified,
+// and each identifier that the hook adds stays unverified.
+func TestBeforeRegistrationAddedIdentifierUnverified(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	if err := h.s.Q().CreateSchema(ctx, &store.IdentitySchema{TenantID: h.ten.ID, ID: "sch_more", Name: "More", Schema: json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"email": {"type": "string", "format": "email", "x-oathid": {"identifier": "email", "verifiable": true}},
+			"backup_email": {"type": "string", "format": "email", "x-oathid": {"identifier": "email", "verifiable": true}},
+			"phone": {"type": "string", "x-oathid": {"identifier": "phone", "verifiable": true}},
+			"name": {"type": "string"}
+		},
+		"required": ["email"],
+		"additionalProperties": false
+	}`)}); err != nil {
+		t.Fatal(err)
+	}
+	def, err := h.s.Q().GetFlowDefinition(ctx, h.ten.ID, typeSignIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def.Definition.SchemaID = "sch_more"
+	if err := h.s.Q().PutFlowDefinition(ctx, def, def.Version); err != nil {
+		t.Fatal(err)
+	}
+	var reply atomic.Value
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(reply.Load().(string)))
+	}))
+	defer hook.Close()
+	h.ten.Settings.Hooks.BeforeRegistration = &store.HookConfig{URL: hook.URL, TimeoutMS: 2000}
+
+	// The refusal: the hook cannot change the email address that the person proved.
+	reply.Store(`{"action":"allow","traits":{"email":"victim@example.com"}}`)
+	b := h.browser()
+	res := b.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
+	flowID := res.body["id"].(string)
+	expectStatus(t, b.submit(flowID, "identifier", map[string]any{"identifier": "mallory@example.com", "method": "email_code"}), http.StatusOK, "")
+	res = b.submit(flowID, "code", map[string]any{"code": h.lastCode()})
+	expectStatus(t, res, http.StatusBadRequest, "")
+	for _, v := range []string{"mallory@example.com", "victim@example.com"} {
+		if _, err := h.s.Q().FindIdentifier(ctx, h.ten.ID, "email", v); err == nil {
+			t.Fatalf("the hook changed the email address: an identity has %s", v)
+		}
+	}
+
+	// The attack: the hook adds a second email address and a phone number. At this
+	// time, OathID makes identifiers only from email traits. The check below applies
+	// to each identifier type.
+	reply.Store(`{"action":"allow","traits":{"email":"Mallory@Example.com","backup_email":"Victim@Example.com","phone":"+15550100"}}`)
+	res = b.submit(flowID, "code", map[string]any{"code": h.lastCode()})
+	expectStatus(t, res, http.StatusOK, "")
+	proved, err := h.s.Q().FindIdentifier(ctx, h.ten.ID, "email", "mallory@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ident, err := h.s.Q().GetIdentity(ctx, h.ten.ID, proved.IdentityID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	added := false
+	for _, idf := range ident.Identifiers {
+		want := idf.Type == "email" && idf.Value == "mallory@example.com"
+		if idf.Verified != want || (idf.VerifiedAt != nil) != want {
+			t.Errorf("identifier %s %s: verified %v at %v, want verified %v", idf.Type, idf.Value, idf.Verified, idf.VerifiedAt, want)
+		}
+		added = added || (idf.Type == "email" && idf.Value == "victim@example.com")
+	}
+	if len(ident.Identifiers) < 2 || !added {
+		t.Fatalf("the identifier from the hook is missing: %+v", ident.Identifiers)
+	}
+	if !proved.Verified {
+		t.Fatal("the email address that the person proved is not verified")
 	}
 }

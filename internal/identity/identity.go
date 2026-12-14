@@ -202,26 +202,61 @@ func NormalizeTraits(s *store.IdentitySchema, traits json.RawMessage) (json.RawM
 	return json.Marshal(values)
 }
 
+// IdentifierRef names an identifier by its type and its normalized value.
+type IdentifierRef struct {
+	Type  string
+	Value string
+}
+
 // CreateParams are the values of a new identity.
 type CreateParams struct {
 	SchemaID string
 	State    string
 	Traits   json.RawMessage
-	// Verified marks all identifiers as verified.
-	Verified bool
+	// Verified names the identifiers that get the state verified: an identifier that
+	// the person proved in the flow, or an identifier that an operator declares as
+	// verified. Each other identifier from the traits stays unverified. Create
+	// normalizes an email address in this list before it compares the values.
+	Verified []IdentifierRef
 }
 
-// Create validates the traits and inserts the identity with its identifiers, its
-// audit event and its oathid.identity.created event. A taken identifier gives the
-// identifier_taken error. Call it in a transaction.
-func Create(ctx context.Context, q *store.Q, tenantID string, p CreateParams) (*store.Identity, error) {
-	if p.SchemaID == "" {
-		p.SchemaID = store.DefaultSchemaID
+// schemaOf reads the identity schema of a new identity. An empty schemaID is the
+// default schema. An unknown schema gives a validation_failed error.
+func schemaOf(ctx context.Context, q *store.Q, tenantID, schemaID string) (*store.IdentitySchema, error) {
+	if schemaID == "" {
+		schemaID = store.DefaultSchemaID
 	}
-	sch, err := q.GetSchema(ctx, tenantID, p.SchemaID)
+	sch, err := q.GetSchema(ctx, tenantID, schemaID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, httpx.Invalid(httpx.FieldError{Pointer: "/schema_id", Code: "not_found"})
 	}
+	return sch, err
+}
+
+// TraitIdentifiers returns the identifiers that Create makes from the traits, after
+// the same checks as Create. An empty schemaID is the default schema.
+func TraitIdentifiers(ctx context.Context, q *store.Q, tenantID, schemaID string, traits json.RawMessage) ([]IdentifierRef, error) {
+	sch, err := schemaOf(ctx, q, tenantID, schemaID)
+	if err != nil {
+		return nil, err
+	}
+	ident, err := Prepare(sch, CreateParams{Traits: traits})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]IdentifierRef, 0, len(ident.Identifiers))
+	for _, idf := range ident.Identifiers {
+		out = append(out, IdentifierRef{Type: idf.Type, Value: idf.Value})
+	}
+	return out, nil
+}
+
+// Create validates the traits and inserts the identity with its identifiers, its
+// audit event and its oathid.identity.created event. Only the identifiers in
+// p.Verified get the state verified. A taken identifier gives the identifier_taken
+// error. Call it in a transaction.
+func Create(ctx context.Context, q *store.Q, tenantID string, p CreateParams) (*store.Identity, error) {
+	sch, err := schemaOf(ctx, q, tenantID, p.SchemaID)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +272,8 @@ func Create(ctx context.Context, q *store.Q, tenantID string, p CreateParams) (*
 
 // Prepare validates the traits with the schema sch. It returns a new identity of the
 // tenant of the schema, with the normalized traits and the identifiers of the traits.
-// It does not write to the store: Insert does.
+// Only the identifiers in p.Verified get the state verified. It does not write to the
+// store: Insert does.
 func Prepare(sch *store.IdentitySchema, p CreateParams) (*store.Identity, error) {
 	if p.State == "" {
 		p.State = "active"
@@ -253,9 +289,18 @@ func Prepare(sch *store.IdentitySchema, p CreateParams) (*store.Identity, error)
 	if err != nil {
 		return nil, err
 	}
+	verified := make([]IdentifierRef, 0, len(p.Verified))
+	for _, ref := range p.Verified {
+		if ref.Type == "email" {
+			if v, err := NormalizeEmail(ref.Value); err == nil {
+				ref.Value = v
+			}
+		}
+		verified = append(verified, ref)
+	}
 	now := time.Now().UTC()
 	for i := range idents {
-		if p.Verified {
+		if slices.Contains(verified, IdentifierRef{Type: idents[i].Type, Value: idents[i].Value}) {
 			idents[i].Verified, idents[i].VerifiedAt = true, &now
 		}
 	}

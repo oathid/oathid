@@ -79,7 +79,11 @@ func (o *op) register(passwordHash string) error {
 			raw = changed
 		}
 	}
-	ident, err := identity.Create(o.ctx, o.q, o.t.ID, identity.CreateParams{SchemaID: schemaID, Traits: raw, Verified: true})
+	// The person proved only the email address of the flow with the code. An
+	// identifier that the hook adds stays unverified.
+	ident, err := identity.Create(o.ctx, o.q, o.t.ID, identity.CreateParams{
+		SchemaID: schemaID, Traits: raw, Verified: []identity.IdentifierRef{{Type: "email", Value: o.d.Identifier}},
+	})
 	if err != nil {
 		var he *httpx.Error
 		if errors.As(err, &he) {
