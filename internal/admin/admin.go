@@ -88,6 +88,7 @@ func (a *API) Routes(r chi.Router) {
 			r.With(all).Get("/identities/{identity_id}/sessions", a.listSessions)
 			r.With(support).Delete("/identities/{identity_id}/sessions", a.revokeSessions)
 			r.With(support, a.idempotent).Post("/identities/{identity_id}/unlock", a.unlockIdentity)
+			r.With(support).Post("/identities/{identity_id}/reset-mfa", a.resetMFA)
 
 			r.With(read).Get("/schemas", a.listSchemas)
 			r.With(write, a.idempotent).Post("/schemas", a.createSchema)

@@ -21,6 +21,8 @@ type identityMethods struct {
 	webauthn []*store.Credential
 	totp     []*store.Credential
 	email    bool
+	// recoveryLeft is the number of unused recovery codes.
+	recoveryLeft int
 }
 
 // isWebAuthn tells if the method uses a WebAuthn credential.
@@ -57,6 +59,8 @@ func (o *op) loadMethods() (*identityMethods, error) {
 			m.webauthn = append(m.webauthn, c)
 		case store.CredentialTOTP:
 			m.totp = append(m.totp, c)
+		case store.CredentialRecoveryCodes:
+			m.recoveryLeft += recoveryLeft(c)
 		}
 	}
 	return m, nil
@@ -133,8 +137,16 @@ func (o *op) enterChoice(stepName string, m *identityMethods) error {
 			return err
 		}
 	}
-	if len(m.webauthn) > 0 && o.d.has(methodPasskey) && !o.d.Auth.did(methodPasskey) && !o.d.Auth.did(methodSecurityKey) {
-		if err := o.e.beginLoginFor(o.t, o.d, m.webauthn); err != nil {
+	// A security key is a second factor: the choice offers it as TOTP. A passkey
+	// needs the passkey method of the flow definition.
+	var webauthnCreds []*store.Credential
+	for _, c := range m.webauthn {
+		if c.Type == store.CredentialSecurityKey || o.d.has(methodPasskey) {
+			webauthnCreds = append(webauthnCreds, c)
+		}
+	}
+	if len(webauthnCreds) > 0 && !o.d.Auth.did(methodPasskey) && !o.d.Auth.did(methodSecurityKey) {
+		if err := o.e.beginLoginFor(o.t, o.d, webauthnCreds); err != nil {
 			slog.WarnContext(o.ctx, "passkey options not available", "tenant", o.t.ID, "err", err)
 		} else {
 			offer = append(offer, methodPasskey)
@@ -145,6 +157,9 @@ func (o *op) enterChoice(stepName string, m *identityMethods) error {
 	}
 	if m.email && emailOK && !o.d.Auth.did(methodEmailCode) {
 		offer = append(offer, methodEmailCode)
+	}
+	if m.recoveryLeft > 0 && !o.d.Auth.did(methodRecoveryCode) {
+		offer = append(offer, methodRecoveryCode)
 	}
 	o.d.Offer, o.d.MFA = offer, m.mfa()
 	o.f.Step = &stepName
@@ -194,6 +209,11 @@ func handleChoice(o *op, values map[string]json.RawMessage) error {
 		return o.totpFactor(code)
 	case methodEmailCode:
 		return o.emailFactor()
+	case methodRecoveryCode:
+		next := stepRecoveryCode
+		o.f.Step = &next
+		o.dirty = true
+		return nil
 	}
 	return invalidValue("method")
 }
@@ -231,6 +251,10 @@ func buildChoice(d *flowData, s *step, intro node, cancel *label) {
 		case methodEmailCode:
 			b := buttonNode("method", methodEmailCode, lblEmailCode)
 			b.Group = "email"
+			s.Nodes = append(s.Nodes, b)
+		case methodRecoveryCode:
+			b := buttonNode("method", methodRecoveryCode, lblUseRecoveryCode)
+			b.Group = "recovery_code"
 			s.Nodes = append(s.Nodes, b)
 		}
 	}

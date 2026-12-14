@@ -93,6 +93,8 @@ const (
 	stepStepUp        = "step_up"
 	stepSettings      = "settings"
 	stepTOTPEnroll    = "totp_enroll"
+	stepRecoveryCodes = "recovery_codes"
+	stepRecoveryCode  = "recovery_code"
 
 	methodPasskey      = "passkey"
 	methodEmailCode    = "email_code"
@@ -133,6 +135,9 @@ type flowData struct {
 	PasskeyGetOptions    json.RawMessage       `json:"passkey_get_options,omitempty"`
 	PasskeyCreate        *webauthn.SessionData `json:"passkey_create,omitempty"`
 	PasskeyCreateOptions json.RawMessage       `json:"passkey_create_options,omitempty"`
+	// SecurityKeyCreate holds the options of a new security key (settings flow).
+	SecurityKeyCreate        *webauthn.SessionData `json:"security_key_create,omitempty"`
+	SecurityKeyCreateOptions json.RawMessage       `json:"security_key_create_options,omitempty"`
 
 	SessionID  string `json:"session_id,omitempty"`
 	Registered bool   `json:"registered,omitempty"`
@@ -158,6 +163,9 @@ type flowData struct {
 	// The data of the view functions. The flow does not store them.
 	settings *settingsView
 	totpView *totpView
+	// newCodes are the recovery codes that the submit made. Only the response of
+	// that submit shows them: the flow never stores them.
+	newCodes []string
 }
 
 func (d *flowData) has(method string) bool {
@@ -632,6 +640,7 @@ func (e *Engine) handleCancel(w http.ResponseWriter, r *http.Request) {
 func failFlow(ctx context.Context, q *store.Q, t *store.Tenant, f *store.Flow, d *flowData, failure string) error {
 	f.State, f.Step, f.Result = stateFailed, nil, nil
 	d.CodeHash, d.PasskeyGet, d.PasskeyCreate, d.Pending, d.TOTPEnroll = nil, nil, nil, nil, nil
+	d.SecurityKeyCreate = nil
 	data, err := json.Marshal(d)
 	if err != nil {
 		return err
