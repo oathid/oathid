@@ -19,10 +19,10 @@ import (
 )
 
 // previousSchema is the number of the last migration of the previous release
-// (release 0.11.1 has the migrations 0001 to 0007). The lists of this release must
+// (release 0.16.0 has the migrations 0001 to 0008). The lists of this release must
 // give the same order on the schema of the previous release and on the schema of
 // all migrations (record 0025).
-const previousSchema = "0007"
+const previousSchema = "0008"
 
 // beforeIDCollation is the number of the last migration before migration 0003, the
 // schema of release 0.1.0. On this schema the text ID columns have the default
