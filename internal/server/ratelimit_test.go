@@ -60,8 +60,10 @@ func expectRateLimited(t *testing.T, resp *http.Response, body []byte, policy st
 	}
 }
 
+// rateLimitConfig is the configuration of a rate limit test. The test server is a
+// trusted proxy on the loopback address, thus X-Forwarded-For sets the client.
 func rateLimitConfig(rl config.RateLimits) config.Config {
-	return config.Config{Role: config.RoleAll, SeedDev: true, RateLimits: rl}
+	return config.Config{Role: config.RoleAll, SeedDev: true, RateLimits: rl, TrustedProxies: "127.0.0.1/32"}
 }
 
 func (e *e2e) startFlow(hdr map[string]string) (*http.Response, []byte) {
@@ -102,6 +104,19 @@ func TestRateLimitFlowAPI(t *testing.T) {
 	expectNoRateLimit(t, resp)
 	resp, _ = e.do("POST", e.pub.URL+"/oauth2/token", strings.NewReader("grant_type=x"), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
 	expectNoRateLimit(t, resp)
+}
+
+// TestRateLimitForgedForwardedFor makes sure that the rate limit uses the client
+// address of the risk engine: without a trusted proxy, X-Forwarded-For does not give
+// a client a new quota.
+func TestRateLimitForgedForwardedFor(t *testing.T) {
+	e := newE2EConfig(t, config.Config{Role: config.RoleAll, SeedDev: true, RateLimits: config.RateLimits{Flow: 1, Window: 60}})
+	resp, body := e.startFlow(nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("start: status %d: %s", resp.StatusCode, body)
+	}
+	resp, body = e.startFlow(map[string]string{"X-Forwarded-For": "203.0.113.9"})
+	expectRateLimited(t, resp, body, PolicyFlow, 1, 60)
 }
 
 // TestRateLimitCORS makes sure that a UI on an allowed origin can read the fields.

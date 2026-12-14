@@ -271,6 +271,13 @@ func totpAttributes() map[string]string {
 // emailFactor sends an email code to the email address of the identity and goes to
 // the code step.
 func (o *op) emailFactor() error {
+	// A source with a block after incorrect codes gets no new code.
+	if until, err := o.e.d.Risk.SourceBlocked(o.ctx, o.q, o.t, o.riskInput()); err != nil || until != nil {
+		if until != nil {
+			o.problem = o.rateLimited(until)
+		}
+		return err
+	}
 	// Each email of the flow counts as a resend, thus a loop of cancel and email
 	// code cannot send more emails than a code step.
 	if o.d.CodeSentAt != nil {
@@ -279,6 +286,15 @@ func (o *op) emailFactor() error {
 			o.fb.step = append(o.fb.step, msgResendLimit)
 			return nil
 		}
+	}
+	if minutes, err := o.codeSendWait(o.d.codeAddress(), o.d.IdentityID); err != nil || minutes > 0 {
+		if minutes > 0 {
+			o.status = http.StatusBadRequest
+			o.fb.step = append(o.fb.step, msgCodeWait(minutes))
+		}
+		return err
+	}
+	if o.d.CodeSentAt != nil {
 		o.d.Resends++
 	}
 	o.d.NoCode = false

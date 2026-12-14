@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
-	"time"
 
 	"github.com/oathid/oathid/internal/audit"
 	"github.com/oathid/oathid/internal/events"
@@ -17,6 +16,7 @@ import (
 	"github.com/oathid/oathid/internal/i18n"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/identity"
+	"github.com/oathid/oathid/internal/risk"
 	"github.com/oathid/oathid/internal/store"
 )
 
@@ -361,6 +361,17 @@ func (o *op) startEmailChange(values map[string]json.RawMessage) error {
 		o.fb.step = append(o.fb.step, msgResendLimit)
 		return nil
 	}
+	if minutes, err := o.codeSendWait(email, o.d.IdentityID); err != nil || minutes > 0 {
+		if err != nil {
+			return err
+		}
+		if err := o.toSettings(nil); err != nil {
+			return err
+		}
+		o.status = http.StatusBadRequest
+		o.fb.step = append(o.fb.step, msgCodeWait(minutes))
+		return nil
+	}
 	o.d.EmailChange.Email = email
 	o.d.EmailChange.Sends++
 	o.d.Attempts, o.d.NoCode = 0, false
@@ -400,10 +411,24 @@ func handleEmailChangeCode(o *op, values map[string]json.RawMessage) error {
 // resendEmailChange sends a new code to the new address after resendInterval, in the
 // limit of maxEmailChangeSends.
 func (o *op) resendEmailChange() error {
+	// A block of the source can start after the risk engine evaluated this submit.
+	if until, err := o.e.d.Risk.SourceBlocked(o.ctx, o.q, o.t, o.emailChangeRiskInput()); err != nil || until != nil {
+		if until != nil {
+			o.problem = o.rateLimited(until)
+		}
+		return err
+	}
 	if o.d.EmailChange.Sends >= maxEmailChangeSends || (o.d.CodeSentAt != nil && o.now.Sub(*o.d.CodeSentAt) < resendInterval) {
 		o.status = http.StatusBadRequest
 		o.fb.step = append(o.fb.step, msgResendLimit)
 		return nil
+	}
+	if minutes, err := o.codeSendWait(o.d.EmailChange.Email, o.d.IdentityID); err != nil || minutes > 0 {
+		if minutes > 0 {
+			o.status = http.StatusBadRequest
+			o.fb.step = append(o.fb.step, msgResendWait(minutes))
+		}
+		return err
 	}
 	o.d.EmailChange.Sends++
 	o.dirty = true
@@ -411,10 +436,11 @@ func (o *op) resendEmailChange() error {
 }
 
 // emailChangeCode does a check of the code of the new address. The incorrect codes
-// count in the risk engine for the identity of the flow, as the code failures of an
-// identity in the other code steps. They do not count for the new address: the
-// person who sends them does not control that address at this time, and must not
-// lock it.
+// count in the risk engine for the identity of the flow and for the source. They do
+// not count for the new address: the person who sends them does not control that
+// address at this time. As in the other code steps, no lock stops the codes (record
+// 0023): the incorrect codes add a delay for the identity, and too many incorrect
+// codes from one source block the code submits of that source.
 func (o *op) emailChangeCode(v string) error {
 	email := o.d.EmailChange.Email
 	if o.d.CodeExpires == nil || o.now.After(*o.d.CodeExpires) {
@@ -422,25 +448,18 @@ func (o *op) emailChangeCode(v string) error {
 		o.fb.node("code", msgCodeExpired)
 		return nil
 	}
-	in := o.riskInput()
-	in.Identifier = ""
-	ident, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID)
-	if errors.Is(err, store.ErrNotFound) {
+	in := o.emailChangeRiskInput()
+	if _, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID); errors.Is(err, store.ErrNotFound) {
 		return httpx.E(httpx.ErrUnauthenticated, "")
-	}
-	if err != nil {
+	} else if err != nil {
 		return err
 	}
-	var until *time.Time
-	if ident.Locked(o.now) {
-		until = ident.LockedUntil
-	}
-	if until != nil {
-		if err := o.e.d.Risk.Locked(o.ctx, o.q, o.t, in); err != nil {
-			return err
+	// A block of the source can start after the risk engine evaluated this submit.
+	if until, err := o.e.d.Risk.SourceBlocked(o.ctx, o.q, o.t, in); err != nil || until != nil {
+		if until != nil {
+			o.problem = o.rateLimited(until)
 		}
-		o.problem = o.codeLocked(until)
-		return nil
+		return err
 	}
 	ok := len(o.d.CodeHash) > 0 && validCode(v) &&
 		subtle.ConstantTimeCompare(id.Hash(o.f.ID+":"+v), o.d.CodeHash) == 1
@@ -451,19 +470,35 @@ func (o *op) emailChangeCode(v string) error {
 		if err != nil {
 			return err
 		}
+		// After maxCodeAttempts incorrect tries, the code stops: the flow gets the state
+		// failed.
+		failed := o.d.Attempts >= maxCodeAttempts
+		if failed {
+			if err := failFlow(o.ctx, o.q, o.t, o.f, o.d, "too_many_attempts"); err != nil {
+				return err
+			}
+		}
 		if until != nil {
-			o.problem = o.codeLocked(until)
+			o.problem = o.rateLimited(until)
 			return nil
 		}
 		o.status = http.StatusBadRequest
-		if o.d.Attempts >= maxCodeAttempts {
-			return failFlow(o.ctx, o.q, o.t, o.f, o.d, "too_many_attempts")
+		if !failed {
+			o.fb.node("code", msgCodeInvalid)
 		}
-		o.fb.node("code", msgCodeInvalid)
 		return nil
 	}
 	o.consumeCode()
 	return o.changeEmail(email)
+}
+
+// emailChangeRiskInput is the risk input of the code step of a change of the email
+// address: the incorrect codes count for the identity, not for the new address.
+func (o *op) emailChangeRiskInput() risk.Input {
+	in := o.riskInput()
+	in.Identifier = ""
+	in.CodeKey = o.d.IdentityID
+	return in
 }
 
 // changeEmail sets the new address after its correct code. The address must be free

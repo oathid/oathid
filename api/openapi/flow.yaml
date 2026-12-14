@@ -646,8 +646,13 @@ components:
       description: |
         Problem `rate_limited`: the request is over the rate limit (then the
         `RateLimit` header has `a=0`), or the risk engine stopped the request.
-        Problem `email_code_locked`: too many incorrect codes for the identifier. The
-        email-code method is locked for it, and a passkey sign-in stays possible.
+        After too many incorrect email codes from one source, the risk engine blocks
+        the code submits and the resends of a code from that source (cause code
+        `code_guessing`). Other sources stay possible for the same identifier.
+        Problem `email_code_locked`: the releases with the source block of issue #14
+        (see CHANGELOG.md) do not send it, because their risk engine does not lock the
+        email codes of an identifier. The code stays, because UIs of earlier releases
+        know it.
       headers:
         RateLimit:
           $ref: '#/components/headers/RateLimit'
@@ -1608,3 +1613,14 @@ components:
           type: object
           additionalProperties:
             type: string
+        warnings:
+          type: array
+          description: |
+            Optional. Problems of the configuration that do not change the status.
+            `x_forwarded_for_ignored`: the process got X-Forwarded-For from a loopback,
+            private or link-local peer that is not in `OATHID_TRUSTED_PROXIES`, and
+            ignored it. The metric `oathid_forwarded_header_ignored_total` counts these
+            requests.
+          items:
+            type: string
+          example: [x_forwarded_for_ignored]

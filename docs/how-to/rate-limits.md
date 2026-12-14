@@ -20,9 +20,9 @@ All quotas use the same window: `OATHID_RATE_LIMIT_WINDOW`, in seconds. The defa
 is 60. The permitted values are from 1 to 86400.
 
 - The client address is the address that OathID finds from the peer address and from
-  `X-Forwarded-For`. If the peer is a proxy on a loopback or private address, OathID
-  reads `X-Forwarded-For` from the right. For an IPv6 address, OathID uses the /64
-  prefix.
+  `X-Forwarded-For`, as the risk engine does. OathID reads `X-Forwarded-For` only if
+  the peer is in `OATHID_TRUSTED_PROXIES` ([trusted proxies](trusted-proxies.md)).
+  For an IPv6 address, OathID uses the /64 prefix.
 - The window of a client starts with its first request. At the end of the window, the
   client has its full quota again.
 - A request without a valid API key (`401`) does not use a quota of the Admin API.

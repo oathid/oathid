@@ -4,17 +4,23 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-jose/go-jose/v4"
 
 	"github.com/oathid/oathid/internal/hooks"
+	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/risk"
@@ -41,7 +47,15 @@ type harness struct {
 	issuer *fakeIssuer
 }
 
+// newHarness makes a test server behind a trusted proxy on the loopback address: a
+// browser sets its client address with X-Forwarded-For.
 func newHarness(t *testing.T) *harness {
+	t.Helper()
+	return newHarnessTrusting(t, []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})
+}
+
+// newHarnessTrusting makes a test server with the trusted proxies.
+func newHarnessTrusting(t *testing.T, trusted []netip.Prefix) *harness {
 	t.Helper()
 	s := storetest.New(t)
 	mk := storetest.MasterKey(t)
@@ -71,6 +85,9 @@ func newHarness(t *testing.T) *harness {
 		pol.IdentifierVelocity = pol.IPVelocity
 		pol.IPIdentifiers = pol.IPVelocity
 		pol.DelayMS = 0
+		// Many tests sign in one person more than 3 times: no wait between codes.
+		free := 1000
+		pol.CodeGuessing.FreeCodes = &free
 		return q.PutRiskPolicy(ctx, &store.RiskPolicy{TenantID: ten.ID, Policy: pol}, 0)
 	})
 	if err != nil {
@@ -86,6 +103,7 @@ func newHarness(t *testing.T) *harness {
 	iss := &fakeIssuer{}
 	eng.SetCodeIssuer(iss)
 	r := chi.NewRouter()
+	r.Use(httpx.ClientAddress(trusted, nil))
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			next.ServeHTTP(w, req.WithContext(tenant.WithTenant(req.Context(), ten)))
@@ -103,6 +121,9 @@ type browser struct {
 	c    *http.Client
 	csrf string
 	tok  string
+	// ip is the client address that the browser sends in X-Forwarded-For. The test
+	// server of newHarness trusts it, because the peer is a trusted proxy.
+	ip string
 }
 
 func (h *harness) browser() *browser {
@@ -136,6 +157,9 @@ func (b *browser) do(method, path string, body any, hdr map[string]string) resul
 	}
 	for k, v := range hdr {
 		req.Header.Set(k, v)
+	}
+	if b.ip != "" {
+		req.Header.Set("X-Forwarded-For", b.ip)
 	}
 	resp, err := b.c.Do(req)
 	if err != nil {
@@ -415,34 +439,369 @@ func (h *harness) createIdentity(email string) *store.Identity {
 	return ident
 }
 
-func TestCodeGuessingLocksIdentity(t *testing.T) {
+// withDefaultRisk sets the default risk policy with a delay of 1 ms, thus the
+// velocity rules apply and the tests stay fast.
+func (h *harness) withDefaultRisk() {
+	h.t.Helper()
+	ctx := context.Background()
+	pol, err := h.s.Q().GetRiskPolicy(ctx, h.ten.ID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	pol.Policy = store.DefaultRiskPolicy()
+	pol.Policy.DelayMS = 1
+	if err := h.s.Q().PutRiskPolicy(ctx, pol, pol.Version); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// guessRun is the result of guessCodes.
+type guessRun struct {
+	res     result // the last response
+	guesses int    // the number of incorrect codes
+	flowID  string // the flow of the last guess
+	correct string // the correct code of that flow
+	trace   []string
+}
+
+// guessCodes sends incorrect codes for the email address from the browser, in new
+// sign-in flows, until the response is not 400 or until maxGuesses. The trace has
+// the step, the status and the flow state of each response.
+func (h *harness) guessCodes(b *browser, email string, maxGuesses int) guessRun {
+	h.t.Helper()
+	var g guessRun
+	note := func(step string, res result) {
+		g.res = res
+		g.trace = append(g.trace, fmt.Sprintf("%s:%d:%v", step, res.status, res.body["state"]))
+	}
+	attempts := 0
+	for g.guesses < maxGuesses {
+		if g.flowID == "" || attempts == maxCodeAttempts {
+			res := b.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
+			expectStatus(h.t, res, http.StatusCreated, "")
+			g.flowID = res.body["id"].(string)
+			note("identifier", b.submit(g.flowID, "identifier", map[string]any{"identifier": email, "method": "email_code"}))
+			if g.res.status != http.StatusOK {
+				return g
+			}
+			g.correct, attempts = h.lastCode(), 0
+		}
+		wrong := "000000"
+		if g.correct == wrong {
+			wrong = "111111"
+		}
+		note("code", b.submit(g.flowID, "code", map[string]any{"code": wrong}))
+		g.guesses++
+		attempts++
+		if g.res.status != http.StatusBadRequest {
+			return g
+		}
+		if failed := g.res.body["state"] == "failed"; failed != (attempts == maxCodeAttempts) {
+			h.t.Fatalf("guess %d: flow %s", g.guesses, g.res.raw)
+		}
+	}
+	return g
+}
+
+// riskDecisions returns the risk decisions of the audit log for the client address.
+func (h *harness) riskDecisions(ip string) []map[string]any {
+	h.t.Helper()
+	evs, _, err := h.s.Q().ListAuditEvents(context.Background(), h.ten.ID, store.AuditFilter{Action: "risk.decision"}, store.Page{Limit: 100})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var out []map[string]any
+	for _, ev := range evs {
+		if ev.IPAddress == nil || *ev.IPAddress != ip {
+			continue
+		}
+		var det map[string]any
+		if err := json.Unmarshal(ev.Details, &det); err != nil {
+			h.t.Fatal(err)
+		}
+		det["cause_codes"] = ev.CauseCodes
+		out = append(out, det)
+	}
+	return out
+}
+
+// hasDecision tells if a decision has the action and the cause code.
+func hasDecision(ds []map[string]any, action, cause string) bool {
+	for _, d := range ds {
+		cc, _ := d["cause_codes"].([]string)
+		if d["action"] == action && slices.Contains(cc, cause) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestCodeGuessingBlocksTheSource is the attack "guesses of an email code": one
+// source sends incorrect codes for one email address. Each code stops after 5
+// incorrect tries, and the 10th incorrect code from the source blocks the source:
+// 429 rate_limited with Retry-After, and a block decision with the cause code
+// code_guessing. The identity gets no lock.
+func TestCodeGuessingBlocksTheSource(t *testing.T) {
 	h := newHarness(t)
-	h.createIdentity("known@example.com")
-	b := h.browser()
-	res := b.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
+	h.withDefaultRisk()
+	ident := h.createIdentity("known@example.com")
+	attacker := h.browser()
+	attacker.ip = "203.0.113.9"
+	g := h.guessCodes(attacker, "known@example.com", 20)
+	res, flowID := g.res, ""
+	expectStatus(t, res, http.StatusTooManyRequests, "rate_limited")
+	if g.guesses != 10 {
+		t.Fatalf("block after %d guesses, want 10: %v", g.guesses, g.trace)
+	}
+	if ra, _ := strconv.Atoi(res.header.Get("Retry-After")); ra < 890 || ra > 901 {
+		t.Fatalf("Retry-After %q", res.header.Get("Retry-After"))
+	}
+	if strings.Contains(string(res.raw), "code_guessing") {
+		t.Fatal("the problem shows the cause code")
+	}
+	ds := h.riskDecisions(attacker.ip)
+	if !hasDecision(ds, "block", "code_guessing") || !hasDecision(ds, "delay", "code_guessing") {
+		t.Fatalf("decisions %v", ds)
+	}
+	// The correct code of the last flow does not help: that code stopped after 5
+	// incorrect tries, and the flow has the state failed.
+	expectStatus(t, attacker.submit(g.flowID, "code", map[string]any{"code": g.correct}), http.StatusConflict, "flow_not_active")
+	// The block applies to the code submits and the resends of the source, also for a
+	// different identifier. The start of a flow and the identifier step stay
+	// possible.
+	res = attacker.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
 	expectStatus(t, res, http.StatusCreated, "")
+	other := res.body["id"].(string)
+	expectStatus(t, attacker.submit(other, "identifier", map[string]any{"identifier": "other@example.com", "method": "email_code"}), http.StatusOK, "")
+	expectStatus(t, attacker.submit(other, "code", map[string]any{"code": h.lastCode()}), http.StatusTooManyRequests, "rate_limited")
+	expectStatus(t, attacker.submit(other, "code", map[string]any{"action": "resend"}), http.StatusTooManyRequests, "rate_limited")
+	// A different address of the same network is not blocked: the network needs
+	// 3 x max_failures.
+	next := h.browser()
+	next.ip = "203.0.113.77"
+	res = next.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
+	flowID = res.body["id"].(string)
+	expectStatus(t, next.submit(flowID, "identifier", map[string]any{"identifier": "other@example.com", "method": "email_code"}), http.StatusOK, "")
+	expectStatus(t, next.submit(flowID, "code", map[string]any{"code": h.lastCode()}), http.StatusOK, "")
+	got, err := h.s.Q().GetIdentity(context.Background(), h.ten.ID, ident.ID)
+	if err != nil || got.LockedUntil != nil {
+		t.Fatalf("identity lock %+v %v", got, err)
+	}
+}
+
+// TestForgedForwardedFor makes sure that a client that is not a trusted proxy cannot
+// select its address with X-Forwarded-For: it cannot escape the block of its source,
+// and it cannot make a block for a different address.
+func TestForgedForwardedFor(t *testing.T) {
+	h := newHarnessTrusting(t, nil)
+	h.withDefaultRisk()
+	h.createIdentity("known@example.com")
+	attacker := h.browser()
+	n := 0
+	var last result
+	for g := 0; g < 2; g++ {
+		attacker.ip = ""
+		res := attacker.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
+		flowID := res.body["id"].(string)
+		expectStatus(t, attacker.submit(flowID, "identifier", map[string]any{"identifier": "known@example.com", "method": "email_code"}), http.StatusOK, "")
+		for i := 0; i < maxCodeAttempts; i++ {
+			// A different false address for each guess, and at the end the address of
+			// the owner.
+			n++
+			attacker.ip = "198.51.100." + strconv.Itoa(n)
+			if n == 10 {
+				attacker.ip = "198.51.100.20"
+			}
+			last = attacker.submit(flowID, "code", map[string]any{"code": "000000"})
+		}
+	}
+	// The 10th incorrect code from the peer address blocks it.
+	expectStatus(t, last, http.StatusTooManyRequests, "rate_limited")
+	ctx := context.Background()
+	// The block is on the peer address, not on the addresses of the header.
+	for ip, want := range map[string]string{"127.0.0.1": risk.Block, "198.51.100.20": risk.Allow, "198.51.100.3": risk.Allow} {
+		d, err := h.eng.d.Risk.Evaluate(ctx, h.ten, risk.Input{Operation: risk.OpFlowSubmit, IP: ip, CodeSubmit: true})
+		if err != nil || d.Action != want {
+			t.Fatalf("%s: %+v %v, want %s", ip, d, err, want)
+		}
+	}
+}
+
+// TestCodeGuessingOwnerSignsIn makes sure that the owner of the address signs in with
+// a correct code from a different source while an attacker sends incorrect codes for
+// the address: a delay, not a 429 (record 0023).
+func TestCodeGuessingOwnerSignsIn(t *testing.T) {
+	h := newHarness(t)
+	h.withDefaultRisk()
+	h.createIdentity("known@example.com")
+	attacker := h.browser()
+	attacker.ip = "203.0.113.9"
+	expectStatus(t, h.guessCodes(attacker, "known@example.com", 20).res, http.StatusTooManyRequests, "rate_limited")
+
+	owner := h.browser()
+	owner.ip = "198.51.100.20"
+	res := owner.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
+	flowID := res.body["id"].(string)
+	expectStatus(t, owner.submit(flowID, "identifier", map[string]any{"identifier": "known@example.com", "method": "email_code"}), http.StatusOK, "")
+	res = owner.submit(flowID, "code", map[string]any{"code": h.lastCode()})
+	expectStatus(t, res, http.StatusOK, "")
+	if res.body["state"] != "completed" || res.body["result"].(map[string]any)["type"] != "session" {
+		t.Fatalf("owner: %s", res.raw)
+	}
+	// The code submit of the owner has a delay for the identifier. The rule
+	// identifier_velocity also gives only a delay.
+	ds := h.riskDecisions(owner.ip)
+	if !hasDecision(ds, "delay", "code_guessing") || !hasDecision(ds, "delay", "identifier_velocity") {
+		t.Fatalf("owner decisions %v", ds)
+	}
+	for _, d := range ds {
+		if d["action"] != "delay" {
+			t.Fatalf("owner decision %v", d)
+		}
+	}
+}
+
+// TestCodeCheckAfterBlockStarts makes sure that a code submit gets no code check if
+// the block of its source starts after the risk engine evaluated the submit: here,
+// during the delay of the submit.
+func TestCodeCheckAfterBlockStarts(t *testing.T) {
+	h := newHarness(t)
+	h.withDefaultRisk()
+	ctx := context.Background()
+	pol, err := h.s.Q().GetRiskPolicy(ctx, h.ten.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol.Policy.DelayMS = 500
+	if err := h.s.Q().PutRiskPolicy(ctx, pol, pol.Version); err != nil {
+		t.Fatal(err)
+	}
+	ident := h.createIdentity("known@example.com")
+	b := h.browser()
+	b.ip = "203.0.113.50"
+	res := b.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
 	flowID := res.body["id"].(string)
 	expectStatus(t, b.submit(flowID, "identifier", map[string]any{"identifier": "known@example.com", "method": "email_code"}), http.StatusOK, "")
-	code := h.lastCode()
-	wrong := "000000"
-	if code == wrong {
-		wrong = "111111"
+	correct := h.lastCode()
+	failure := func(in risk.Input) {
+		t.Helper()
+		if err := h.s.Tx(ctx, func(q *store.Q) error {
+			_, err := h.eng.d.Risk.CodeFailure(ctx, q, h.ten, in)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for i := 1; i <= 4; i++ {
-		expectStatus(t, b.submit(flowID, "code", map[string]any{"code": wrong}), http.StatusBadRequest, "")
+	// 3 incorrect codes for the identifier from a different source: the next code
+	// submit gets a delay of 500 ms.
+	for i := 0; i < 3; i++ {
+		failure(risk.Input{IP: "198.51.100.9", Identifier: "known@example.com", IdentityID: ident.ID})
 	}
-	res = b.submit(flowID, "code", map[string]any{"code": wrong})
-	expectStatus(t, res, http.StatusTooManyRequests, "email_code_locked")
-	if res.header.Get("Retry-After") == "" {
-		t.Fatal("no Retry-After")
+	done := make(chan result, 1)
+	go func() { done <- b.submit(flowID, "code", map[string]any{"code": correct}) }()
+	time.Sleep(150 * time.Millisecond)
+	// During the delay, the source gets a block after incorrect codes for a different
+	// identifier.
+	for i := 0; i < 10; i++ {
+		failure(risk.Input{IP: "203.0.113.50", Identifier: "other@example.com"})
 	}
-	// The correct code does not help now.
-	expectStatus(t, b.submit(flowID, "code", map[string]any{"code": code}), http.StatusTooManyRequests, "email_code_locked")
-	// A new flow for the locked identity.
-	b2 := h.browser()
-	res = b2.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
-	expectStatus(t, b2.submit(res.body["id"].(string), "identifier", map[string]any{"identifier": "known@example.com", "method": "email_code"}),
-		http.StatusTooManyRequests, "email_code_locked")
+	res = <-done
+	expectStatus(t, res, http.StatusTooManyRequests, "rate_limited")
+}
+
+// ageCode moves the time of the last code of the flow back by d, thus the resend
+// interval of the flow does not apply.
+func (h *harness) ageCode(flowID string, d time.Duration) {
+	h.t.Helper()
+	ctx := context.Background()
+	err := h.s.Tx(ctx, func(q *store.Q) error {
+		f, err := q.GetFlowForUpdate(ctx, h.ten.ID, flowID)
+		if err != nil {
+			return err
+		}
+		fd, err := decodeData(f)
+		if err != nil {
+			return err
+		}
+		at := fd.CodeSentAt.Add(-d)
+		fd.CodeSentAt = &at
+		if f.Data, err = json.Marshal(fd); err != nil {
+			return err
+		}
+		return q.UpdateFlow(ctx, f)
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// stepMessage returns the key and the context of the first step message.
+func stepMessage(t *testing.T, res result) (string, map[string]any) {
+	t.Helper()
+	st, _ := res.body["step"].(map[string]any)
+	msgs, _ := st["messages"].([]any)
+	if len(msgs) == 0 {
+		t.Fatalf("no step message: %s", res.raw)
+	}
+	m := msgs[0].(map[string]any)
+	ctx, _ := m["context"].(map[string]any)
+	return m["key"].(string), ctx
+}
+
+// TestCodeSendWait makes sure that the codes of one identifier have a wait after the
+// free codes, for a known and an unknown identifier alike: the 4th code waits 2
+// minutes, at the identifier step and at a resend, and OathID sends no email.
+func TestCodeSendWait(t *testing.T) {
+	h := newHarness(t)
+	h.withDefaultRisk()
+	h.createIdentity("known@example.com")
+	var traces [2][]string
+	for i, email := range []string{"known@example.com", "nobody@example.com"} {
+		b := h.browser()
+		b.ip = "198.51.10" + strconv.Itoa(i) + ".1"
+		var flowID string
+		for n := 1; n <= 3; n++ {
+			res := b.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
+			flowID = res.body["id"].(string)
+			expectStatus(t, b.submit(flowID, "identifier", map[string]any{"identifier": email, "method": "email_code"}), http.StatusOK, "")
+		}
+		emails := h.emailCount()
+		b4 := h.browser()
+		b4.ip = b.ip
+		res := b4.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
+		res = b4.submit(res.body["id"].(string), "identifier", map[string]any{"identifier": email, "method": "email_code"})
+		expectStatus(t, res, http.StatusBadRequest, "")
+		name, _ := stepOf(t, res)
+		key, mctx := stepMessage(t, res)
+		traces[i] = append(traces[i], fmt.Sprintf("%s %s %v", name, key, mctx["minutes"]))
+		// A resend in the flow of the 3rd code, after the resend interval of the flow.
+		h.ageCode(flowID, time.Minute)
+		res = b.submit(flowID, "code", map[string]any{"action": "resend"})
+		expectStatus(t, res, http.StatusBadRequest, "")
+		key, mctx = stepMessage(t, res)
+		traces[i] = append(traces[i], fmt.Sprintf("%s %v", key, mctx["minutes"]))
+		if h.emailCount() != emails {
+			t.Fatalf("%s: an email during the wait", email)
+		}
+	}
+	want := []string{"identifier error.code_wait 2", "error.resend_limit 2"}
+	if !slices.Equal(traces[0], want) || !slices.Equal(traces[1], want) {
+		t.Fatalf("known %v, unknown %v", traces[0], traces[1])
+	}
+	// One risk decision with code_send_velocity for each identifier.
+	evs, _, err := h.s.Q().ListAuditEvents(context.Background(), h.ten.ID, store.AuditFilter{Action: "risk.decision"}, store.Page{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, ev := range evs {
+		if slices.Contains(ev.CauseCodes, risk.CauseCodeSendVelocity) {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("code_send_velocity decisions %d, want 2", n)
+	}
 }
 
 func TestKnownIdentitySignIn(t *testing.T) {
@@ -486,21 +845,20 @@ func TestTooManyCodesFailsFlow(t *testing.T) {
 }
 
 // TestCodeGuessesUnknownIdentifier makes sure that code guesses for an unknown email
-// address get the same responses as for a known identity: the fifth incorrect code
-// gives 429, and a new flow for the address gives 429 at the identifier step.
+// address get the same responses as for a known identity.
 func TestCodeGuessesUnknownIdentifier(t *testing.T) {
 	h := newHarness(t)
-	b := h.browser()
-	res := b.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
-	flowID := res.body["id"].(string)
-	expectStatus(t, b.submit(flowID, "identifier", map[string]any{"identifier": "nobody@example.com", "method": "email_code"}), http.StatusOK, "")
-	for i := 1; i <= 4; i++ {
-		expectStatus(t, b.submit(flowID, "code", map[string]any{"code": "000000"}), http.StatusBadRequest, "")
+	h.withDefaultRisk()
+	h.createIdentity("known@example.com")
+	known := h.browser()
+	known.ip = "198.51.100.1"
+	unknown := h.browser()
+	unknown.ip = "198.51.101.1"
+	a := h.guessCodes(known, "known@example.com", 20).trace
+	b := h.guessCodes(unknown, "nobody@example.com", 20).trace
+	if !slices.Equal(a, b) || a[len(a)-1] != "code:429:<nil>" {
+		t.Fatalf("known %v\nunknown %v", a, b)
 	}
-	expectStatus(t, b.submit(flowID, "code", map[string]any{"code": "000000"}), http.StatusTooManyRequests, "email_code_locked")
-	res = b.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
-	flowID = res.body["id"].(string)
-	expectStatus(t, b.submit(flowID, "identifier", map[string]any{"identifier": "NOBODY@example.com", "method": "email_code"}), http.StatusTooManyRequests, "email_code_locked")
 }
 
 func TestVerificationUnknownSendsNoEmail(t *testing.T) {

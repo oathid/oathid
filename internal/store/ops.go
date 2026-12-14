@@ -344,6 +344,25 @@ func (q *Q) CountDistinctRiskValues(ctx context.Context, tenantID, kind, key str
 	return n, err
 }
 
+// MaxRiskSignalValue returns the largest value of the signals of a kind and a key
+// after the time, or false if there is none. The values compare as text.
+func (q *Q) MaxRiskSignalValue(ctx context.Context, tenantID, kind, key string, since time.Time) (string, bool, error) {
+	var v *string
+	err := q.db.QueryRow(ctx, `SELECT max(value COLLATE "C") FROM risk_signals WHERE tenant_id = $1 AND kind = $2 AND key = $3 AND at > $4`,
+		tenantID, kind, key, since).Scan(&v)
+	if err != nil || v == nil {
+		return "", false, err
+	}
+	return *v, true, nil
+}
+
+// LockKey takes a transaction-level advisory lock on the key. A second transaction
+// that locks the same key waits until the first one ends.
+func (q *Q) LockKey(ctx context.Context, key string) error {
+	_, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key)
+	return err
+}
+
 // DeleteRiskSignals removes the signals of a kind and a key.
 func (q *Q) DeleteRiskSignals(ctx context.Context, tenantID, kind, key string) error {
 	_, err := q.db.Exec(ctx, `DELETE FROM risk_signals WHERE tenant_id = $1 AND kind = $2 AND key = $3`, tenantID, kind, key)

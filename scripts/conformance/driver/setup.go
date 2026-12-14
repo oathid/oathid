@@ -97,7 +97,7 @@ var relaxedRiskPolicy = map[string]any{
 	"ip_velocity":         map[string]int{"window_seconds": 1, "delay_threshold": 1000000, "block_threshold": 1000000},
 	"identifier_velocity": map[string]int{"window_seconds": 1, "delay_threshold": 1000000, "block_threshold": 1000000},
 	"ip_identifiers":      map[string]int{"window_seconds": 1, "delay_threshold": 1000000, "block_threshold": 1000000},
-	"code_guessing":       map[string]int{"max_failures": 1000000, "lock_seconds": 1},
+	"code_guessing":       map[string]int{"max_failures": 1000000, "lock_seconds": 1, "free_codes": 1000000, "max_code_wait_seconds": 0},
 	"delay_ms":            0,
 }
 

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -69,6 +71,20 @@ type App struct {
 	Build telemetry.BuildInfo
 	// metrics has the collectors that read the store.
 	metrics *prometheus.Registry
+	// trusted are the proxies that can set X-Forwarded-For.
+	trusted []netip.Prefix
+	// forwardedIgnored is true after the first request with X-Forwarded-For from a
+	// loopback, private or link-local peer that is not a trusted proxy.
+	forwardedIgnored atomic.Bool
+}
+
+// ignoredForwarded returns the callback of httpx.ClientAddress for a listener: it
+// counts the request and sets the warning of the readiness endpoint.
+func (a *App) ignoredForwarded(listener string) func() {
+	return func() {
+		telemetry.ForwardedIgnored(listener)
+		a.forwardedIgnored.Store(true)
+	}
 }
 
 // The names of the rate limit policies in the RateLimit and RateLimit-Policy
@@ -89,7 +105,11 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	if cfg.SeedDev || cfg.Dev {
 		fallback = tenant.DevSlug
 	}
-	a := &App{Cfg: cfg, Store: s, Keys: km, Build: BuildInfo{Version: "dev", Commit: "none", Date: "unknown"}}
+	trusted, err := httpx.ParseTrustedProxies(cfg.TrustedProxies)
+	if err != nil {
+		return nil, fmt.Errorf("OATHID_TRUSTED_PROXIES: %w", err)
+	}
+	a := &App{Cfg: cfg, Store: s, Keys: km, Build: BuildInfo{Version: "dev", Commit: "none", Date: "unknown"}, trusted: trusted}
 	rl := cfg.RateLimits
 	a.FlowLimit = httpx.NewRateLimiter(PolicyFlow, rl.Flow, rl.Window)
 	a.metrics = telemetry.NewRegistry(s, func() telemetry.BuildInfo { return a.Build })
@@ -130,7 +150,7 @@ func (a *App) publicRouter() chi.Router {
 	// The tenant and CORS middlewares run at the root, thus a CORS preflight request
 	// gets its answer also for a path that has no OPTIONS route. Trace runs before
 	// Recover, thus the problem of a panic has the trace ID.
-	r.Use(httpx.Trace, httpx.Recover, metricsMiddleware("public"), a.tenantUnlessHealth, a.Tenants.CORS)
+	r.Use(httpx.ClientAddress(a.trusted, a.ignoredForwarded("public")), httpx.Trace, httpx.Recover, metricsMiddleware("public"), a.tenantUnlessHealth, a.Tenants.CORS)
 	r.NotFound(httpx.NotFound)
 	r.MethodNotAllowed(httpx.MethodNotAllowed)
 	a.healthRoutes(r)
@@ -163,7 +183,7 @@ func (a *App) AdminHandler() http.Handler { return a.adminRouter() }
 
 func (a *App) adminRouter() chi.Router {
 	r := chi.NewRouter()
-	r.Use(httpx.Trace, httpx.Recover, metricsMiddleware("admin"))
+	r.Use(httpx.ClientAddress(a.trusted, a.ignoredForwarded("admin")), httpx.Trace, httpx.Recover, metricsMiddleware("admin"))
 	r.NotFound(httpx.NotFound)
 	r.MethodNotAllowed(httpx.MethodNotAllowed)
 	a.healthRoutes(r)
@@ -192,6 +212,11 @@ func withPrefixStrip(next http.Handler, res *tenant.Resolver) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// WarningForwardedIgnored is the warning of the readiness endpoint after a request
+// with X-Forwarded-For from a loopback, private or link-local peer that is not in
+// OATHID_TRUSTED_PROXIES.
+const WarningForwardedIgnored = "x_forwarded_for_ignored"
 
 func (a *App) healthRoutes(r chi.Router) {
 	r.Get("/health/live", func(w http.ResponseWriter, r *http.Request) {
@@ -223,6 +248,10 @@ func (a *App) healthRoutes(r chi.Router) {
 		body := map[string]any{"status": "ok", "checks": checks}
 		if status != http.StatusOK {
 			body["status"] = "unavailable"
+		}
+		// A warning does not change the status.
+		if a.forwardedIgnored.Load() {
+			body["warnings"] = []string{WarningForwardedIgnored}
 		}
 		httpx.WriteJSON(w, status, body)
 	})
