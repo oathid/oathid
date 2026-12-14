@@ -4,85 +4,10 @@ This file gives all notable changes of the OathID server.
 
 The format obeys [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). The
 versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). Each
-`feat`, `fix` or `perf` commit, and each breaking change, adds an entry in the section
-"Unreleased". The release workflow moves these entries to the new version.
+`feat`, `fix` or `perf` commit, and each breaking change, adds a fragment in
+`changelog.d/`. The release workflow moves the fragments to the new version.
 
 ## [Unreleased]
-
-### Added
-
-- The risk policy section `code_guessing` has two optional fields: `free_codes`
-  (default 3) and `max_code_wait_seconds` (default 7200, 0 gives no wait). They set
-  the wait between the codes of one identifier (see "Security").
-- The metric `oathid_forwarded_header_ignored_total` (label `listener`) counts the
-  requests with `X-Forwarded-For` from a loopback, private or link-local peer that is
-  not in `OATHID_TRUSTED_PROXIES`. After such a request, `GET /health/ready` gives the
-  optional list `warnings` with `x_forwarded_for_ignored`.
-- The Flow API message `error.code_wait` (context `minutes`). The message
-  `error.resend_limit` can have the context `minutes`.
-
-### Changed
-
-- The default risk policy has `code_guessing.max_failures` 10 (before: 5). The
-  incorrect codes of an authenticator app and the incorrect recovery codes (cause
-  codes `totp_guessing` and `recovery_code_guessing`) use the same number. The risk
-  policy of a tenant that has a stored policy keeps its value.
-- The rule `identifier_velocity` of the risk policy never blocks a submit that can
-  sign in. From `block_threshold`, its action is `delay`, as from `delay_threshold`.
-  A block of an identifier for all sources can stop the sign-ins of its owner. Only
-  the request of the `settings` flow that sends a code to a new email address keeps
-  the block, because it stops no sign-in.
-- Each deployment behind a reverse proxy or a load balancer must set the new
-  variable `OATHID_TRUSTED_PROXIES` to the addresses of its proxies. Without it,
-  OathID ignores `X-Forwarded-For`, and all clients have the address of the proxy.
-  Read `docs/how-to/trusted-proxies.md`. The development stack sets the subnet
-  `172.30.58.0/24` and trusts only the two UI proxies.
-- OathID does not send the problem `email_code_locked`. The code stays in the
-  contract, because UIs of earlier releases know it. A lock of an identity
-  that an earlier release set does not stop the email codes. The Admin API shows the
-  lock until it ends, and `POST /admin/v1/tenants/{t}/identities/{i}/unlock` removes
-  it.
-
-### Security
-
-- Anybody who knew an email address could lock the email codes of its owner for 15
-  minutes with 5 incorrect codes. The risk engine does not lock an identifier:
-  - An email code stops after 5 incorrect tries. Then the flow has the state
-    `failed`, as before.
-  - After 3 incorrect codes for an email address in `lock_seconds` (default 15
-    minutes), each code submit for that address gets the action `delay`. The cause
-    code is `code_guessing`. The delay starts at `delay_ms` and doubles for each more
-    incorrect code, to a maximum of 10 seconds. The owner can continue to sign in.
-  - After `max_failures` incorrect codes from one IP address in `lock_seconds`
-    (default 10 in 15 minutes), the risk engine blocks that IP address for
-    `lock_seconds`. After 3 x `max_failures` incorrect codes from one network (the /24
-    of an IPv4 address, the /64 of an IPv6 address), it blocks that network. The
-    block applies to each code submit and each resend of a code from that source:
-    `429` `rate_limited` with `Retry-After`. The start of a flow, the identifier step,
-    passkeys and the other methods stay possible. The decision has the cause code
-    `code_guessing`, and its audit event has `details.blocked_until`. Other sources
-    stay possible for the same email address.
-- OathID reads `X-Forwarded-For` only from a TCP peer in the new list
-  `OATHID_TRUSTED_PROXIES` (default: empty). Before, OathID read it from each peer
-  on a loopback, private or link-local address. Thus a client on such an address
-  could select its address, for example to escape a block of the risk engine. With
-  a trusted peer, the client address is the rightmost address of the header that is
-  not in the list. If the header comes from a loopback, private or link-local peer
-  that is not in the list, OathID logs one warning.
-- Each identifier (an email address, known or unknown) gets 3 codes in 24 hours
-  without a wait. Before each more code, a wait applies after the previous code: 2,
-  4, 8, 16, 32 and 64 minutes, then 120 minutes. This applies to these codes:
-  - the code of a new flow, and each resend
-  - a code as a second factor
-  - the code of a change of the email address.
-
-  During the wait, the request gets `400` with the message
-  `error.code_wait` (or `error.resend_limit` for a resend) and OathID sends no email.
-  Passkeys stay possible. Thus one identifier gets at most 19 codes in 24 hours. With
-  5 tries for each code, a person can guess at most 95 times in 24 hours, from
-  1,000,000 possible codes. When an identifier gets more than the free number of
-  codes, the risk engine records the action `delay` with the new cause code
-  `code_send_velocity`.
 
 ## [0.5.0] - 2026-12-14
 
