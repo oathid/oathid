@@ -11,13 +11,6 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ### Added
 
-- The `settings` flow changes the profile and the email address. The group `profile`
-  has one input for each trait of the identity schema that is not an identifier. The
-  identity schema validates the new traits. A change of the email address must have a
-  recent sign-in. OathID sends a code to the new address, and it changes the address
-  only after the correct code. The previous address then gets a notice email. Each
-  change writes the event `oathid.identity.updated` and the audit event
-  `identity.updated`.
 - The risk policy section `code_guessing` has two optional fields: `free_codes`
   (default 3) and `max_code_wait_seconds` (default 7200, 0 gives no wait). They set
   the wait between the codes of one identifier (see "Security").
@@ -50,24 +43,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
   lock until it ends, and `POST /admin/v1/tenants/{t}/identities/{i}/unlock` removes
   it.
 
-### Fixed
-
-- The authorization endpoint accepts POST with a form body, as OpenID Connect Core 1.0,
-  section 3.1.2.1 requires. Before, a POST request got the status 405. The endpoint
-  sends a 303 redirect to the same request with GET. Thus the browser sends the session
-  cookie also after a POST from a different site. If the redirect URL is longer than
-  8 KiB, the POST gets the problem `invalid_request`.
-
 ### Security
 
-- If a client sends an authorization code a second time, OathID revokes the tokens of
-  the code (RFC 6749, section 4.1.2). It revokes the session of the code with its
-  refresh tokens. The access tokens of the code then stop at the userinfo endpoint and
-  at `/v1/session`. The risk engine records a `block` decision with the cause code
-  `authorization_code_reuse` in the audit event and in the event
-  `oathid.risk.decision`. The request gets `invalid_grant`, as before. Only the client
-  of the code, with the correct code verifier, can cause the revocation. A code after a
-  failed check does not revoke the session.
 - Anybody who knew an email address could lock the email codes of its owner for 15
   minutes with 5 incorrect codes. The risk engine does not lock an identifier:
   - An email code stops after 5 incorrect tries. Then the flow has the state
@@ -106,6 +83,37 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
   1,000,000 possible codes. When an identifier gets more than the free number of
   codes, the risk engine records the action `delay` with the new cause code
   `code_send_velocity`.
+
+## [0.5.0] - 2026-12-14
+
+### Added
+
+- The `settings` flow changes the profile and the email address. The group `profile`
+  has one input for each trait of the identity schema that is not an identifier. The
+  identity schema validates the new traits. A change of the email address must have a
+  recent sign-in. OathID sends a code to the new address, and it changes the address
+  only after the correct code. The previous address then gets a notice email. Each
+  change writes the event `oathid.identity.updated` and the audit event
+  `identity.updated`.
+
+### Fixed
+
+- The authorization endpoint accepts POST with a form body, as OpenID Connect Core 1.0,
+  section 3.1.2.1 requires. Before, a POST request got the status 405. The endpoint
+  sends a 303 redirect to the same request with GET. Thus the browser sends the session
+  cookie also after a POST from a different site. If the redirect URL is longer than
+  8 KiB, the POST gets the problem `invalid_request`.
+
+### Security
+
+- If a client sends an authorization code a second time, OathID revokes the tokens of
+  the code (RFC 6749, section 4.1.2). It revokes the session of the code with its
+  refresh tokens. The access tokens of the code then stop at the userinfo endpoint and
+  at `/v1/session`. The risk engine records a `block` decision with the cause code
+  `authorization_code_reuse` in the audit event and in the event
+  `oathid.risk.decision`. The request gets `invalid_grant`, as before. Only the client
+  of the code, with the correct code verifier, can cause the revocation. A code after a
+  failed check does not revoke the session.
 
 ## [0.4.0] - 2026-12-14
 
@@ -237,7 +245,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/oathid/oathid/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/oathid/oathid/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/oathid/oathid/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/oathid/oathid/compare/v0.1.0...v0.2.0
