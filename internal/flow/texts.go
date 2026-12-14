@@ -28,3 +28,20 @@ var (
 func credentialText(ctx map[string]any) *message {
 	return &message{Key: "info.credential", Text: "{name}, added on {created_at}", Type: "info", Context: ctx}
 }
+
+// The labels and messages of the security keys and the recovery codes.
+var (
+	lblSecurityKeyCreate  = label{Key: "button.security_key_create", Text: "Add a security key"}
+	lblRecoveryCodesNew   = label{Key: "button.recovery_codes_new", Text: "Make new recovery codes"}
+	lblRecoveryCodesSaved = label{Key: "button.recovery_codes_saved", Text: "I saved the codes"}
+	lblUseRecoveryCode    = label{Key: "button.use_recovery_code", Text: "Use a recovery code"}
+	lblRecoveryCode       = label{Key: "field.recovery_code", Text: "Recovery code"}
+	lblBack               = label{Key: "button.back", Text: "Use a different method"}
+	msgRecoveryCodesShown = message{Key: "info.recovery_codes_shown", Text: "OathID showed the codes one time. If you did not save them, make new codes.", Type: "info"}
+	msgRecoveryCodes      = message{Key: "info.recovery_codes", Text: "Keep these recovery codes in a safe place. Each code works one time.", Type: "info"}
+)
+
+// recoveryCodesLeftText returns the text of the number of unused recovery codes.
+func recoveryCodesLeftText(count int) *message {
+	return &message{Key: "info.recovery_codes_left", Text: "{count} recovery codes are left.", Type: "info", Context: map[string]any{"count": count}}
+}

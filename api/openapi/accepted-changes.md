@@ -50,3 +50,9 @@ go run github.com/oasdiff/oasdiff@v1.43.0 breaking --format singleline <base> <n
 
 - GET /tenants/{tenant_id}/keys added the new `ES256` enum value to the `data/items/alg` response property for the response status `200`
 - POST /tenants/{tenant_id}/keys/rotate added the new `ES256` enum value to the `data/items/alg` response property for the response status `200`
+
+## Preview 2: credential types
+
+- GET /tenants/{tenant_id}/identities/{identity_id}/credentials added the new `recovery_codes` enum value to the `data/items/type` response property for the response status `200`
+- GET /tenants/{tenant_id}/identities/{identity_id}/credentials added the new `security_key` enum value to the `data/items/type` response property for the response status `200`
+- GET /tenants/{tenant_id}/identities/{identity_id}/credentials added the new `totp` enum value to the `data/items/type` response property for the response status `200`

@@ -54,6 +54,42 @@ func startSettings(t *testing.T, b *browser) (string, result) {
 // session must be recent. It returns the base32 secret.
 func enrollTOTP(t *testing.T, h *harness, b *browser) string {
 	t.Helper()
+	secret, _ := enrollTOTPCodes(t, h, b)
+	return secret
+}
+
+// expectRecoveryCodes reads the codes of the recovery_codes step and submits done.
+func expectRecoveryCodes(t *testing.T, b *browser, flowID string, res result) ([]string, result) {
+	t.Helper()
+	name, nodes := stepOf(t, res)
+	n := nodeByName(nodes, "text", "recovery_codes")
+	if name != stepRecoveryCodes || n == nil {
+		t.Fatalf("no recovery_codes step: %s", res.raw)
+	}
+	var codes []string
+	for _, v := range n["values"].([]any) {
+		c := v.(string)
+		if len(c) != 19 || c[4] != '-' || c[9] != '-' || c[14] != '-' {
+			t.Fatalf("code form: %q", c)
+		}
+		codes = append(codes, c)
+	}
+	if len(codes) != 10 || n["text"].(map[string]any)["key"] != "info.recovery_codes" {
+		t.Fatalf("recovery codes: %s", res.raw)
+	}
+	res = b.submit(flowID, "recovery_codes", map[string]any{"action": "done"})
+	expectStatus(t, res, http.StatusOK, "")
+	msgs := res.body["step"].(map[string]any)["messages"].([]any)
+	if name, _ := stepOf(t, res); name != stepSettings || len(msgs) != 1 || msgs[0].(map[string]any)["key"] != "success.credential_added" {
+		t.Fatalf("after the codes: %s", res.raw)
+	}
+	return codes, res
+}
+
+// enrollTOTPCodes is enrollTOTP, and it returns the recovery codes of the first
+// second factor, or nil.
+func enrollTOTPCodes(t *testing.T, h *harness, b *browser) (string, []string) {
+	t.Helper()
 	flowID, res := startSettings(t, b)
 	_, nodes := stepOf(t, res)
 	if nodeByName(nodes, "button", "action") == nil {
@@ -94,6 +130,10 @@ func enrollTOTP(t *testing.T, h *harness, b *browser) string {
 
 	res = b.submit(flowID, "totp_enroll", map[string]any{"action": "submit", "totp_code": totpCode(t, secret, time.Now())})
 	expectStatus(t, res, http.StatusOK, "")
+	var codes []string
+	if name, _ := stepOf(t, res); name == stepRecoveryCodes {
+		codes, res = expectRecoveryCodes(t, b, flowID, res)
+	}
 	name, nodes = stepOf(t, res)
 	msgs := res.body["step"].(map[string]any)["messages"].([]any)
 	if name != stepSettings || len(msgs) != 1 || msgs[0].(map[string]any)["key"] != "success.credential_added" {
@@ -117,7 +157,7 @@ func enrollTOTP(t *testing.T, h *harness, b *browser) string {
 	if res.body["state"] != "completed" || res.body["result"].(map[string]any)["type"] != "redirect" {
 		t.Fatalf("done: %s", res.raw)
 	}
-	return secret
+	return secret, codes
 }
 
 // identityIDOf returns the identity of the session of the browser.
@@ -138,7 +178,7 @@ func TestTOTPEnrollAndSecondFactor(t *testing.T) {
 
 	// The credential holds the secret only in encrypted form.
 	creds, err := h.s.Q().ListCredentials(context.Background(), h.ten.ID, identityID)
-	if err != nil || len(creds) != 1 || creds[0].Type != store.CredentialTOTP {
+	if err != nil || len(creds) != 2 || creds[0].Type != store.CredentialTOTP || creds[1].Type != store.CredentialRecoveryCodes {
 		t.Fatalf("credentials: %v %v", creds, err)
 	}
 	if strings.Contains(string(creds[0].Data), secret) {
@@ -424,6 +464,7 @@ func TestSettingsStepUp(t *testing.T) {
 	}
 	res = b.submit(flowID, "totp_enroll", map[string]any{"totp_code": totpCode(t, secret, time.Now())})
 	expectStatus(t, res, http.StatusOK, "")
+	expectRecoveryCodes(t, b, flowID, res)
 
 	// With a second factor, the email code alone is not sufficient.
 	makeStale(t, h, b)
