@@ -49,7 +49,7 @@ func TestTenantSelectsModule(t *testing.T) {
 	r := h.do("POST", "/tenants", h.owner, map[string]any{"slug": "hsm", "name": "HSM", "domain": "hsm.example.com",
 		"settings": map[string]any{"modules": map[string]any{"keys.driver": "keys.test"}}})
 	h.expect(r, 201, "")
-	if mods := settingsModules(t, r); !maps.Equal(mods, map[string]any{"keys.driver": "keys.test"}) {
+	if mods := settingsModules(t, r); !maps.Equal(mods, map[string]any{"keys.driver": "keys.test", "email.sender": "email.smtp"}) {
 		t.Fatalf("modules %v", mods)
 	}
 	tid := r.m(t)["id"].(string)
@@ -65,14 +65,14 @@ func TestTenantSelectsModule(t *testing.T) {
 	}
 	r = h.do("GET", "/tenants/"+tid, h.owner, nil)
 	h.expect(r, 200, "")
-	if mods := settingsModules(t, r); !maps.Equal(mods, map[string]any{"keys.driver": "keys.test"}) {
+	if mods := settingsModules(t, r); !maps.Equal(mods, map[string]any{"keys.driver": "keys.test", "email.sender": "email.smtp"}) {
 		t.Fatalf("modules %v", mods)
 	}
 
 	// A tenant without the setting shows the built-in module of each slot.
 	local := h.tenant("local")
 	r = h.do("GET", "/tenants/"+local, h.owner, nil)
-	if mods := settingsModules(t, r); !maps.Equal(mods, map[string]any{"keys.driver": "keys.local"}) {
+	if mods := settingsModules(t, r); !maps.Equal(mods, map[string]any{"keys.driver": "keys.local", "email.sender": "email.smtp"}) {
 		t.Fatalf("modules %v", mods)
 	}
 	if memDriver.Generated.Load()-made != 4 {
@@ -122,10 +122,10 @@ func TestTenantKeyDriverDoesNotChange(t *testing.T) {
 	}
 
 	local := h.tenant("local")
-	expectFieldError(t, h, patch(local, map[string]any{"keys.driver": "keys.test"}), "/settings/modules/keys.driver", "not_permitted")
-	r := patch(local, map[string]any{"keys.driver": "keys.local"})
+	expectFieldError(t, h, patch(local, map[string]any{"keys.driver": "keys.test", "email.sender": "email.smtp"}), "/settings/modules/keys.driver", "not_permitted")
+	r := patch(local, map[string]any{"keys.driver": "keys.local", "email.sender": "email.smtp"})
 	h.expect(r, 200, "")
-	if mods := settingsModules(t, r); !maps.Equal(mods, map[string]any{"keys.driver": "keys.local"}) {
+	if mods := settingsModules(t, r); !maps.Equal(mods, map[string]any{"keys.driver": "keys.local", "email.sender": "email.smtp"}) {
 		t.Fatalf("modules %v", mods)
 	}
 
@@ -133,17 +133,17 @@ func TestTenantKeyDriverDoesNotChange(t *testing.T) {
 		"settings": map[string]any{"modules": map[string]any{"keys.driver": "keys.test"}}})
 	h.expect(r, 201, "")
 	hsm := r.m(t)["id"].(string)
-	expectFieldError(t, h, patch(hsm, map[string]any{"keys.driver": "keys.local"}), "/settings/modules/keys.driver", "not_permitted")
+	expectFieldError(t, h, patch(hsm, map[string]any{"keys.driver": "keys.local", "email.sender": "email.smtp"}), "/settings/modules/keys.driver", "not_permitted")
 	// A merge patch with null removes the value: the built-in driver is a change.
 	expectFieldError(t, h, patch(hsm, map[string]any{"keys.driver": nil}), "/settings/modules/keys.driver", "not_permitted")
 	expectFieldError(t, h, patch(hsm, nil), "/settings/modules/keys.driver", "not_permitted")
-	h.expect(patch(hsm, map[string]any{"keys.driver": "keys.test"}), 200, "")
+	h.expect(patch(hsm, map[string]any{"keys.driver": "keys.test", "email.sender": "email.smtp"}), 200, "")
 	// A change of a different setting keeps the driver.
 	r = h.do("GET", "/tenants/"+hsm, h.owner, nil)
 	r = h.do("PATCH", "/tenants/"+hsm, h.owner, map[string]any{"settings": map[string]any{"code_ttl_seconds": 300}},
 		"If-Match", r.header.Get("ETag"))
 	h.expect(r, 200, "")
-	if mods := settingsModules(t, r); !maps.Equal(mods, map[string]any{"keys.driver": "keys.test"}) {
+	if mods := settingsModules(t, r); !maps.Equal(mods, map[string]any{"keys.driver": "keys.test", "email.sender": "email.smtp"}) {
 		t.Fatalf("modules %v", mods)
 	}
 }

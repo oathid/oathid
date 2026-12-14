@@ -3,19 +3,13 @@ package events
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
-	"net/smtp"
-	"net/url"
-	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -23,20 +17,27 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/oathid/oathid/ext/email"
+	"github.com/oathid/oathid/internal/connectors"
 	"github.com/oathid/oathid/internal/hooks"
 	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/telemetry"
+	"github.com/oathid/oathid/module"
 )
 
 // WorkerConfig is the configuration of the outbox worker.
 type WorkerConfig struct {
 	Store     *store.Store
 	MasterKey *keys.MasterKey
-	// SMTPURL is the SMTP server, for example smtp://mailpit:1025.
+	// SMTPURL is the SMTP server of the email module email.smtp, for example
+	// smtp://mailpit:1025.
 	SMTPURL string
-	// Console writes emails to stdout instead of SMTP (dev role without SMTP).
+	// Console makes email.smtp write emails to stdout, not to SMTP (dev role
+	// without SMTP).
 	Console bool
+	// Dev is the dev role. Only the dev role can make the module sms.console.
+	Dev bool
 	// Interval is the time between two polls. The default is 250 ms.
 	Interval time.Duration
 	// HTTPClient sends the webhooks. The default has a timeout of 10 s.
@@ -45,9 +46,11 @@ type WorkerConfig struct {
 	Out io.Writer
 }
 
-// Worker delivers the outbox entries.
+// Worker delivers the outbox entries. It delivers each email through the email
+// module of the tenant of the entry (the slot email.sender).
 type Worker struct {
-	cfg WorkerConfig
+	cfg        WorkerConfig
+	connectors *connectors.Set
 }
 
 // MaxAttempts is the number of delivery attempts before an entry fails.
@@ -61,16 +64,18 @@ func NewWorker(cfg WorkerConfig) *Worker {
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = hooks.OutboundClient(10 * time.Second)
 	}
-	if cfg.Out == nil {
-		cfg.Out = os.Stdout
-	}
-	return &Worker{cfg: cfg}
+	return &Worker{cfg: cfg, connectors: connectors.NewSet(connectors.Config{
+		SMTPURL: cfg.SMTPURL, ConsoleEmail: cfg.Console, Dev: cfg.Dev, Out: cfg.Out,
+	})}
 }
+
+// Connectors returns the instances of the connector modules of the worker.
+func (w *Worker) Connectors() *connectors.Set { return w.connectors }
 
 // Run delivers outbox entries until ctx ends.
 func (w *Worker) Run(ctx context.Context) error {
-	if w.cfg.SMTPURL == "" && !w.cfg.Console {
-		slog.WarnContext(ctx, "OATHID_SMTP_URL is not set: emails stay in the outbox")
+	if !w.connectors.Config().EmailReady() {
+		slog.WarnContext(ctx, "OATHID_SMTP_URL is not set: the emails of the tenants with the email module "+connectors.EmailSMTP+" stay in the outbox")
 	}
 	t := time.NewTicker(w.cfg.Interval)
 	defer t.Stop()
@@ -101,12 +106,21 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 			if err != nil {
 				return err
 			}
+			// The module settings of the tenant, read for the first email.
+			var mods *moduleSettings
 			for _, e := range entries {
-				if w.skip(e) {
+				if e.Kind == store.OutboxEmail && mods == nil {
+					ms, err := q.GetTenantModuleSettings(ctx, tid)
+					if errors.Is(err, store.ErrNotFound) {
+						err = nil
+					}
+					mods = &moduleSettings{ModuleSettings: ms, err: err}
+				}
+				if w.skip(e, mods) {
 					continue
 				}
 				done++
-				if err := w.attempt(ctx, q, e); err != nil {
+				if err := w.attempt(ctx, q, e, mods); err != nil {
 					return err
 				}
 			}
@@ -122,9 +136,18 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 
 const tracerName = "github.com/oathid/oathid/internal/events"
 
+// moduleSettings are the module settings of the tenant of an email, or the error of
+// their read. An error stops only the emails of that tenant: they get a failed
+// attempt, and the worker continues with the other entries and tenants.
+type moduleSettings struct {
+	store.ModuleSettings
+	err error
+}
+
 // attempt delivers one entry in an outbox.deliver span and records the result. It
-// returns an error only if the store cannot record the result.
-func (w *Worker) attempt(ctx context.Context, q *store.Q, e *store.OutboxEntry) error {
+// returns an error only if the store cannot record the result. mods are the module
+// settings of the tenant of an email.
+func (w *Worker) attempt(ctx context.Context, q *store.Q, e *store.OutboxEntry, mods *moduleSettings) error {
 	ctx, span := otel.Tracer(tracerName).Start(ctx, "outbox.deliver",
 		trace.WithSpanKind(trace.SpanKindConsumer),
 		trace.WithAttributes(
@@ -133,7 +156,7 @@ func (w *Worker) attempt(ctx context.Context, q *store.Q, e *store.OutboxEntry) 
 			attribute.String("oathid.outbox.entry_id", e.ID),
 		))
 	defer span.End()
-	derr := w.deliver(ctx, q, e)
+	derr := w.deliver(ctx, q, e, mods)
 	if derr == nil {
 		if err := q.MarkOutboxDelivered(ctx, e.TenantID, e.ID, time.Now().UTC()); err != nil {
 			span.SetStatus(codes.Error, "record the delivery")
@@ -151,9 +174,20 @@ func (w *Worker) attempt(ctx context.Context, q *store.Q, e *store.OutboxEntry) 
 	return q.MarkOutboxRetry(ctx, e.TenantID, e.ID, truncate(derr.Error(), 500), next, failed)
 }
 
-// skip tells if the worker leaves the entry in the outbox: an email without a sender.
-func (w *Worker) skip(e *store.OutboxEntry) bool {
-	return e.Kind == store.OutboxEmail && w.cfg.SMTPURL == "" && !w.cfg.Console
+// emailModule returns the module ID of the slot email.sender of a tenant.
+func emailModule(mods *moduleSettings) string {
+	var m map[string]string
+	if mods != nil {
+		m = mods.Modules
+	}
+	return module.Selected(m, module.SlotEmailSender)
+}
+
+// skip tells if the worker keeps the entry in the outbox: an email of a tenant with
+// the module email.smtp, without SMTP and without the console.
+func (w *Worker) skip(e *store.OutboxEntry, mods *moduleSettings) bool {
+	return e.Kind == store.OutboxEmail && (mods == nil || mods.err == nil) &&
+		emailModule(mods) == connectors.EmailSMTP && !w.connectors.Config().EmailReady()
 }
 
 func backoff(attempt int) time.Duration {
@@ -174,24 +208,39 @@ func truncate(s string, n int) string {
 	return s
 }
 
-func (w *Worker) deliver(ctx context.Context, q *store.Q, e *store.OutboxEntry) error {
+func (w *Worker) deliver(ctx context.Context, q *store.Q, e *store.OutboxEntry, mods *moduleSettings) error {
 	switch e.Kind {
 	case store.OutboxWebhook:
 		return w.deliverWebhook(ctx, q, e)
 	case store.OutboxEmail:
-		var m Email
-		if err := json.Unmarshal(e.Payload, &m); err != nil {
-			return err
-		}
-		if w.cfg.SMTPURL != "" {
-			return SendSMTP(ctx, w.cfg.SMTPURL, m)
-		}
-		_, err := fmt.Fprintf(w.cfg.Out, "\n=== oathid dev email ===\nTo: %s\nSubject: %s\n\n%s\n=== code: %s ===\n\n",
-			m.To, m.Subject, m.Text, m.Code)
-		return err
+		return w.deliverEmail(ctx, e, mods)
 	default:
 		return fmt.Errorf("unknown outbox kind %q", e.Kind)
 	}
+}
+
+// deliverEmail sends the email through the email module of the tenant.
+func (w *Worker) deliverEmail(ctx context.Context, e *store.OutboxEntry, mods *moduleSettings) error {
+	if mods != nil && mods.err != nil {
+		return fmt.Errorf("read the module settings of the tenant: %w", mods.err)
+	}
+	var m Email
+	if err := json.Unmarshal(e.Payload, &m); err != nil {
+		return err
+	}
+	id := emailModule(mods)
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("oathid.module", id))
+	sender, err := w.connectors.Email(id)
+	if err != nil {
+		return err
+	}
+	var cfg json.RawMessage
+	if mods != nil {
+		cfg = mods.Config[module.SlotEmailSender]
+	}
+	return sender.Send(connectors.WithCode(ctx, m.Code), email.Message{
+		TenantID: e.TenantID, Config: cfg, From: m.From, To: m.To, Subject: m.Subject, Text: m.Text, HTML: m.HTML, Kind: m.Kind,
+	})
 }
 
 func (w *Worker) deliverWebhook(ctx context.Context, q *store.Q, e *store.OutboxEntry) error {
@@ -244,92 +293,4 @@ func (w *Worker) deliverWebhook(ctx context.Context, q *store.Q, e *store.Outbox
 		return fmt.Errorf("the endpoint returned status %d", resp.StatusCode)
 	}
 	return nil
-}
-
-// SendSMTP sends an email through the SMTP server of the URL: smtp://host:port
-// (STARTTLS if the server offers it) or smtps://host:port (TLS). A user and a
-// password in the URL enable PLAIN authentication.
-func SendSMTP(ctx context.Context, rawURL string, m Email) error {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return fmt.Errorf("OATHID_SMTP_URL is not valid: %w", err)
-	}
-	host := u.Hostname()
-	port := u.Port()
-	if port == "" {
-		port = "25"
-		if u.Scheme == "smtps" {
-			port = "465"
-		}
-	}
-	addr := net.JoinHostPort(host, port)
-	from := m.From
-	if from == "" {
-		from = "OathID <no-reply@localhost>"
-	}
-	fromAddr := from
-	if i := strings.LastIndex(from, "<"); i >= 0 {
-		fromAddr = strings.TrimSuffix(from[i+1:], ">")
-	}
-	if strings.ContainsAny(m.To+m.Subject+from, "\r\n") {
-		return errors.New("the email has a line break in a header")
-	}
-	var msg bytes.Buffer
-	fmt.Fprintf(&msg, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n",
-		from, m.To, m.Subject, time.Now().UTC().Format(time.RFC1123Z), strings.ReplaceAll(m.Text, "\n", "\r\n"))
-	var auth smtp.Auth
-	if u.User != nil {
-		pw, _ := u.User.Password()
-		auth = smtp.PlainAuth("", u.User.Username(), pw, host)
-	}
-	done := make(chan error, 1)
-	go func() {
-		if u.Scheme == "smtps" {
-			done <- sendTLS(addr, host, auth, fromAddr, m.To, msg.Bytes())
-			return
-		}
-		done <- smtp.SendMail(addr, auth, fromAddr, []string{m.To}, msg.Bytes())
-	}()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(15 * time.Second):
-		return errors.New("the SMTP server did not answer in 15 s")
-	}
-}
-
-func sendTLS(addr, host string, auth smtp.Auth, from, to string, msg []byte) error {
-	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp", addr, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
-	if err != nil {
-		return err
-	}
-	c, err := smtp.NewClient(conn, host)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	if auth != nil {
-		if err := c.Auth(auth); err != nil {
-			return err
-		}
-	}
-	if err := c.Mail(from); err != nil {
-		return err
-	}
-	if err := c.Rcpt(to); err != nil {
-		return err
-	}
-	wc, err := c.Data()
-	if err != nil {
-		return err
-	}
-	if _, err := wc.Write(msg); err != nil {
-		return err
-	}
-	if err := wc.Close(); err != nil {
-		return err
-	}
-	return c.Quit()
 }

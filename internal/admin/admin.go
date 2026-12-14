@@ -32,6 +32,9 @@ type Deps struct {
 	// RateLimit is the rate limit of the Admin API, for each API key. Nil
 	// means no limit.
 	RateLimit *httpx.RateLimiter
+	// Dev is the dev role. Only the dev role accepts a module that operates only
+	// in the dev role, for example sms.console.
+	Dev bool
 }
 
 // API is the Admin API.

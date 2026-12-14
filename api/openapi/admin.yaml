@@ -2084,6 +2084,33 @@ components:
             maxLength: 100
           example:
             keys.driver: keys.local
+        module_config:
+          type: object
+          description: |
+            The configuration of the module of each slot of the interface catalog:
+            the slot name to a JSON object. Each module gives a JSON Schema for its
+            configuration. A missing configuration is an empty object. A module
+            without a schema accepts only an empty object. The built-in modules have
+            no configuration. A response gives each stored configuration.
+
+            The configuration must not contain a secret value.
+
+            OathID examines the configuration of a slot when the configuration or
+            the module of the slot changes. Thus a change of the module of a slot
+            can make a change of its configuration necessary. A merge patch with `null`
+            for a slot removes its configuration. If the configuration is not
+            correct, the response is `validation_failed` with a pointer that starts
+            with `/settings/module_config/<slot>` and one of these codes:
+
+            - `invalid`: the slot does not exist, the slot has no module, or the
+              configuration does not agree with the schema of the module. The
+              pointer gives the location in the configuration.
+            - `not_found`: the binary has no module of the slot.
+          additionalProperties:
+            type: object
+          example:
+            sms.provider:
+              region: eu
     HookSettings:
       type: object
       description: The hooks of the tenant. `api/openapi/hooks.yaml` gives the request and response bodies.

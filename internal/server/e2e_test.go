@@ -31,6 +31,9 @@ type e2e struct {
 	client *http.Client
 	tn     *store.Tenant
 	km     *keys.Manager
+	app    *App
+	// code returns the code of the last email. The default reads the outbox.
+	code func() string
 }
 
 func newE2E(t *testing.T) *e2e {
@@ -60,7 +63,9 @@ func newE2EConfig(t *testing.T, cfg config.Config) *e2e {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &e2e{t: t, s: s, pub: pub, adm: adm, client: c, tn: tn, km: km}
+	e := &e2e{t: t, s: s, pub: pub, adm: adm, client: c, tn: tn, km: km, app: app}
+	e.code = e.latestCode
+	return e
 }
 
 // local changes a URL of the dev issuer into a URL of the test server.
@@ -181,7 +186,7 @@ func (e *e2e) signIn(email string) map[string]any {
 	if st != 200 || f.Step == nil || f.Step.Name != "code" {
 		e.t.Fatalf("identifier: status %d flow %+v", st, f)
 	}
-	st, f = submit("code", map[string]any{"code": e.latestCode()})
+	st, f = submit("code", map[string]any{"code": e.code()})
 	if st != 200 {
 		e.t.Fatalf("code: status %d flow %+v", st, f)
 	}

@@ -94,21 +94,23 @@ func buildModule(t *testing.T, version string) (string, error) {
 	return string(out), err
 }
 
-// A module of a different Go module builds with the core API version of the core.
+// A module of a different Go module builds with each core API version of the core.
 func TestModuleWithCoreAPIOfTheCoreBuilds(t *testing.T) {
-	if out, err := buildModule(t, "CoreAPIv1_0"); err != nil {
-		t.Fatalf("the build failed: %v\n%s", err, out)
+	for _, v := range []string{"CoreAPIv1_0", "CoreAPIv1_1"} {
+		if out, err := buildModule(t, v); err != nil {
+			t.Fatalf("%s: the build failed: %v\n%s", v, err, out)
+		}
 	}
 }
 
 // If a module needs a core API version that the core does not have, the Go compiler
 // stops the build, and the message names the version.
 func TestModuleWithNewerCoreAPIStopsTheBuild(t *testing.T) {
-	out, err := buildModule(t, "CoreAPIv1_1")
+	out, err := buildModule(t, "CoreAPIv1_2")
 	if err == nil {
 		t.Fatalf("the build did not stop:\n%s", out)
 	}
-	if !strings.Contains(out, "undefined: module.CoreAPIv1_1") {
+	if !strings.Contains(out, "undefined: module.CoreAPIv1_2") {
 		t.Fatalf("the message does not name the core API version:\n%s", out)
 	}
 }

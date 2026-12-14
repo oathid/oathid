@@ -8,9 +8,12 @@ import (
 	"sync"
 
 	"github.com/oathid/oathid/ext/audit"
+	"github.com/oathid/oathid/ext/email"
 	"github.com/oathid/oathid/ext/intelligence"
 	"github.com/oathid/oathid/ext/keys"
 	"github.com/oathid/oathid/ext/replication"
+	"github.com/oathid/oathid/ext/sms"
+	"github.com/oathid/oathid/ext/social"
 )
 
 // Interface is one interface of the catalog: an extension point with a version. T
@@ -67,12 +70,32 @@ var (
 	ReplicatorV1 = define[replication.Replicator](InterfaceInfo{
 		ID: "replication.Replicator/v1", Since: CoreAPIv1_0,
 	})
+	// EmailSenderV1 is email.Sender/v1: an email sender sends the emails of a
+	// tenant, for example through an SMTP server.
+	EmailSenderV1 = define[email.Sender](InterfaceInfo{
+		ID: "email.Sender/v1", Slot: SlotEmailSender, Builtin: "email.smtp", Since: CoreAPIv1_1,
+	})
+	// SMSSenderV1 is sms.Sender/v1: an SMS sender sends the text messages of a
+	// tenant through an SMS gateway. The slot has no built-in module.
+	SMSSenderV1 = define[sms.Sender](InterfaceInfo{
+		ID: "sms.Sender/v1", Slot: SlotSMSProvider, Since: CoreAPIv1_1,
+	})
+	// SocialProviderV1 is social.Provider/v1: a provider module signs in a person
+	// through a social or upstream identity provider. The type of a connection
+	// selects the module, thus the interface has no slot.
+	SocialProviderV1 = define[social.Provider](InterfaceInfo{
+		ID: "social.Provider/v1", Since: CoreAPIv1_1,
+	})
 )
 
 // The slots: the members of settings.modules of a tenant.
 const (
 	// SlotKeyDriver selects the key driver of the tenant.
 	SlotKeyDriver = "keys.driver"
+	// SlotEmailSender selects the email sender of the tenant.
+	SlotEmailSender = "email.sender"
+	// SlotSMSProvider selects the SMS sender of the tenant.
+	SlotSMSProvider = "sms.provider"
 )
 
 var (

@@ -1,6 +1,6 @@
 // Package events writes events and messages to the outbox in the same transaction
 // as the change. The worker delivers them: webhooks with Standard Webhooks
-// signatures, and emails through SMTP or to the console.
+// signatures, and emails through the email module of the tenant.
 package events
 
 import (
@@ -119,6 +119,8 @@ type Email struct {
 	To      string `json:"to"`
 	Subject string `json:"subject"`
 	Text    string `json:"text"`
+	// HTML is the body as HTML, or an empty string.
+	HTML string `json:"html,omitempty"`
 	// Code is the one-time code in the email. The console sender shows it in dev.
 	Code string `json:"code,omitempty"`
 	// Kind is the kind of message of the template, for example "code".

@@ -1,19 +1,25 @@
 package admin
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/oathid/oathid/internal/audit"
+	"github.com/oathid/oathid/internal/connectors"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/i18n"
+	"github.com/oathid/oathid/internal/modconfig"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/tenant"
 	"github.com/oathid/oathid/module"
@@ -42,10 +48,20 @@ type settingsDoc struct {
 	// PasswordMinLength is the minimum length of a new password, in Unicode code
 	// points after the NFKC normalization.
 	PasswordMinLength *int `json:"password_min_length,omitempty"`
+	// ModuleConfig gives the configuration of the module of a slot.
+	ModuleConfig map[string]json.RawMessage `json:"module_config,omitempty"`
 	// stored holds the stored modules of the tenant for an update. The validation
 	// does not examine a module that does not change: thus a tenant whose module is
 	// not in the binary stays editable.
 	stored map[string]string
+	// storedConfig holds the stored module configuration of the tenant for an
+	// update. The validation does not examine a configuration if the
+	// configuration and the module of its slot do not change.
+	storedConfig map[string]json.RawMessage
+	// update tells that the document is an update of a tenant.
+	update bool
+	// dev is the dev role.
+	dev bool
 }
 
 // The range of the setting password_min_length.
@@ -86,6 +102,7 @@ func settingsDocOf(s store.TenantSettings) settingsDoc {
 		Hooks:                         s.Hooks,
 		Modules:                       s.Modules,
 		PasswordMinLength:             intPtr(s.PasswordMinLength),
+		ModuleConfig:                  s.ModuleConfig,
 	}
 }
 
@@ -104,6 +121,7 @@ func (d settingsDoc) store() store.TenantSettings {
 		Hooks:                         d.Hooks,
 		Modules:                       d.Modules,
 		PasswordMinLength:             intOr0(d.PasswordMinLength),
+		ModuleConfig:                  d.ModuleConfig,
 	}
 }
 
@@ -135,7 +153,7 @@ func (d *settingsDoc) validate(e *fieldErrs) {
 		e.add("/settings/email_from", "too_long", "")
 	}
 	d.validateLocales(e)
-	d.validateModules(e)
+	d.validateModuleConfig(e, d.validateModules(e))
 	for i, o := range d.WebAuthn.Origins {
 		if !isOrigin(o) {
 			e.add("/settings/webauthn/origins/"+itoa(i), "invalid_origin", "an origin has a scheme, a host and an optional port")
@@ -177,21 +195,22 @@ func (d *settingsDoc) validate(e *fieldErrs) {
 
 // validateModules does a check of the module of each slot: the slot is in the
 // catalog, the binary has the module, and the module implements the interface of
-// the slot.
-func (d *settingsDoc) validateModules(e *fieldErrs) {
-	slots := make([]string, 0, len(d.Modules))
-	for slot := range d.Modules {
-		slots = append(slots, slot)
-	}
-	sort.Strings(slots)
-	for _, slot := range slots {
-		if prev, ok := d.stored[slot]; ok && prev == d.Modules[slot] {
+// the slot. The dev role is necessary for a module that operates only in the dev
+// role. It returns the slots with an error.
+func (d *settingsDoc) validateModules(e *fieldErrs) map[string]bool {
+	bad := map[string]bool{}
+	for _, slot := range slices.Sorted(maps.Keys(d.Modules)) {
+		id := d.Modules[slot]
+		if prev, ok := d.stored[slot]; ok && prev == id {
 			continue
 		}
 		p := "/settings/modules/" + pointerToken(slot)
-		err := module.Check(slot, d.Modules[slot])
+		err := module.Check(slot, id)
 		switch {
+		case err == nil && connectors.DevOnly(id) && !d.dev:
+			e.add(p, "not_permitted", "the module "+id+" operates only in the dev role")
 		case err == nil:
+			continue
 		case errors.Is(err, module.ErrUnknownSlot):
 			e.add(p, "invalid", "the slot does not exist: the slots are "+strings.Join(module.Slots(), ", "))
 		case errors.Is(err, module.ErrUnknownModule):
@@ -199,7 +218,79 @@ func (d *settingsDoc) validateModules(e *fieldErrs) {
 		default:
 			e.add(p, "invalid", "the module does not implement "+strings.Join(module.SlotInterfaces(slot), " or "))
 		}
+		bad[slot] = true
 	}
+	return bad
+}
+
+// validateModuleConfig does a check of the configuration of each slot with the
+// configuration schema of the module of the slot. It examines a slot only if its
+// configuration or its module changes. badSlots are the slots with an incorrect
+// module: their configuration gets no check.
+func (d *settingsDoc) validateModuleConfig(e *fieldErrs, badSlots map[string]bool) {
+	// A null value removes the configuration of the slot.
+	for slot, raw := range d.ModuleConfig {
+		if t := bytes.TrimSpace(raw); len(t) == 0 || bytes.Equal(t, []byte("null")) {
+			delete(d.ModuleConfig, slot)
+		}
+	}
+	if len(d.ModuleConfig) == 0 {
+		d.ModuleConfig = nil
+	}
+	slots := map[string]bool{}
+	for _, m := range []map[string]string{d.Modules, d.stored} {
+		for slot := range m {
+			slots[slot] = true
+		}
+	}
+	for _, m := range []map[string]json.RawMessage{d.ModuleConfig, d.storedConfig} {
+		for slot := range m {
+			slots[slot] = true
+		}
+	}
+	for _, slot := range slices.Sorted(maps.Keys(slots)) {
+		p := "/settings/module_config/" + pointerToken(slot)
+		cfg, has := d.ModuleConfig[slot]
+		if has && len(module.SlotInterfaces(slot)) == 0 {
+			e.add(p, "invalid", "the slot does not exist: the slots are "+strings.Join(module.Slots(), ", "))
+			continue
+		}
+		id := module.Selected(d.Modules, slot)
+		if badSlots[slot] || (d.update && id == module.Selected(d.stored, slot) && sameJSON(cfg, d.storedConfig[slot])) {
+			continue
+		}
+		if id == "" {
+			if has {
+				e.add(p, "invalid", "the slot has no module: select a module in settings.modules")
+			}
+			continue
+		}
+		errs, err := modconfig.Validate(id, cfg)
+		switch {
+		case errors.Is(err, module.ErrUnknownModule):
+			if has {
+				e.add(p, "not_found", "this binary has no module "+id+": the configuration cannot get a check")
+			}
+		case err != nil:
+			e.add(p, "invalid", "the configuration schema of the module "+id+" is not valid")
+		}
+		for _, fe := range errs {
+			e.add(p+fe.Pointer, "invalid", fe.Detail)
+		}
+	}
+}
+
+// sameJSON tells if a and b are the same JSON value. A missing value is the same as
+// an empty object.
+func sameJSON(a, b json.RawMessage) bool {
+	var va, vb any = map[string]any{}, map[string]any{}
+	if len(a) > 0 && unmarshalNumber(a, &va) != nil {
+		return false
+	}
+	if len(b) > 0 && unmarshalNumber(b, &vb) != nil {
+		return false
+	}
+	return reflect.DeepEqual(va, vb)
 }
 
 // pointerToken escapes a member name for a JSON Pointer (RFC 6901).
@@ -345,19 +436,20 @@ type hooksOut struct {
 }
 
 type settingsOut struct {
-	AccessTokenTTLSeconds         int                `json:"access_token_ttl_seconds"`
-	RefreshTokenTTLSeconds        int                `json:"refresh_token_ttl_seconds"`
-	SessionTTLSeconds             int                `json:"session_ttl_seconds"`
-	FlowTTLSeconds                int                `json:"flow_ttl_seconds"`
-	CodeTTLSeconds                int                `json:"code_ttl_seconds"`
-	ReauthenticationMaxAgeSeconds int                `json:"reauthentication_max_age_seconds"`
-	EmailFrom                     string             `json:"email_from,omitempty"`
-	DefaultLocale                 string             `json:"default_locale"`
-	Locales                       []string           `json:"locales"`
-	WebAuthn                      store.WebAuthnConf `json:"webauthn"`
-	Hooks                         hooksOut           `json:"hooks"`
-	Modules                       map[string]string  `json:"modules"`
-	PasswordMinLength             int                `json:"password_min_length"`
+	AccessTokenTTLSeconds         int                        `json:"access_token_ttl_seconds"`
+	RefreshTokenTTLSeconds        int                        `json:"refresh_token_ttl_seconds"`
+	SessionTTLSeconds             int                        `json:"session_ttl_seconds"`
+	FlowTTLSeconds                int                        `json:"flow_ttl_seconds"`
+	CodeTTLSeconds                int                        `json:"code_ttl_seconds"`
+	ReauthenticationMaxAgeSeconds int                        `json:"reauthentication_max_age_seconds"`
+	EmailFrom                     string                     `json:"email_from,omitempty"`
+	DefaultLocale                 string                     `json:"default_locale"`
+	Locales                       []string                   `json:"locales"`
+	WebAuthn                      store.WebAuthnConf         `json:"webauthn"`
+	Hooks                         hooksOut                   `json:"hooks"`
+	Modules                       map[string]string          `json:"modules"`
+	PasswordMinLength             int                        `json:"password_min_length"`
+	ModuleConfig                  map[string]json.RawMessage `json:"module_config"`
 }
 
 type tenantOut struct {
@@ -399,6 +491,14 @@ func modulesView(mods map[string]string) map[string]string {
 	return out
 }
 
+// moduleConfigView returns the module configuration of each slot that has one.
+func moduleConfigView(cfg map[string]json.RawMessage) map[string]json.RawMessage {
+	if cfg == nil {
+		return map[string]json.RawMessage{}
+	}
+	return cfg
+}
+
 func secs(d time.Duration) int { return int(d / time.Second) }
 
 func tenantView(t *store.Tenant) tenantOut {
@@ -423,6 +523,7 @@ func tenantView(t *store.Tenant) tenantOut {
 			},
 			Modules:           modulesView(s.Modules),
 			PasswordMinLength: s.MinPasswordLength(),
+			ModuleConfig:      moduleConfigView(s.ModuleConfig),
 		},
 		CreatedAt: utc(t.CreatedAt), UpdatedAt: utc(t.UpdatedAt),
 	}
@@ -466,6 +567,7 @@ func (a *API) createTenant(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	d.Settings.dev = a.d.Dev
 	if err := d.validate(true); err != nil {
 		fail(w, r, err)
 		return
@@ -524,7 +626,8 @@ func (a *API) updateTenant(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		d.Slug = cur.Slug
-		d.Settings.stored = cur.Settings.Modules
+		d.Settings.stored, d.Settings.storedConfig = cur.Settings.Modules, cur.Settings.ModuleConfig
+		d.Settings.update, d.Settings.dev = true, a.d.Dev
 		if err := d.validate(false); err != nil {
 			return err
 		}
