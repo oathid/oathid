@@ -3131,7 +3131,10 @@ components:
             method when it adds the method, thus `password`, `sms_code` and
             `magic_link` are off by default. While the tenant setting `sms_countries` is
             empty, the method `sms_code` gets `400` with the problem
-            `validation_failed`. The method `magic_link` sends an email with a sign-in
+            `validation_failed`. For the method `sms_code`, the identity schema of
+            the flow definition must also have a phone identifier trait. Else the
+            response is `400` with the problem `validation_failed` and the pointer
+            `/methods`. The method `magic_link` sends an email with a sign-in
             link and a code. For the `settings` flow: the credentials that a person can
             manage, `passkey`, `security_key`, `totp` and `recovery_code`. For the
             `recovery` flow: the recovery methods, `email_code` and `recovery_code`.
@@ -3153,10 +3156,11 @@ components:
 
             An upstream registration that does not give a necessary trait always gets
             the step. The step shows a trait of the type `string`, `number`, `integer`
-            or `boolean`. The schema of a `sign_in` or `registration` flow definition
-            must not have a necessary trait of the type `object` or `array`. Else the
-            response is `400` with the problem `validation_failed` and the pointer
-            `/schema_id`.
+            or `boolean`. It converts the text value of a `number` or `integer` trait
+            to a number before the schema check. The schema of a `sign_in` or
+            `registration` flow definition must not have a necessary trait of the type
+            `object` or `array`. Else the response is `400` with the problem
+            `validation_failed` and the pointer `/schema_id`.
         registration_enabled:
           type: boolean
           description: '`sign_in` only. If `true`, an unknown identifier starts a registration.'

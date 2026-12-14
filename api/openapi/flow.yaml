@@ -569,18 +569,19 @@ paths:
         The link of the email of the method `magic_link`. The browser opens it as a
         top-level page. Mail security gateways open each link of an email before the
         person does. Thus this request does not use the token: the token stays valid.
-        OathID sends the browser to `{ui_url}/link#token={token}&address={masked}`
-        with `303`. `{masked}` is the masked email address of the flow, for example
-        `a...@example.com`.
+        OathID sends the browser to `{ui_url}/link#token={token}` with `303`.
 
         The token is in the fragment, thus the browser does not send it to a server or
         in a `Referer` header. No log of OathID contains the path of this request with
         the token: the logs give the route pattern only.
 
-        The link page of the UI shows the text `info.link_confirm` ("Sign in as
-        {address} on this device?"), with the address of the fragment, and one button,
-        `button.link_continue` ("Continue the sign-in"). The button sends
-        `POST /v1/links` with the token.
+        The link page of the UI sends `POST /v1/links` with the token alone, and gets
+        a preview with the masked email address of the flow. The page shows the text
+        `info.link_confirm` ("Sign in as {address} on this device?") with that
+        address, and one button, `button.link_continue` ("Continue the sign-in"). The
+        button sends `POST /v1/links` with the token and `confirm` = `true`. The page
+        shows only the address that the server gives, never a value from the URL.
+        Cause: a different person can send a page URL with a false address.
       security: []
       responses:
         '303':
@@ -590,29 +591,38 @@ paths:
               schema:
                 type: string
                 format: uri
-              example: http://localhost:3000/link#token=c2FtcGxlLWxpbmstdG9rZW4&address=a...@example.com
+              example: http://localhost:3000/link#token=c2FtcGxlLWxpbmstdG9rZW4
         default:
           $ref: '#/components/responses/ProblemDefault'
   /v1/links:
     post:
       tags: [links]
       operationId: useLink
-      summary: Use the token of a magic link
+      summary: Preview or use the token of a magic link
       description: |
-        The button `button.link_continue` of the link page of the UI sends this request
-        with the token from the fragment of the page URL. The request sends the
-        credentials of the browser. The body is JSON with the content type
-        `application/json`. That content type makes the browser send a CORS preflight.
-        CORS accepts only the origins of the tenant. A request without the content
-        type `application/json` gets `415` with the problem `unsupported_media_type`.
+        The link page of the UI sends this request with the token from the fragment of
+        the page URL. The request sends the credentials of the browser. The body is
+        JSON with the content type `application/json`. That content type makes the
+        browser send a CORS preflight. CORS accepts only the origins of the tenant. A
+        request without the content type `application/json` gets `415` with the
+        problem `unsupported_media_type`.
 
-        The device that sends this request gets the session. The response sets a new
-        flow cookie. The flow cookie of the first device then does not agree with the
-        flow. The risk engine evaluates the request as a code submit. The link and the
-        code of the email are one credential: when the person uses one, the other
-        stops.
+        Two calls:
 
-        After the response, the UI goes to the UI path of the flow type:
+        - `{"token": "..."}` alone: a preview. It does not use the token. The
+          response is `200` with `address` (the masked email address of the flow) and
+          `flow_type`. The page shows the address in `info.link_confirm`.
+        - `{"token": "...", "confirm": true}`: the button `button.link_continue`
+          sends it. It uses the token. The response is `200` with `flow_id` and
+          `flow_type`, and it sets a new flow cookie.
+
+        The device that sends the call with `confirm` = `true` gets the session. The
+        flow cookie of the first device then does not agree with the flow. The risk
+        engine evaluates that call as a code submit. The link and the code of the
+        email are one credential: when the person uses one, the other stops.
+
+        After the call with `confirm` = `true`, the UI goes to the UI path of the flow
+        type:
 
         - `sign_in`: `{ui_url}/sign-in?flow={flow_id}`
         - `registration`: `{ui_url}/registration?flow={flow_id}`
@@ -627,7 +637,8 @@ paths:
         the provider account of a different person.
 
         An unknown, expired or used token, or a token of an expired flow, gives `410`
-        with the problem `flow_expired`. If OathID knows the flow of the token, the
+        with the problem `flow_expired`, in the two calls. If OathID knows the flow of
+        the token, the
         problem has the members `client_id` and `return_to` of that flow. The UI then
         goes to `{ui_url}/sign-in?link_error=expired`, with `client_id` and
         `return_to` if it has them. That page shows `error.link_expired` ("The sign-in
@@ -645,20 +656,24 @@ paths:
               $ref: '#/components/schemas/LinkRequest'
       responses:
         '200':
-          description: The flow of the token. The response sets the flow cookie of the flow.
+          description: |
+            The preview of the token (`address` and `flow_type`), or after `confirm` =
+            `true` the flow of the token (`flow_id` and `flow_type`).
           headers:
             RateLimit:
               $ref: '#/components/headers/RateLimit'
             RateLimit-Policy:
               $ref: '#/components/headers/RateLimit-Policy'
             Set-Cookie:
-              description: The cookie `__Host-oathid_flow` of the flow.
+              description: Only after `confirm` = `true`. The cookie `__Host-oathid_flow` of the flow.
               schema:
                 type: string
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/LinkResult'
+                oneOf:
+                  - $ref: '#/components/schemas/LinkPreview'
+                  - $ref: '#/components/schemas/LinkResult'
         '400':
           $ref: '#/components/responses/Problem400'
         '410':
@@ -1358,7 +1373,9 @@ components:
             URI with a one-time code. It must be one of the `redirect_uris` of the
             client: a claimed `https` URI or a private-use URI scheme (RFC 8252,
             sections 7.1 and 7.2). OathID compares the URI exactly. A native flow
-            without `return_to` has no `redirect` nodes, and OathID gives no error.
+            without `return_to` has no `redirect` nodes, and its start gets no error.
+            In such a flow, an address of a routed domain gets the node message
+            `error.connection_unavailable` at the step `identifier`.
         locale:
           type: string
           maxLength: 35
@@ -1522,12 +1539,16 @@ components:
 
           Domain routing: an email address with a domain of a connection (the
           connection member `domains`) goes to that connection, for each method. The
-          flow then goes to the step `connection`. OathID normalizes the email address
-          first (lowercase, and the domain in the IDNA ASCII form, as the stored
-          domains). Then it matches the domain exactly, without subdomains. The
-          routing also applies with `sign_in_form` = `uniform`: the step shows the
-          domain rule, not the account. A disabled connection routes no domain: the
-          step `identifier` continues as for an address without a connection.
+          flow then goes to the step `connection`. OathID converts the domain of the
+          email address to lowercase IDNA ASCII before the match, as it stores the
+          domains of the connections. Then it matches the domain exactly, without
+          subdomains. The routing also applies with `sign_in_form` = `uniform`: the
+          step shows the domain rule, not the account. A disabled connection routes no
+          domain: the step `identifier` continues as for an address without a
+          connection. A native flow without `return_to` has no `redirect` nodes. In
+          such a flow, an address of a routed domain gets the node message
+          `error.connection_unavailable` ("This app cannot open the sign-in of your
+          organization."). The flow stays at the step `identifier`.
 
           After an upstream sign-in that did not complete, the step can have one of
           these step messages. Each has the context value `name`, the name of the
@@ -1585,8 +1606,13 @@ components:
           - `string` with `format: email`: `email`
           - `string` with `format: phone`: `tel`
           - Each other `string`: `text`
-          - `number` or `integer`: `text` with `attributes.inputmode` = `numeric`
+          - `integer`: `text` with `attributes.inputmode` = `numeric`
+          - `number`: `text` with `attributes.inputmode` = `decimal`
           - `boolean`: `checkbox`
+
+          OathID converts the text value of a `number` or `integer` trait to a number
+          before the schema check. A value that is not a number gets
+          `error.traits_invalid`.
 
           The Admin API refuses a necessary trait of the type `object` or `array`
           in the schema of a `sign_in` or `registration` flow definition. The identity
@@ -1739,7 +1765,7 @@ components:
         Steps of the `step_up` flow: `step_up` (values as in `second_factor`, and
         `action` = `cancel`), `code`, `recovery_code` and `password`. The step
         `step_up` also has the button `method` = `password` if the identity has a
-        password and the request needs only a recent sign-in. A recent sign-in is
+        password and only a recent sign-in is necessary. A recent sign-in is
         `max_age` or the rule of record 0023, without an `acr` above
         `urn:oathid:aal1`. That button goes to the step `password`. There, the button
         `action` = `back` returns to the step `step_up`.
@@ -2052,9 +2078,28 @@ components:
         token:
           type: string
           description: The token from the fragment of the URL of the link page (`#token=`).
+        confirm:
+          type: boolean
+          default: false
+          description: |
+            If `true`, OathID uses the token and moves the flow to this browser. Else
+            the response is a preview, and the token stays valid.
+    LinkPreview:
+      type: object
+      description: The response without `confirm` = `true`. The token stays valid.
+      required: [address, flow_type]
+      properties:
+        address:
+          type: string
+          description: The masked email address of the flow.
+          example: a...@example.com
+        flow_type:
+          $ref: '#/components/schemas/FlowType'
     LinkResult:
       type: object
-      description: The flow of the token. Read the flow at the UI path of its type.
+      description: |
+        The response after `confirm` = `true`. Read the flow at the UI path of its
+        type.
       required: [flow_id, flow_type]
       properties:
         flow_id:
