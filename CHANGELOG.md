@@ -31,9 +31,21 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
   the ES256 keys of each tenant that does not have them. During a rolling upgrade from
   0.1.0, processes of 0.1.0 can sign tokens with RS256 only. Thus, do not start a key
   rotation and do not select ES256 for a client before the upgrade is completed.
+- A theme can have the optional member `tokens_dark`, with the colors for the dark
+  color scheme. The Admin API resource `themes` accepts it, and `GET /v1/theme`
+  returns it. A theme without `tokens_dark` stays valid.
 
 ### Changed
 
+- The Admin API refuses a theme whose color pairs do not have the contrast of WCAG 2.2
+  level AA. The check applies to the light and the dark color scheme, also when a
+  theme changes. The response is `400` with `validation_failed`. It has one field
+  error `contrast_too_low` for each pair with too little contrast. The field error
+  gives the scheme, the two tokens, the ratio and the necessary ratio.
+- The 13 color tokens of the first-party UIs must have the form `#rgb` or `#rrggbb`.
+  Other forms get the field error `color_format`.
+- A theme of release 0.1 that does not pass these checks keeps its colors. Its next
+  update must correct the colors.
 - The Compose stack runs the two UI images of `oathid/sdk-node` in place of the service
   `proxy`. `account-ui` on port 8000 has the account app and the public API paths.
   `admin-ui` on port 8001 has the admin app and the Admin API.

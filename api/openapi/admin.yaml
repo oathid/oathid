@@ -1268,8 +1268,31 @@ components:
                 example: /traits/email
               code:
                 type: string
+                description: |
+                  The code of the field error. A theme can get `contrast_too_low`
+                  and `color_format`.
               detail:
                 type: string
+              scheme:
+                type: string
+                enum: [light, dark]
+                description: For `contrast_too_low`, the color scheme of the pair.
+              pair:
+                type: array
+                description: For `contrast_too_low`, the foreground token and the background token.
+                items:
+                  type: string
+                minItems: 2
+                maxItems: 2
+                example: [color-muted, color-surface]
+              ratio:
+                type: number
+                description: For `contrast_too_low`, the contrast ratio of the pair, truncated to two decimals.
+                example: 3.2
+              required:
+                type: number
+                description: For `contrast_too_low`, the necessary contrast ratio (4.5 for text, 3 for other parts).
+                example: 4.5
     NextCursor:
       type: [string, 'null']
       description: If `null`, the list has no more items.
@@ -1797,6 +1820,21 @@ components:
           description: If `null`, the theme is the default theme of the tenant.
         tokens:
           type: object
+          description: |
+            Design tokens, for the light color scheme and for the tokens that are not
+            colors. Each color token of the UIs must be `#rgb` or `#rrggbb`. Each
+            color pair must have the contrast of WCAG 2.2 level AA. A token that is
+            not set has the built-in value of the UI.
+          additionalProperties:
+            type: string
+        tokens_dark:
+          type: [object, 'null']
+          description: |
+            Optional. The color tokens for the dark color scheme, with the same names
+            as `tokens`. The same rules apply. A token that is not set has the
+            built-in dark value of the UI. `null` or an empty object is the same as
+            no dark set. Send `null` in an update to remove the set. A theme without
+            a dark set has no `tokens_dark` member.
           additionalProperties:
             type: string
         logo_url:
