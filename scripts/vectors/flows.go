@@ -151,13 +151,19 @@ func buildFlows(s *spec) (any, int, error) {
 		if err := s.validate("Flow", body); err != nil {
 			return nil, 0, fmt.Errorf("%s: the flow is not valid against the Flow schema: %w", c.ID, err)
 		}
-		if c.Status != http.StatusOK && c.Status != http.StatusCreated && c.Status != http.StatusBadRequest {
-			return nil, 0, fmt.Errorf("%s: status %d is not a status of a flow response", c.ID, c.Status)
-		}
-		sum, err := summarize(body)
+		v, err := flowVector(c.ID, c.Description, c.Status, body, c.Flow)
 		if err != nil {
-			return nil, 0, fmt.Errorf("%s: %w", c.ID, err)
+			return nil, 0, err
 		}
+		out = append(out, v)
+	}
+	contract, err := contractVectors(s, samples, contractCases)
+	if err != nil {
+		return nil, 0, err
+	}
+	out = append(out, contract...)
+	for _, v := range out {
+		sum := v.Expect.(flowExpect).Flow
 		types[sum.Type], states[sum.State], modes[sum.Mode] = true, true, true
 		if sum.Step != nil {
 			for _, n := range sum.Step.Nodes {
@@ -167,11 +173,6 @@ func buildFlows(s *spec) (any, int, error) {
 		if sum.Result != nil {
 			results[*sum.Result] = true
 		}
-		out = append(out, responseVector{
-			ID: c.ID, Description: c.Description, Source: "flow_api",
-			Response: response{Status: c.Status, Headers: map[string]string{"Content-Type": "application/json"}, Body: c.Flow},
-			Expect:   flowExpect{Outcome: "flow", Flow: sum, Unknown: []string{}, Ignored: []string{}},
-		})
 	}
 	// Each value of the contract has at least one vector.
 	need := []struct {
@@ -224,6 +225,102 @@ func buildFlows(s *spec) (any, int, error) {
 		return nil, 0, fmt.Errorf("no sample for: %s", strings.Join(missing, ", "))
 	}
 	return out, len(out), nil
+}
+
+// flowVector makes the vector of a flow response. body is the decoded flow, and raw
+// is the value for the vector file.
+func flowVector(id, desc string, status int, body, raw any) (responseVector, error) {
+	if status != http.StatusOK && status != http.StatusCreated && status != http.StatusBadRequest {
+		return responseVector{}, fmt.Errorf("%s: status %d is not a status of a flow response", id, status)
+	}
+	if err := checkRedirects(body); err != nil {
+		return responseVector{}, fmt.Errorf("%s: %w", id, err)
+	}
+	sum, err := summarize(body)
+	if err != nil {
+		return responseVector{}, fmt.Errorf("%s: %w", id, err)
+	}
+	return responseVector{
+		ID: id, Description: desc, Source: "flow_api",
+		Response: response{Status: status, Headers: map[string]string{"Content-Type": "application/json"}, Body: raw},
+		Expect:   flowExpect{Outcome: "flow", Flow: sum, Unknown: []string{}, Ignored: []string{}},
+	}, nil
+}
+
+// checkRedirects makes sure that the url of each redirect node is the start URL of
+// its connection in the flow: it ends with /v1/flows/{flow_id}/connections/{value}.
+func checkRedirects(body any) error {
+	m, _ := body.(map[string]any)
+	flowID, _ := m["id"].(string)
+	st, _ := m["step"].(map[string]any)
+	nodes, _ := st["nodes"].([]any)
+	for i, raw := range nodes {
+		n, _ := raw.(map[string]any)
+		if n["type"] != "redirect" {
+			continue
+		}
+		value, _ := n["value"].(string)
+		url, _ := n["url"].(string)
+		if want := "/v1/flows/" + flowID + "/connections/" + value; value == "" || !strings.HasSuffix(url, want) {
+			return fmt.Errorf("redirect node %d: the url %q does not end with %q", i, url, want)
+		}
+	}
+	return nil
+}
+
+// contractVectors makes the vectors of the contract cases from the samples of the
+// server.
+func contractVectors(s *spec, samples []flow.ContractSample, cases []contractCase) ([]responseVector, error) {
+	bases := map[string]flow.ContractSample{}
+	for _, c := range samples {
+		bases[c.ID] = c
+	}
+	seen := map[string]bool{}
+	var out []responseVector
+	for _, c := range cases {
+		if _, ok := bases[c.id]; ok {
+			return nil, fmt.Errorf("%s: the server makes a sample with this ID. Remove the contract case", c.id)
+		}
+		if seen[c.id] {
+			return nil, fmt.Errorf("two contract cases have the ID %s", c.id)
+		}
+		seen[c.id] = true
+		doc, status, err := patchSample(bases, c.base, c.ops)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", c.id, err)
+		}
+		if c.status != 0 {
+			status = c.status
+		}
+		if err := s.validate("Flow", doc); err != nil {
+			return nil, fmt.Errorf("%s: the flow is not valid against the Flow schema: %w", c.id, err)
+		}
+		v, err := flowVector(c.id, c.desc, status, doc, doc)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// patchSample returns the decoded flow of the sample base after the patches, and the
+// status of the sample.
+func patchSample(bases map[string]flow.ContractSample, base string, ops []patch) (any, int, error) {
+	b, ok := bases[base]
+	if !ok {
+		return nil, 0, fmt.Errorf("no sample %s", base)
+	}
+	doc, err := decode(b.Flow)
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, op := range ops {
+		if doc, err = apply(doc, op); err != nil {
+			return nil, 0, err
+		}
+	}
+	return doc, b.Status, nil
 }
 
 // mapping returns the keys of the discriminator mapping of a schema.
@@ -362,18 +459,9 @@ func compatFrom(s *spec, cases []compatCase) (any, int, error) {
 	props := s.propertyNames()
 	var out []responseVector
 	for _, c := range cases {
-		base, ok := bases[c.base]
-		if !ok {
-			return nil, 0, fmt.Errorf("%s: no sample %s", c.id, c.base)
-		}
-		doc, err := decode(base.Flow)
+		doc, status, err := patchSample(bases, c.base, c.ops)
 		if err != nil {
-			return nil, 0, err
-		}
-		for _, op := range c.ops {
-			if doc, err = apply(doc, op); err != nil {
-				return nil, 0, fmt.Errorf("%s: %w", c.id, err)
-			}
+			return nil, 0, fmt.Errorf("%s: %w", c.id, err)
 		}
 		verr := s.validate("Flow", doc)
 		switch {
@@ -409,7 +497,7 @@ func compatFrom(s *spec, cases []compatCase) (any, int, error) {
 		sort.Strings(ignored)
 		out = append(out, responseVector{
 			ID: c.id, Description: c.desc, Source: "flow_api",
-			Response: response{Status: base.Status, Headers: map[string]string{"Content-Type": "application/json"}, Body: doc},
+			Response: response{Status: status, Headers: map[string]string{"Content-Type": "application/json"}, Body: doc},
 			Expect:   flowExpect{Outcome: "flow", Flow: sum, Unknown: unknown, Ignored: ignored},
 		})
 	}

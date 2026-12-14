@@ -45,6 +45,8 @@ tags:
     description: OAuth clients of a tenant.
   - name: identities
     description: Identities, their credentials, sessions and locks.
+  - name: identity-imports
+    description: Import jobs for identities with their password hashes.
   - name: schemas
     description: Identity schemas. A schema does not change after creation.
   - name: flow-definitions
@@ -53,6 +55,8 @@ tags:
     description: Theme documents for the user-facing UIs.
   - name: risk
     description: The risk policy and the locks of the risk engine.
+  - name: connections
+    description: Upstream providers for social sign-in, OIDC and SAML 2.0.
   - name: keys
     description: The signing keys of a tenant.
   - name: webhooks
@@ -379,7 +383,10 @@ paths:
         - name: identifier
           in: query
           required: false
-          description: Only the identity with this identifier. OathID normalizes the value first.
+          description: |
+            Each identity with this identifier. OathID normalizes the value first. Two
+            identities can have the same unverified email address (see
+            `trust_email_verified` of a connection).
           schema:
             type: string
       responses:
@@ -706,6 +713,123 @@ paths:
               $ref: '#/components/headers/RateLimit'
             RateLimit-Policy:
               $ref: '#/components/headers/RateLimit-Policy'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/identity-imports:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [identity-imports]
+      operationId: listIdentityImports
+      x-oathid-roles: [owner, tenant_admin, auditor]
+      summary: List identity import jobs
+      description: The newest jobs come first.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of import jobs.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityImportList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      tags: [identity-imports]
+      operationId: startIdentityImport
+      x-oathid-roles: [owner, tenant_admin]
+      summary: Start an identity import job
+      description: |
+        Starts a job that imports identities with their password hashes. The body is
+        NDJSON: one identity on each line, with the schema `IdentityImportLine`. A
+        worker runs the job. Read the job to get its state.
+
+        The body has a maximum of 100 MiB. OathID reads the body as a stream and does
+        not keep it in memory. A larger body gets `413` with the problem
+        `payload_too_large`.
+
+        A line whose identifiers all belong to one identity that exists counts as
+        `skipped`. Thus a second run of a file makes no duplicate identities. A line
+        with an identifier of a different identity gets the error code
+        `identifier_taken`. After the first sign-in with an imported hash that is not
+        Argon2id with the present parameters, OathID replaces it with an Argon2id hash.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/x-ndjson:
+            schema:
+              type: string
+              description: |
+                One JSON object on each line, with the schema `IdentityImportLine`
+                (`#/components/schemas/IdentityImportLine`).
+            example: |
+              {"traits":{"email":"ada@example.com","name":"Ada"},"identifiers":[{"type":"email","value":"ada@example.com","verified":true}],"credentials":[{"type":"password","hash":"$2b$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW"}]}
+      responses:
+        '202':
+          description: The job is in the queue.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityImport'
+        '413':
+          description: Problem `payload_too_large`. The body is larger than 100 MiB.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/identity-imports/{import_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - name: import_id
+        in: path
+        required: true
+        schema:
+          type: string
+        example: imp_01JF7B
+    get:
+      tags: [identity-imports]
+      operationId: getIdentityImport
+      x-oathid-roles: [owner, tenant_admin, auditor]
+      summary: Read an identity import job
+      responses:
+        '200':
+          description: The import job.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityImport'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -1054,6 +1178,147 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RiskPolicy'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/connections:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [connections]
+      operationId: listConnections
+      x-oathid-roles: [owner, tenant_admin, auditor]
+      summary: List connections
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of connections. Secrets are not in the response.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectionList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      tags: [connections]
+      operationId: createConnection
+      x-oathid-roles: [owner, tenant_admin]
+      summary: Create a connection
+      description: |
+        Adds an upstream provider. The response gives `callback_url`: give it to the
+        provider as the redirect URI. The schema `ConnectionFields` gives the rules for
+        the URLs that OathID calls.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectionCreate'
+      responses:
+        '201':
+          description: The connection.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Connection'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/connections/{connection_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/ConnectionId'
+    get:
+      tags: [connections]
+      operationId: getConnection
+      x-oathid-roles: [owner, tenant_admin, auditor]
+      summary: Read a connection
+      responses:
+        '200':
+          description: The connection. Secrets are not in the response.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Connection'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    patch:
+      tags: [connections]
+      operationId: updateConnection
+      x-oathid-roles: [owner, tenant_admin]
+      summary: Update a connection
+      description: A JSON Merge Patch (RFC 7396). The request must send `If-Match`.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/ConnectionUpdate'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectionUpdate'
+      responses:
+        '200':
+          description: The changed connection.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Connection'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags: [connections]
+      operationId: deleteConnection
+      x-oathid-roles: [owner, tenant_admin]
+      summary: Delete a connection
+      responses:
+        '204':
+          description: The connection is deleted.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -1531,6 +1796,13 @@ components:
       schema:
         type: string
       example: idn_01JF6T
+    ConnectionId:
+      name: connection_id
+      in: path
+      required: true
+      schema:
+        type: string
+      example: con_01JF7A
     WebhookId:
       name: webhook_id
       in: path
@@ -1609,7 +1881,7 @@ components:
       description: |
         An error. The codes include `unauthenticated` (401), `forbidden` (403),
         `not_found` (404), `identifier_taken` (409), `precondition_failed` (412),
-        `precondition_required` (428), `validation_failed` (400),
+        `payload_too_large` (413), `precondition_required` (428), `validation_failed` (400),
         `idempotency_key_reused` (422) and `rate_limited` (429, with `Retry-After`).
       headers:
         RateLimit:
@@ -1748,6 +2020,46 @@ components:
               items:
                 type: string
               example: [http://localhost:8000]
+        sign_in_form:
+          type: string
+          enum: [combined, uniform]
+          default: combined
+          description: |
+            - `combined`: one form for sign-in and registration, with rate limits
+              against account enumeration.
+            - `uniform`: the responses for a known and an unknown identifier have the
+              same status, body and time. The `sign_in` flow does not register: an
+              unknown identifier gets the same `code` or `password` step, and OathID
+              refuses each code and each password. The `registration` flow sends the email
+              `account_exists` to a known address in place of a code, and shows the
+              same `code` step.
+
+            The rate limits and the risk engine apply with the two values.
+        password_min_length:
+          type: integer
+          minimum: 8
+          maximum: 64
+          default: 15
+          description: |
+            The minimum length of a new password (NIST SP 800-63B-4). The maximum
+            length is 128 characters. OathID normalizes a password with Unicode NFKC,
+            and counts the length in code points after the normalization.
+        sms_countries:
+          type: array
+          default: []
+          items:
+            type: string
+            pattern: '^[A-Z]{2}$'
+          description: |
+            The regions that can get an SMS, as ISO 3166-1 alpha-2 codes. The default
+            is an empty list: no region. OathID finds the region of a phone number
+            from the full number, because a calling code can have more than one
+            region (`+1`). A phone number of a different region gets the node message
+            `error.phone_country`. While the list is empty, a flow definition cannot
+            have the method `sms_code`. While a flow definition of the tenant has the
+            method `sms_code`, an empty list gets `400` with the problem
+            `validation_failed`.
+          example: [GB, FR]
         hooks:
           $ref: '#/components/schemas/HookSettings'
         modules:
@@ -1782,6 +2094,17 @@ components:
           $ref: '#/components/schemas/HookConfig'
         before_token:
           $ref: '#/components/schemas/HookConfig'
+        migrate_credential:
+          description: |
+            The request of this hook contains a password, thus its `url` must use
+            `https`.
+          allOf:
+            - $ref: '#/components/schemas/HookConfig'
+            - type: [object, 'null']
+              properties:
+                url:
+                  type: string
+                  pattern: '^https://'
     HookConfig:
       type: [object, 'null']
       required: [url]
@@ -2150,6 +2473,118 @@ components:
             $ref: '#/components/schemas/Identity'
         next_cursor:
           $ref: '#/components/schemas/NextCursor'
+    IdentityImportLine:
+      type: object
+      description: |
+        One line of the NDJSON body of an identity import: one identity. The identity
+        schema validates the traits.
+      required: [traits, identifiers]
+      properties:
+        traits:
+          type: object
+          additionalProperties: true
+          example:
+            email: ada@example.com
+            name: Ada
+        identifiers:
+          type: array
+          items:
+            type: object
+            required: [type, value, verified]
+            properties:
+              type:
+                type: string
+                enum: [email, phone]
+              value:
+                type: string
+                description: An email address, or a phone number in the E.164 format.
+              verified:
+                type: boolean
+        credentials:
+          type: array
+          description: Optional. The password of the identity.
+          items:
+            type: object
+            required: [type, hash]
+            properties:
+              type:
+                type: string
+                enum: [password]
+              hash:
+                type: string
+                pattern: '^\$(argon2id|pbkdf2-sha256|scrypt|2a|2b|2y)\$'
+                description: |
+                  A password hash in the PHC string format or the bcrypt format: it
+                  starts with `$argon2id$`, `$pbkdf2-sha256$`, `$scrypt$`, `$2a$`,
+                  `$2b$` or `$2y$`.
+    IdentityImportError:
+      type: object
+      description: One line with an error. It contains no value from the file.
+      required: [line, code]
+      properties:
+        line:
+          type: integer
+          minimum: 1
+          description: The line number in the file. The first line is 1.
+        code:
+          type: string
+          example: identifier_taken
+        field:
+          type: string
+          description: The field of the line with the error.
+          example: /identifiers/0/value
+    IdentityImport:
+      type: object
+      description: An identity import job.
+      required: [id, state, total, passed, failed, skipped, errors, errors_truncated, created_at, completed_at]
+      properties:
+        id:
+          type: string
+          example: imp_01JF7B
+        state:
+          type: string
+          enum: [queued, running, completed, failed]
+        total:
+          type: integer
+          minimum: 0
+          description: The number of lines.
+        passed:
+          type: integer
+          minimum: 0
+          description: The number of lines that made an identity.
+        failed:
+          type: integer
+          minimum: 0
+          description: The number of lines with an error.
+        skipped:
+          type: integer
+          minimum: 0
+          description: The number of lines whose identifiers all belong to one identity that exists.
+        errors:
+          type: array
+          maxItems: 100
+          description: The first 100 errors.
+          items:
+            $ref: '#/components/schemas/IdentityImportError'
+        errors_truncated:
+          type: boolean
+          description: '`true` if the job has more than 100 errors.'
+        created_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: [string, 'null']
+          format: date-time
+    IdentityImportList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/IdentityImport'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
     Credential:
       type: object
       required: [id, type, created_at]
@@ -2159,7 +2594,17 @@ components:
           example: crd_01JF6V
         type:
           type: string
-          enum: [passkey, security_key, totp, recovery_codes]
+          enum: [passkey, security_key, totp, recovery_codes, password, connection]
+          description: |
+            `password`: a password hash. `connection`: the link to the account of the
+            person at an upstream provider. The secret of a credential never occurs in
+            a response.
+        connection_id:
+          type: string
+          description: |
+            The type `connection` only. The ID of the connection. A read does not give
+            the subject of the provider.
+          example: con_01JF7A
         name:
           type: [string, 'null']
         aaguid:
@@ -2282,7 +2727,7 @@ components:
               type:
                 type: string
                 example: passkey
-                description: '`passkey`, `security_key`, `totp` or `recovery_codes`. Other values can occur in a subsequent release.'
+                description: '`passkey`, `security_key`, `totp`, `recovery_codes`, `password` or `connection`. Other values can occur in a subsequent release.'
               name:
                 type: [string, 'null']
               transports:
@@ -2488,13 +2933,17 @@ components:
         methods:
           type: array
           description: |
-            The sign-in methods of the flow, in the sequence of the UI: `passkey` and
-            `email_code`. For the `settings` flow: the credentials that a person can
-            manage, `passkey`, `security_key`, `totp` and `recovery_code`. For the
-            `recovery` flow: the recovery methods, `email_code` and `recovery_code`.
+            The sign-in methods of the flow, in the sequence of the UI: `passkey`,
+            `email_code`, `password` and `sms_code`. A tenant enables a method when it
+            adds the method, thus `password` and `sms_code` are off by default. While
+            the tenant setting `sms_countries` is empty, the method `sms_code` gets
+            `400` with the problem `validation_failed`. For the `settings` flow: the
+            credentials that a person can manage, `passkey`, `security_key`, `totp` and
+            `recovery_code`. For the `recovery` flow: the recovery methods,
+            `email_code` and `recovery_code`.
           items:
             type: string
-            enum: [passkey, email_code, security_key, totp, recovery_code]
+            enum: [passkey, email_code, security_key, totp, recovery_code, password, sms_code]
         registration_enabled:
           type: boolean
           description: '`sign_in` only. If `true`, an unknown identifier starts a registration.'
@@ -2705,6 +3154,206 @@ components:
           type: string
           format: date-time
           readOnly: true
+    ConnectionFields:
+      type: object
+      description: |
+        The members of a connection that an update can change.
+
+        Server-side calls: OathID calls the URLs of the connection, for example the
+        discovery of `issuer`, `idp_metadata_url`, the token endpoint and the userinfo
+        endpoint. Tenant staff give these URLs. OathID uses `https` only. It refuses an
+        address that is loopback, link-local or private (IPv4 and IPv6).
+
+        The dialer of each TCP connection examines the address, not only the result of
+        the DNS lookup. Thus OathID also refuses an address from DNS rebinding and a
+        redirect to a private address. The operator configuration
+        `OATHID_UPSTREAM_ALLOWED_NETWORKS` (a list of CIDR prefixes) lets OathID use a
+        private network, for example an internal provider at an air-gapped site.
+      properties:
+        name:
+          type: string
+          description: The name of the connection for the button "Continue with {name}".
+          example: Google
+        enabled:
+          type: boolean
+          description: |
+            Each enabled connection occurs in the `sign_in` and `registration` flows of
+            the tenant. No member of a flow definition selects connections. A disabled
+            connection gives no `redirect` node, and its callback gives
+            `error.connection_failed`.
+        trust_email_verified:
+          type: boolean
+          description: |
+            If `true`, an email address that the provider marks as verified becomes a
+            verified identifier. Else the address becomes an unverified identifier.
+            The default is `true` for the presets `google` and `apple`, and `false` for
+            each other connection. Some providers give an email claim that the account
+            holder can change, for example multi-tenant applications of Microsoft
+            Entra ID.
+
+            An unverified identifier that a connection added gives no sign-in with a
+            code, a link or a password. It does not stop a registration of the same
+            address. When a person proves the address with a code, OathID removes the
+            unverified identifier from the other identity, and writes an audit event.
+            Thus two identities can have the same unverified address. A sign-in finds
+            an identity only through a verified identifier, or through an unverified
+            identifier that no connection added.
+        client_id:
+          type: string
+          description: OIDC and OAuth 2. The client ID at the provider.
+        client_secret:
+          type: string
+          writeOnly: true
+          description: |
+            OIDC and OAuth 2. The client secret at the provider. OathID never returns
+            it: a read gives `client_secret_set`. A merge patch without
+            `client_secret` keeps the stored secret.
+        issuer:
+          type: string
+          format: uri
+          pattern: '^https://'
+          description: OIDC. The issuer of the provider for the discovery.
+          example: https://accounts.google.com
+        authorization_endpoint:
+          type: string
+          format: uri
+          pattern: '^https://'
+          description: OAuth 2, and OIDC without discovery.
+        token_endpoint:
+          type: string
+          format: uri
+          pattern: '^https://'
+          description: OAuth 2, and OIDC without discovery.
+        userinfo_endpoint:
+          type: string
+          format: uri
+          pattern: '^https://'
+          description: OAuth 2, and OIDC without discovery.
+        scopes:
+          type: array
+          items:
+            type: string
+          description: The scopes of the authorization request.
+          example: [openid, email, profile]
+        mapping:
+          type: object
+          additionalProperties:
+            type: string
+          description: |
+            An object from a trait to a claim or a SAML attribute. The identity schema
+            validates the traits.
+          example:
+            email: email
+            name: name
+        saml:
+          $ref: '#/components/schemas/ConnectionSaml'
+        apple:
+          $ref: '#/components/schemas/ConnectionApple'
+    ConnectionSaml:
+      type: object
+      description: SAML 2.0 only. Give `idp_metadata_url` or `idp_metadata_xml`.
+      properties:
+        idp_metadata_url:
+          type: string
+          format: uri
+          pattern: '^https://'
+          description: The URL of the metadata of the identity provider.
+        idp_metadata_xml:
+          type: string
+          description: The metadata document of the identity provider.
+        entity_id:
+          type: string
+          description: |
+            The entity ID of the identity provider. The entity ID of OathID as the
+            service provider is `saml_metadata_url`.
+    ConnectionApple:
+      type: object
+      description: The preset `apple` only. The values for the client secret JWT.
+      properties:
+        team_id:
+          type: string
+          example: ABCDE12345
+        key_id:
+          type: string
+          example: XYZ987XYZ9
+        private_key:
+          type: string
+          writeOnly: true
+          description: |
+            The private key in PEM format. OathID never returns it: a read gives
+            `private_key_set`. A merge patch without `private_key` keeps the stored key.
+        private_key_set:
+          type: boolean
+          readOnly: true
+          description: '`true` if the connection has a private key.'
+    ConnectionCreate:
+      allOf:
+        - $ref: '#/components/schemas/ConnectionFields'
+        - type: object
+          required: [type, name, enabled]
+          properties:
+            type:
+              $ref: '#/components/schemas/ConnectionType'
+            preset:
+              $ref: '#/components/schemas/ConnectionPreset'
+    ConnectionUpdate:
+      $ref: '#/components/schemas/ConnectionFields'
+    Connection:
+      allOf:
+        - $ref: '#/components/schemas/ConnectionFields'
+        - type: object
+          required: [id, type, preset, name, enabled, trust_email_verified, client_secret_set, callback_url, created_at, updated_at]
+          properties:
+            id:
+              type: string
+              example: con_01JF7A
+            type:
+              $ref: '#/components/schemas/ConnectionType'
+            preset:
+              $ref: '#/components/schemas/ConnectionPreset'
+            client_secret_set:
+              type: boolean
+              readOnly: true
+              description: '`true` if the connection has a client secret.'
+            callback_url:
+              type: string
+              format: uri
+              readOnly: true
+              description: |
+                The redirect URI of the connection at the provider:
+                `{issuer}/v1/connections/{connection_id}/callback`.
+              example: https://login.example.com/v1/connections/con_01JF7A/callback
+            saml_metadata_url:
+              type: string
+              format: uri
+              readOnly: true
+              description: |
+                The type `saml` only. The URL of the service provider metadata of OathID
+                for the connection: `{issuer}/v1/connections/{connection_id}/saml/metadata`.
+                It is also the entity ID of OathID as the service provider.
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+    ConnectionType:
+      type: string
+      enum: [oidc, oauth2, saml]
+    ConnectionPreset:
+      type: [string, 'null']
+      enum: [google, apple, microsoft, facebook, github, null]
+      description: A preset gives the values of a known provider. `null` for a generic connection.
+    ConnectionList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Connection'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
     SigningKey:
       type: object
       required: [kid, alg, state, created_at, public_jwk]

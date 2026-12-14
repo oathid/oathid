@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/oathid/oathid/internal/flow"
 )
 
 // repoRoot is the root of the repository, from the folder of this package.
@@ -110,6 +112,44 @@ func TestCompatGuards(t *testing.T) {
 		if _, _, err := compatFrom(s, []compatCase{c}); err == nil {
 			t.Errorf("%s: the case passed", c.id)
 		}
+	}
+}
+
+// TestContractGuards makes sure that the program refuses a contract case in these
+// conditions:
+//   - The server makes a sample with the ID of the case.
+//   - The flow of the case is not valid.
+//   - The url of a redirect node is not the start URL of its connection in the flow.
+func TestContractGuards(t *testing.T) {
+	s := loadTestSpec(t)
+	samples, err := flow.ContractSamples()
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := redirectNode("con_01", "google", "Google")
+	noURL := redirectNode("con_01", "google", "Google")
+	delete(noURL, "url")
+	otherFlow := redirectNode("con_01", "google", "Google")
+	otherFlow["url"] = contractIssuer + "/v1/flows/flw_other/connections/con_01"
+	otherValue := redirectNode("con_01", "google", "Google")
+	otherValue["value"] = "con_02"
+	for _, c := range []contractCase{
+		{id: "sign_in.native.code", base: "sign_in.native.code"},
+		{id: "no url", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", noURL}}},
+		{id: "other flow", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", otherFlow}}},
+		{id: "other value", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", otherValue}}},
+		{id: "no sample", base: "nothing"},
+	} {
+		if _, err := contractVectors(s, samples, []contractCase{c}); err == nil {
+			t.Errorf("%s: the case passed", c.id)
+		}
+	}
+	twice := contractCase{id: "twice", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", node}}}
+	if _, err := contractVectors(s, samples, []contractCase{twice}); err != nil {
+		t.Fatalf("a valid case failed: %v", err)
+	}
+	if _, err := contractVectors(s, samples, []contractCase{twice, twice}); err == nil {
+		t.Error("two cases with the same ID passed")
 	}
 }
 

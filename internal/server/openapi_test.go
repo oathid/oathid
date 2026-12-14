@@ -107,8 +107,53 @@ func diff(t *testing.T, what string, want, got map[string]bool) {
 	}
 }
 
+// contractOnly are the operations of the OpenAPI documents that the server does not
+// serve at this time. The contract change of a milestone adds them before the server
+// code (record 0032).
+//
+// Each server PR that adds a route removes its operations from this list. For an
+// operation of admin.yaml, it also removes the operation from the list contractOnly
+// in internal/admin/roles_test.go. The test stops in two conditions:
+//   - The list has an operation that the server serves.
+//   - The list has an operation that the documents do not have.
+var contractOnly = map[string]bool{
+	"GET /v1/flows/{}/connections/{}":              true,
+	"GET /v1/connections/{}/callback":              true,
+	"POST /v1/connections/{}/callback":             true,
+	"GET /v1/connections/{}/saml/metadata":         true,
+	"GET /admin/v1/tenants/{}/connections":         true,
+	"POST /admin/v1/tenants/{}/connections":        true,
+	"GET /admin/v1/tenants/{}/connections/{}":      true,
+	"PATCH /admin/v1/tenants/{}/connections/{}":    true,
+	"DELETE /admin/v1/tenants/{}/connections/{}":   true,
+	"GET /admin/v1/tenants/{}/identity-imports":    true,
+	"POST /admin/v1/tenants/{}/identity-imports":   true,
+	"GET /admin/v1/tenants/{}/identity-imports/{}": true,
+}
+
+// withoutContractOnly removes the operations of contractOnly from want. It reports
+// each operation of contractOnly that the server serves. It returns the operations of
+// contractOnly that are in want.
+func withoutContractOnly(t *testing.T, what string, want, got map[string]bool) map[string]bool {
+	t.Helper()
+	found := map[string]bool{}
+	for op := range contractOnly {
+		if !want[op] {
+			continue
+		}
+		found[op] = true
+		if got[op] {
+			t.Errorf("%s: the server serves %s. Remove it from contractOnly", what, op)
+			continue
+		}
+		delete(want, op)
+	}
+	return found
+}
+
 // TestRoutesMatchOpenAPI makes sure that the Flow API and the Admin API serve
-// exactly the operations of the OpenAPI documents.
+// exactly the operations of the OpenAPI documents. The operations of contractOnly
+// are the exception.
 func TestRoutesMatchOpenAPI(t *testing.T) {
 	s := storetest.New(t)
 	km := keys.NewManager(s, storetest.MasterKey(t))
@@ -120,11 +165,20 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 	public := routes(t, app.publicRouter(), func(r string) bool {
 		return strings.HasPrefix(r, "/v1/") || strings.HasPrefix(r, "/health/")
 	})
+	found := withoutContractOnly(t, "flow.yaml", flowOps, public)
 	diff(t, "flow.yaml", flowOps, public)
 
 	adminOps := openAPIOperations(t, "admin.yaml", "/admin/v1")
 	admin := routes(t, app.adminRouter(), func(r string) bool { return strings.HasPrefix(r, "/admin/v1/") })
+	for op := range withoutContractOnly(t, "admin.yaml", adminOps, admin) {
+		found[op] = true
+	}
 	diff(t, "admin.yaml", adminOps, admin)
+	for op := range contractOnly {
+		if !found[op] {
+			t.Errorf("contractOnly has %s, but the OpenAPI documents do not", op)
+		}
+	}
 
 	oauth := routes(t, app.publicRouter(), func(r string) bool {
 		return strings.HasPrefix(r, "/oauth2/") || strings.HasPrefix(r, "/.well-known/")

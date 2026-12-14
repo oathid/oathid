@@ -444,14 +444,18 @@
               },
               {
                 "label": {
-                  "key": "button.provider",
-                  "text": "Continue with Google"
+                  "key": "field.organization",
+                  "text": "Organization"
                 },
                 "messages": [],
-                "name": "provider",
-                "provider": "google",
-                "type": "redirect",
-                "url": "https://accounts.example.com/authorize"
+                "name": "organization",
+                "options": [
+                  {
+                    "text": "Example Ltd",
+                    "value": "org_01"
+                  }
+                ],
+                "type": "select"
               },
               {
                 "label": {
@@ -494,8 +498,8 @@
                 "messages": []
               },
               {
-                "type": "redirect",
-                "name": "provider",
+                "type": "select",
+                "name": "organization",
                 "group": null,
                 "messages": []
               },

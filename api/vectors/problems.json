@@ -605,6 +605,39 @@
       }
     },
     {
+      "id": "problem.payload_too_large",
+      "description": "The problem payload_too_large of the server: The request body is larger than the maximum of the endpoint. The list has each code of the server. Some codes come only from the Admin API.",
+      "source": "flow_api",
+      "response": {
+        "status": 413,
+        "headers": {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "code": "payload_too_large",
+          "status": 413,
+          "title": "The request body is larger than the maximum of the endpoint.",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "type": "https://docs.oathid.dev/errors/payload_too_large"
+        }
+      },
+      "expect": {
+        "outcome": "error",
+        "error": {
+          "native": "ProblemError",
+          "browser": "ProblemError"
+        },
+        "code": "payload_too_large",
+        "status": 413,
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "retry_after": null,
+        "max_age": null,
+        "acr_values": null,
+        "refresh_first": false
+      }
+    },
+    {
       "id": "problem.unsupported_media_type",
       "description": "The problem unsupported_media_type of the server: The media type of the request is not supported. The list has each code of the server. Some codes come only from the Admin API.",
       "source": "flow_api",

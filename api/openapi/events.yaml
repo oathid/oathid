@@ -339,7 +339,7 @@ components:
                   type: array
                   items:
                     type: string
-                    enum: [ip_velocity, identifier_velocity, ip_identifiers, code_guessing, identity_locked, refresh_token_reuse, totp_guessing, recovery_code_guessing, authorization_code_reuse, code_send_velocity]
+                    enum: [ip_velocity, identifier_velocity, ip_identifiers, code_guessing, identity_locked, refresh_token_reuse, totp_guessing, recovery_code_guessing, authorization_code_reuse, code_send_velocity, password_guessing, password_spraying, sms_code_guessing]
                 operation:
                   type: string
                   enum: [flow_submit, token_refresh, token_code]
