@@ -26,11 +26,18 @@ func init() {
 func handleCode(o *op, values map[string]json.RawMessage) error {
 	if action, found := values["action"]; found {
 		var a string
-		if err := json.Unmarshal(action, &a); err != nil || (a != "resend" && a != "submit") {
+		if err := json.Unmarshal(action, &a); err != nil || (a != "resend" && a != "submit" && a != "cancel") {
 			return invalidValue("action")
 		}
 		if a == "resend" {
 			return o.resend()
+		}
+		if a == "cancel" {
+			k := flowKinds[o.f.Type]
+			if k.cancel == nil {
+				return invalidValue("action")
+			}
+			return k.cancel(o)
 		}
 	}
 	code, ok := str(values, "code")
@@ -47,12 +54,15 @@ func buildCode(f *store.Flow, d *flowData, s *step) {
 			Key: "info.code_sent", Text: "We sent a code to {address}.", Type: "info",
 			Context: map[string]any{"address": identity.MaskEmail(d.Identifier)},
 		}},
-		inputNode("code", "code", true, label{"field.code", "Code"}, map[string]string{
+		inputNode("code", "code", true, label{Key: "field.code", Text: "Code"}, map[string]string{
 			"autocomplete": "one-time-code", "inputmode": "numeric", "maxlength": "6", "pattern": "[0-9]{6}",
 		}),
-		buttonNode("action", "submit", label{"button.continue", "Continue"}),
-		buttonNode("action", "resend", label{"button.resend", "Send a new code"}),
+		buttonNode("action", "submit", label{Key: "button.continue", Text: "Continue"}),
+		buttonNode("action", "resend", label{Key: "button.resend", Text: "Send a new code"}),
 	)
+	if flowKinds[f.Type].cancel != nil {
+		s.Nodes = append(s.Nodes, buttonNode("action", "cancel", lblCancel))
+	}
 }
 
 // The limits of the code step.
@@ -196,10 +206,7 @@ func (o *op) code(v string) error {
 		if o.f.Type == typeVerification {
 			return o.complete()
 		}
-		if err := o.authenticate(ident.ID); err != nil {
-			return err
-		}
-		return o.complete()
+		return o.factorDone()
 	case o.d.Registration:
 		return o.register()
 	default:

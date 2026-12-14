@@ -131,3 +131,37 @@ func (e *Engine) beginRegistration(t *store.Tenant, d *flowData, creds []webauth
 	d.PasskeyCreate, d.PasskeyCreateOptions = sd, opts
 	return nil
 }
+
+// beginLoginFor makes the options of a sign-in with one of the WebAuthn credentials
+// of an identity (a passkey or a security key) and keeps the session data in d.
+// allowCredentials holds each credential with its stored transports. The options do
+// not restrict the transports or the authenticator attachment, thus a phone can
+// sign in across devices with the hybrid transport.
+func (e *Engine) beginLoginFor(t *store.Tenant, d *flowData, creds []*store.Credential) error {
+	wa, err := e.webAuthn(t)
+	if err != nil {
+		return err
+	}
+	if len(creds) == 0 {
+		return errors.New("flow: no WebAuthn credential")
+	}
+	user := &waUser{id: []byte(d.IdentityID), name: d.Identifier}
+	for _, c := range creds {
+		var wc webauthn.Credential
+		if err := json.Unmarshal(c.Data, &wc); err != nil {
+			return err
+		}
+		user.creds = append(user.creds, wc)
+	}
+	// BeginLogin puts each credential with its transports in allowCredentials.
+	assertion, sd, err := wa.BeginLogin(user, webauthn.WithUserVerification(protocol.VerificationPreferred))
+	if err != nil {
+		return err
+	}
+	opts, err := json.Marshal(assertion.Response)
+	if err != nil {
+		return err
+	}
+	d.PasskeyGet, d.PasskeyGetOptions = sd, opts
+	return nil
+}

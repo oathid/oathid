@@ -247,7 +247,7 @@ components:
                   example: crd_01JF6V
                 credential_type:
                   type: string
-                  enum: [passkey]
+                  enum: [passkey, security_key, totp, recovery_codes]
                 actor:
                   $ref: '#/components/schemas/Actor'
     SessionCreatedEvent:
@@ -304,7 +304,7 @@ components:
                   example: flw_01JF6R
                 flow_type:
                   type: string
-                  enum: [sign_in, registration, verification]
+                  enum: [sign_in, registration, verification, settings]
                 mode:
                   type: string
                   enum: [browser, native]

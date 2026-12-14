@@ -2,7 +2,9 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/keys"
@@ -67,5 +69,34 @@ func TestMigrateAndSeed(t *testing.T) {
 	set, _ := km.JWKS(ctx, tn.ID)
 	if len(set.Keys) != 6 {
 		t.Fatalf("JWKS has %d keys, want 6", len(set.Keys))
+	}
+}
+
+// TestPreviousSessionInsert makes sure that the session INSERT of the previous
+// release, without the column methods, works on the schema of all migrations. The
+// column gets its default, an empty list.
+func TestPreviousSessionInsert(t *testing.T) {
+	ctx := context.Background()
+	s := storetest.New(t)
+	ten := &store.Tenant{ID: "ten_prev", Slug: "prev", Name: "Prev", Issuer: "https://prev.example.com", UIURL: "https://prev.example.com/ui"}
+	if err := s.Q().CreateTenant(ctx, ten); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Q().CreateIdentity(ctx, &store.Identity{TenantID: ten.ID, ID: "idn_prev", SchemaID: store.DefaultSchemaID,
+		State: "active", Traits: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if _, err := s.Pool().Exec(ctx, `INSERT INTO sessions (tenant_id, id, identity_id, token_hash, amr, acr,
+		authenticated_at, expires_at, ip_address, user_agent) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		ten.ID, "ses_prev", "idn_prev", []byte("hash"), []string{"otp"}, "urn:oathid:aal1", now, now.Add(time.Hour), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Q().GetSession(ctx, ten.ID, "ses_prev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Methods == nil || len(got.Methods) != 0 {
+		t.Fatalf("methods = %#v, want an empty list", got.Methods)
 	}
 }

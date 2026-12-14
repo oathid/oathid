@@ -269,6 +269,13 @@ func (q *Q) ListCredentials(ctx context.Context, tenantID, identityID string) ([
 	return out, rows.Err()
 }
 
+// GetCredentialForUpdate reads a credential of an identity and locks its row until
+// the end of the transaction.
+func (q *Q) GetCredentialForUpdate(ctx context.Context, tenantID, identityID, id string) (*Credential, error) {
+	return scanCredential(q.db.QueryRow(ctx, `SELECT `+credentialCols+` FROM credentials WHERE tenant_id = $1
+		AND identity_id = $2 AND id = $3 FOR UPDATE`, tenantID, identityID, id))
+}
+
 // GetCredentialByWebAuthnID reads a passkey by its WebAuthn credential ID.
 func (q *Q) GetCredentialByWebAuthnID(ctx context.Context, tenantID string, webauthnID []byte) (*Credential, error) {
 	return scanCredential(q.db.QueryRow(ctx, `SELECT `+credentialCols+` FROM credentials WHERE tenant_id = $1 AND webauthn_id = $2`,
