@@ -4,9 +4,11 @@ info:
   version: 0.1.0
   summary: The headless API for sign-in UIs and flow SDKs.
   description: |
-    The Flow API runs the sign-in, registration and verification flows of a tenant.
-    Each response gives the current step of the flow as UI nodes. A UI shows the
-    nodes and sends the values of the step back with a submit.
+    The Flow API runs the sign-in, registration, verification, recovery, settings and
+    step-up flows of a tenant. Each response gives the current step of the flow as UI
+    nodes. A UI shows the nodes and sends the values of the step back with a submit.
+    A UI shows each node type that it knows, and ignores the fields that it does not
+    know.
 
     All paths are relative to the issuer URL of the tenant. The public listener finds
     the tenant from the host, and then from the `/t/{slug}` prefix.
@@ -47,7 +49,16 @@ paths:
         `__Host-oathid_flow`. In native mode, only a client with the first-party flag
         can start a flow, the request must contain a PKCE `code_challenge` with the
         method `S256`, and the response contains a `flow_token`.
-      security: []
+
+        The `settings` and `step_up` flows start only with the current session. In
+        browser mode, send the session cookie. In native mode, send an access token of the session
+        in the `Authorization` header. The token must be from a first-party client.
+        Without a session, the response is `401` with the problem `unauthenticated`.
+        The flow then belongs to that session.
+      security:
+        - {}
+        - sessionCookie: []
+        - bearerToken: []
       requestBody:
         required: true
         content:
@@ -68,6 +79,8 @@ paths:
                 $ref: '#/components/schemas/Flow'
         '400':
           $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
         '429':
@@ -422,7 +435,20 @@ components:
           type: string
     FlowType:
       type: string
-      enum: [sign_in, registration, verification]
+      description: |
+        - `sign_in`: sign in, with registration through the same identifier step.
+        - `registration`: registration only.
+        - `verification`: do a check of an email address.
+        - `recovery`: get access back to an account with an email code to a verified
+          address or with a recovery code. After the recovery, the flow offers a new
+          passkey.
+        - `settings`: change the profile, the email address, the credentials, the
+          recovery codes and the consents. It starts only with the current session.
+        - `step_up`: add an authentication method to the current session, for example
+          for a higher `acr` value (RFC 9470). It starts only with the current session.
+        - `logout`: the confirmation of a sign-out. Only the end session endpoint
+          starts it, if the request has no `id_token_hint`. Browser mode only.
+      enum: [sign_in, registration, verification, recovery, settings, step_up, logout]
     FlowMode:
       type: string
       enum: [browser, native]
@@ -471,6 +497,25 @@ components:
         redirect_uri:
           type: string
           description: Native mode. If the app sends it, the token request must send the same value.
+        acr_values:
+          type: string
+          maxLength: 1024
+          description: |
+            Optional, for the `sign_in` and `step_up` flows. The requested `acr` values,
+            separated by spaces, in the sequence of preference, as the OIDC parameter
+            `acr_values`. Examples: `urn:oathid:aal1`, `urn:oathid:aal2`. The flow adds
+            the steps that give the first value that the person can get. If the
+            person cannot get a value, the step (`second_factor` in a `sign_in`
+            flow, `step_up` in a `step_up` flow) has only the text node with the
+            message `error.acr_unavailable` and the button `action` = `cancel`.
+          example: urn:oathid:aal2
+        max_age:
+          type: integer
+          minimum: 0
+          description: |
+            Optional, for the `step_up` flow. The maximum age of the last
+            authentication of the session, in seconds, as the OIDC parameter
+            `max_age`. If the session is older, the person authenticates again.
     Flow:
       type: object
       required: [id, type, mode, state, locale, expires_at, step, result]
@@ -552,13 +597,65 @@ components:
     Step:
       type: object
       description: |
-        The current step. The step names of release 0.1:
+        The current step. The value keys of a submit are the node names. A step has
+        one primary button: the first button of the step or of a group.
+
+        Steps of the `sign_in`, `registration` and `verification` flows:
 
         - `identifier`: values `identifier` and `method` (`email_code`), or `passkey`.
         - `code`: values `code` (with `action` = `submit` or without `action`), or
-          `action` with the value `resend`. The first button of the step is the
-          primary button (`action` = `submit`).
+          `action` with the value `resend`.
         - `passkey_enroll`: values `passkey`, or `action` with the value `skip`.
+        - `second_factor`: after a first factor, if the identity has a second
+          factor (an authenticator app or a security key), or if the flow must get a
+          higher `acr` value. Values `passkey` (a passkey or a security key), or
+          `method` = `totp` with `totp_code`, or `method` = `recovery_code`, or
+          `method` = `email_code`. Each method is a group of nodes. If no method can
+          give the requested `acr`, the step has only a text node with the message
+          `error.acr_unavailable` and the button `action` = `cancel`.
+        - `recovery_code`: values `recovery_code` (with `action` = `submit`), or
+          `action` = `back`.
+        - `consent`: an authorization request of a client without the first-party
+          flag, if the person did not give consent for each requested scope. One text
+          node for each scope. Values `action` = `accept` or `action` = `deny`. After
+          `deny`, the client gets the OAuth error `access_denied`.
+
+        Steps of the `recovery` flow: `identifier` (values `identifier` and `method` =
+        `email_code` or `recovery_code`), `code`, `recovery_code`, `second_factor`
+        and `passkey_enroll`.
+
+        Steps of the `settings` flow:
+
+        - `settings`: the overview. Groups `profile`, `email`, `passkey`,
+          `security_key`, `totp`, `recovery_codes`, `consent` and `delete`. Values:
+          `action` = `save_profile` with the `traits.*` inputs, `action` =
+          `change_email` with `email`, `passkey` or `security_key` (a new
+          credential), `action` = `add_totp`, `remove_credential` = the credential
+          ID, `action` = `new_recovery_codes`, `revoke_consent` = the client ID,
+          `action` = `delete_account`, or `action` = `done`. After each change, the
+          flow stays at this step with a message of the type `success`.
+        - `step_up`: before a change of a credential or an identifier, and before
+          the deletion of the account, if the last authentication of the session is
+          older than the maximum age of the tenant. The nodes of the `step_up` flow.
+          After the authentication, OathID applies the change.
+        - `totp_enroll`: an `image` node with the QR code, the key as text, and the
+          input `totp_code`. Values `totp_code` (with `action` = `submit`), or
+          `action` = `cancel`.
+        - `recovery_codes`: a text node with the new codes in `values`. OathID shows
+          the codes only one time. Value `action` = `done`.
+        - `delete_account`: a text node, the required checkbox input `confirm`, and
+          the buttons `action` = `delete` and `action` = `cancel`. After `delete`
+          with `confirm` = `true`, the result is `signed_out`.
+        - `code`: the code to the new email address. Values as in the `code` step of
+          the sign-in, and also `action` = `cancel`.
+
+        Steps of the `step_up` flow: `step_up` (values as in `second_factor`, and
+        `action` = `cancel`), `code` and `recovery_code`.
+
+        Steps of the `logout` flow: `logout`, with a text node and the buttons
+        `action` = `logout` and `action` = `cancel`. After `logout`, the result is
+        `signed_out`. After `cancel`, the result is `redirect` with `redirect_to` =
+        `null`, and the session stays.
       required: [name, nodes, messages]
       properties:
         name:
@@ -573,11 +670,15 @@ components:
           items:
             $ref: '#/components/schemas/Message'
     Node:
+      description: |
+        A UI node. A UI shows the node types that it knows. A new node type occurs
+        only when the tenant enables the feature that uses it.
       oneOf:
         - $ref: '#/components/schemas/InputNode'
         - $ref: '#/components/schemas/ButtonNode'
         - $ref: '#/components/schemas/PasskeyNode'
         - $ref: '#/components/schemas/TextNode'
+        - $ref: '#/components/schemas/ImageNode'
       discriminator:
         propertyName: type
         mapping:
@@ -585,6 +686,16 @@ components:
           button: '#/components/schemas/ButtonNode'
           passkey: '#/components/schemas/PasskeyNode'
           text: '#/components/schemas/TextNode'
+          image: '#/components/schemas/ImageNode'
+    NodeGroup:
+      type: string
+      description: |
+        Optional. The group of the node. A UI can show each group as one section, for
+        example in the `settings` step. A node without a group belongs to the default
+        group. Values: `profile`, `email`, `passkey`, `security_key`, `totp`,
+        `recovery_code`, `recovery_codes`, `consent`, `delete`. Other values can
+        occur in a subsequent release.
+      example: totp
     InputNode:
       type: object
       required: [type, name, input_type, required, label, messages]
@@ -594,6 +705,8 @@ components:
           const: input
         name:
           type: string
+        group:
+          $ref: '#/components/schemas/NodeGroup'
         input_type:
           type: string
           enum: [text, email, tel, password, code, checkbox, hidden]
@@ -622,6 +735,8 @@ components:
           const: button
         name:
           type: string
+        group:
+          $ref: '#/components/schemas/NodeGroup'
         value:
           type: string
         label:
@@ -639,6 +754,8 @@ components:
           const: passkey
         name:
           type: string
+        group:
+          $ref: '#/components/schemas/NodeGroup'
         ceremony:
           type: string
           enum: [get, create]
@@ -669,8 +786,56 @@ components:
           const: text
         name:
           type: string
+        group:
+          $ref: '#/components/schemas/NodeGroup'
         text:
           $ref: '#/components/schemas/Message'
+        values:
+          type: array
+          description: |
+            Optional. Values that the person must keep, for example the recovery codes.
+            A UI shows them as a list that the browser does not translate, with a
+            copy button.
+          items:
+            type: string
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+    ImageNode:
+      type: object
+      description: |
+        An image, for example the QR code of the key of an authenticator app. The
+        `label` is the text alternative (the `alt` text).
+      required: [type, name, src, label, messages]
+      properties:
+        type:
+          type: string
+          const: image
+        name:
+          type: string
+          example: totp_qr
+        group:
+          $ref: '#/components/schemas/NodeGroup'
+        src:
+          type: string
+          description: A `data:` URL. OathID sends `image/png`.
+          example: data:image/png;base64,iVBORw0KGgo=
+        width:
+          type: integer
+          example: 256
+        height:
+          type: integer
+          example: 256
+        label:
+          $ref: '#/components/schemas/Label'
+        value:
+          type: string
+          description: |
+            Optional. The content of the image as text, for a person who cannot scan
+            it. For the QR code of an authenticator app: the key in base32.
+        value_label:
+          $ref: '#/components/schemas/Label'
         messages:
           type: array
           items:
@@ -684,8 +849,14 @@ components:
           example: field.identifier
         text:
           type: string
-          description: The default text in English.
+          description: The default text in English, with the values of `context` in it.
           example: Email address
+        context:
+          type: object
+          description: |
+            Optional. Values for the `{name}` placeholders of the translated text, for
+            example `{"client_name":"Shop"}`.
+          additionalProperties: true
     Message:
       type: object
       required: [key, text, type]
@@ -714,8 +885,10 @@ components:
         values:
           type: object
           description: |
-            The values of the step, by node name. A `passkey` value is the JSON form
-            of the `PublicKeyCredential` (`PublicKeyCredential.toJSON()`).
+            The values of the step, by node name. A value of a `passkey` node (for
+            example `passkey` or `security_key`) is the JSON form of the
+            `PublicKeyCredential` (`PublicKeyCredential.toJSON()`). A button sends
+            its `name` with its `value`.
           additionalProperties: true
           example:
             identifier: ada@example.com
@@ -725,15 +898,20 @@ components:
         - $ref: '#/components/schemas/RedirectResult'
         - $ref: '#/components/schemas/SessionResult'
         - $ref: '#/components/schemas/AuthorizationCodeResult'
+        - $ref: '#/components/schemas/SignedOutResult'
       discriminator:
         propertyName: type
         mapping:
           redirect: '#/components/schemas/RedirectResult'
           session: '#/components/schemas/SessionResult'
           authorization_code: '#/components/schemas/AuthorizationCodeResult'
+          signed_out: '#/components/schemas/SignedOutResult'
     RedirectResult:
       type: object
-      description: Browser mode. Send the browser to `redirect_to`, for example the authorize endpoint. A `verification` flow also gives this result.
+      description: |
+        Send the browser to `redirect_to`, for example the authorize endpoint. The
+        `verification` and `settings` flows give this result in the two modes, with
+        the `return_to` value or `null`.
       required: [type, redirect_to]
       properties:
         type:
@@ -744,7 +922,10 @@ components:
           format: uri
     SessionResult:
       type: object
-      description: Browser mode. The response set the session cookie. `redirect_to` is the `return_to` value.
+      description: |
+        Browser mode. The response set the session cookie. `redirect_to` is the
+        `return_to` value. The `recovery` and `step_up` flows also give this result,
+        if they did not start at the authorize endpoint.
       required: [type, session_id, redirect_to]
       properties:
         type:
@@ -753,6 +934,21 @@ components:
         session_id:
           type: string
           example: ses_01JF6U
+        redirect_to:
+          type: [string, 'null']
+          format: uri
+    SignedOutResult:
+      type: object
+      description: |
+        The session ended, and the response removed the session cookie. The `logout`
+        flow gives this result after the confirmation, with the registered
+        `post_logout_redirect_uri` of the client or `null`. The `settings` flow gives
+        it after the deletion of the account, with the `return_to` value or `null`.
+      required: [type, redirect_to]
+      properties:
+        type:
+          type: string
+          const: signed_out
         redirect_to:
           type: [string, 'null']
           format: uri

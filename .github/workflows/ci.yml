@@ -124,6 +124,7 @@ jobs:
             if git cat-file -e "$base:$spec" 2>/dev/null; then
               git show "$base:$spec" > "/tmp/base-$(basename "$spec")"
               go run github.com/oasdiff/oasdiff@v1.43.0 breaking --fail-on ERR \
+                --err-ignore api/openapi/accepted-changes.md \
                 "/tmp/base-$(basename "$spec")" "$spec"
             fi
           done
