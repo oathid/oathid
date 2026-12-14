@@ -216,6 +216,42 @@ type VelocityRule struct {
 type CodeGuessingRule struct {
 	MaxFailures int `json:"max_failures"`
 	LockSeconds int `json:"lock_seconds"`
+	// FreeCodes is the number of codes for one identifier in 24 hours without a
+	// wait. Nil: DefaultFreeCodes.
+	FreeCodes *int `json:"free_codes,omitempty"`
+	// MaxCodeWaitSeconds is the maximum wait before a new code for one identifier.
+	// 0: no wait. Nil: DefaultMaxCodeWaitSeconds.
+	MaxCodeWaitSeconds *int `json:"max_code_wait_seconds,omitempty"`
+}
+
+// The defaults of the code sends of the code_guessing rule.
+const (
+	DefaultFreeCodes          = 3
+	DefaultMaxCodeWaitSeconds = 7200
+)
+
+// Free returns the number of codes for one identifier in 24 hours without a wait.
+func (r CodeGuessingRule) Free() int {
+	if r.FreeCodes == nil {
+		return DefaultFreeCodes
+	}
+	return *r.FreeCodes
+}
+
+// MaxCodeWait returns the maximum wait before a new code for one identifier.
+func (r CodeGuessingRule) MaxCodeWait() time.Duration {
+	if r.MaxCodeWaitSeconds == nil {
+		return DefaultMaxCodeWaitSeconds * time.Second
+	}
+	return time.Duration(*r.MaxCodeWaitSeconds) * time.Second
+}
+
+// WithDefaults returns the rule with the default values for the fields that are not
+// set. A stored policy of an earlier release does not have them.
+func (r CodeGuessingRule) WithDefaults() CodeGuessingRule {
+	free, wait := r.Free(), int(r.MaxCodeWait()/time.Second)
+	r.FreeCodes, r.MaxCodeWaitSeconds = &free, &wait
+	return r
 }
 
 // RiskPolicyDoc is the stored document of a risk policy.

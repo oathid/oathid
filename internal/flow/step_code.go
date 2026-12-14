@@ -129,9 +129,29 @@ func (o *op) resend() error {
 		o.fb.step = append(o.fb.step, msgResendLimit)
 		return nil
 	}
+	if minutes, err := o.codeSendWait(o.d.Identifier, o.d.IdentityID); err != nil || minutes > 0 {
+		if minutes > 0 {
+			o.status = http.StatusBadRequest
+			o.fb.step = append(o.fb.step, msgResendWait(minutes))
+		}
+		return err
+	}
 	o.d.Resends++
 	o.dirty = true
 	return o.issueCode(!o.d.NoCode)
+}
+
+// codeSendWait requests a new code for the address from the risk engine. The address
+// can be known or unknown (issue #14). It returns the minutes that are left to wait,
+// rounded up, or 0. With 0, the caller must issue the code.
+func (o *op) codeSendWait(address, identityID string) (int, error) {
+	in := o.riskInput()
+	in.Identifier, in.IdentityID = address, identityID
+	wait, err := o.e.d.Risk.CodeSend(o.ctx, o.q, o.t, in)
+	if err != nil || wait <= 0 {
+		return 0, err
+	}
+	return int(math.Ceil(wait.Minutes())), nil
 }
 
 // validCode tells if v has the syntax of a code.

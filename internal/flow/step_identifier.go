@@ -107,7 +107,19 @@ func (o *op) identifier(raw, name string) error {
 		return err
 	}
 	// No lock stops the email codes of an identifier (record 0023). Thus the response
-	// is the same for a known and an unknown identifier.
+	// is the same for a known and an unknown identifier. The wait between the codes
+	// of an identifier also applies to the two.
+	identityID := ""
+	if ident != nil {
+		identityID = ident.ID
+	}
+	if minutes, err := o.codeSendWait(email, identityID); err != nil || minutes > 0 {
+		if minutes > 0 {
+			o.status = http.StatusBadRequest
+			o.fb.step = append(o.fb.step, msgCodeWait(minutes))
+		}
+		return err
+	}
 	o.d.Identifier = email
 	send := false
 	switch {

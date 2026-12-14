@@ -54,10 +54,17 @@ func ParseTrustedProxies(v string) ([]netip.Prefix, error) {
 // can only add addresses on the left. If all addresses are trusted proxies, it
 // returns the leftmost address. If the peer is not a trusted proxy, or if the list
 // is empty, it ignores X-Forwarded-For and returns the peer address.
-func ClientAddress(trusted []netip.Prefix) func(http.Handler) http.Handler {
+//
+// ignored, if it is not nil, runs for each request with X-Forwarded-For from a
+// loopback, private or link-local peer that is not a trusted proxy. Such a peer is
+// possibly a proxy that is not in the list.
+func ClientAddress(trusted []netip.Prefix, ignored func()) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ip := clientIP(r, trusted)
+			ip, ignoredHeader := clientIP(r, trusted)
+			if ignoredHeader && ignored != nil {
+				ignored()
+			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), clientIPKey{}, ip)))
 		})
 	}
@@ -69,24 +76,28 @@ func ClientIP(r *http.Request) string {
 	if ip, ok := r.Context().Value(clientIPKey{}).(string); ok {
 		return ip
 	}
-	return clientIP(r, nil)
+	ip, _ := clientIP(r, nil)
+	return ip
 }
 
-func clientIP(r *http.Request, trusted []netip.Prefix) string {
+// clientIP returns the client address. ignored is true if the request has
+// X-Forwarded-For from a loopback, private or link-local peer that is not trusted.
+func clientIP(r *http.Request, trusted []netip.Prefix) (ip string, ignored bool) {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
 	peer, err := netip.ParseAddr(host)
 	if err != nil {
-		return host
+		return host, false
 	}
 	peer = peer.Unmap().WithZone("")
 	if !isTrusted(peer, trusted) {
-		if peer.IsLoopback() || peer.IsPrivate() || peer.IsLinkLocalUnicast() {
+		if r.Header.Get("X-Forwarded-For") != "" && (peer.IsLoopback() || peer.IsPrivate() || peer.IsLinkLocalUnicast()) {
 			warnUntrustedForwarded(r)
+			return peer.String(), true
 		}
-		return peer.String()
+		return peer.String(), false
 	}
 	var parts []string
 	for _, v := range r.Header.Values("X-Forwarded-For") {
@@ -100,14 +111,14 @@ func clientIP(r *http.Request, trusted []netip.Prefix) string {
 	for i := len(parts) - 1; i >= 0; i-- {
 		a, ok := forwardedAddr(parts[i])
 		if !ok {
-			return last.String()
+			return last.String(), false
 		}
 		if !isTrusted(a, trusted) {
-			return a.String()
+			return a.String(), false
 		}
 		last = a
 	}
-	return last.String()
+	return last.String(), false
 }
 
 // forwardedAddr parses one entry of X-Forwarded-For: an address, or an address with
@@ -134,9 +145,6 @@ var untrustedForwarded sync.Once
 // set OATHID_TRUSTED_PROXIES gives the address of the proxy to all clients. The
 // warning has no address.
 func warnUntrustedForwarded(r *http.Request) {
-	if r.Header.Get("X-Forwarded-For") == "" {
-		return
-	}
 	untrustedForwarded.Do(func() {
 		slog.WarnContext(r.Context(), "OathID ignores X-Forwarded-For from a peer that is not in OATHID_TRUSTED_PROXIES. "+
 			"Behind a proxy, set OATHID_TRUSTED_PROXIES, else all clients have the address of the proxy.")

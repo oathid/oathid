@@ -85,6 +85,9 @@ func newHarnessTrusting(t *testing.T, trusted []netip.Prefix) *harness {
 		pol.IdentifierVelocity = pol.IPVelocity
 		pol.IPIdentifiers = pol.IPVelocity
 		pol.DelayMS = 0
+		// Many tests sign in one person more than 3 times: no wait between codes.
+		free := 1000
+		pol.CodeGuessing.FreeCodes = &free
 		return q.PutRiskPolicy(ctx, &store.RiskPolicy{TenantID: ten.ID, Policy: pol}, 0)
 	})
 	if err != nil {
@@ -100,7 +103,7 @@ func newHarnessTrusting(t *testing.T, trusted []netip.Prefix) *harness {
 	iss := &fakeIssuer{}
 	eng.SetCodeIssuer(iss)
 	r := chi.NewRouter()
-	r.Use(httpx.ClientAddress(trusted))
+	r.Use(httpx.ClientAddress(trusted, nil))
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			next.ServeHTTP(w, req.WithContext(tenant.WithTenant(req.Context(), ten)))
@@ -704,6 +707,101 @@ func TestCodeCheckAfterBlockStarts(t *testing.T) {
 	}
 	res = <-done
 	expectStatus(t, res, http.StatusTooManyRequests, "rate_limited")
+}
+
+// ageCode moves the time of the last code of the flow back by d, thus the resend
+// interval of the flow does not apply.
+func (h *harness) ageCode(flowID string, d time.Duration) {
+	h.t.Helper()
+	ctx := context.Background()
+	err := h.s.Tx(ctx, func(q *store.Q) error {
+		f, err := q.GetFlowForUpdate(ctx, h.ten.ID, flowID)
+		if err != nil {
+			return err
+		}
+		fd, err := decodeData(f)
+		if err != nil {
+			return err
+		}
+		at := fd.CodeSentAt.Add(-d)
+		fd.CodeSentAt = &at
+		if f.Data, err = json.Marshal(fd); err != nil {
+			return err
+		}
+		return q.UpdateFlow(ctx, f)
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// stepMessage returns the key and the context of the first step message.
+func stepMessage(t *testing.T, res result) (string, map[string]any) {
+	t.Helper()
+	st, _ := res.body["step"].(map[string]any)
+	msgs, _ := st["messages"].([]any)
+	if len(msgs) == 0 {
+		t.Fatalf("no step message: %s", res.raw)
+	}
+	m := msgs[0].(map[string]any)
+	ctx, _ := m["context"].(map[string]any)
+	return m["key"].(string), ctx
+}
+
+// TestCodeSendWait makes sure that the codes of one identifier have a wait after the
+// free codes, for a known and an unknown identifier alike: the 4th code waits 2
+// minutes, at the identifier step and at a resend, and OathID sends no email.
+func TestCodeSendWait(t *testing.T) {
+	h := newHarness(t)
+	h.withDefaultRisk()
+	h.createIdentity("known@example.com")
+	var traces [2][]string
+	for i, email := range []string{"known@example.com", "nobody@example.com"} {
+		b := h.browser()
+		b.ip = "198.51.10" + strconv.Itoa(i) + ".1"
+		var flowID string
+		for n := 1; n <= 3; n++ {
+			res := b.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
+			flowID = res.body["id"].(string)
+			expectStatus(t, b.submit(flowID, "identifier", map[string]any{"identifier": email, "method": "email_code"}), http.StatusOK, "")
+		}
+		emails := h.emailCount()
+		b4 := h.browser()
+		b4.ip = b.ip
+		res := b4.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
+		res = b4.submit(res.body["id"].(string), "identifier", map[string]any{"identifier": email, "method": "email_code"})
+		expectStatus(t, res, http.StatusBadRequest, "")
+		name, _ := stepOf(t, res)
+		key, mctx := stepMessage(t, res)
+		traces[i] = append(traces[i], fmt.Sprintf("%s %s %v", name, key, mctx["minutes"]))
+		// A resend in the flow of the 3rd code, after the resend interval of the flow.
+		h.ageCode(flowID, time.Minute)
+		res = b.submit(flowID, "code", map[string]any{"action": "resend"})
+		expectStatus(t, res, http.StatusBadRequest, "")
+		key, mctx = stepMessage(t, res)
+		traces[i] = append(traces[i], fmt.Sprintf("%s %v", key, mctx["minutes"]))
+		if h.emailCount() != emails {
+			t.Fatalf("%s: an email during the wait", email)
+		}
+	}
+	want := []string{"identifier error.code_wait 2", "error.resend_limit 2"}
+	if !slices.Equal(traces[0], want) || !slices.Equal(traces[1], want) {
+		t.Fatalf("known %v, unknown %v", traces[0], traces[1])
+	}
+	// One risk decision with code_send_velocity for each identifier.
+	evs, _, err := h.s.Q().ListAuditEvents(context.Background(), h.ten.ID, store.AuditFilter{Action: "risk.decision"}, store.Page{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, ev := range evs {
+		if slices.Contains(ev.CauseCodes, risk.CauseCodeSendVelocity) {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("code_send_velocity decisions %d, want 2", n)
+	}
 }
 
 func TestKnownIdentitySignIn(t *testing.T) {

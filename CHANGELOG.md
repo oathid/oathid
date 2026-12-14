@@ -18,6 +18,15 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
   only after the correct code. The previous address then gets a notice email. Each
   change writes the event `oathid.identity.updated` and the audit event
   `identity.updated`.
+- The risk policy section `code_guessing` has two optional fields: `free_codes`
+  (default 3) and `max_code_wait_seconds` (default 7200, 0 gives no wait). They set
+  the wait between the codes of one identifier (see "Security").
+- The metric `oathid_forwarded_header_ignored_total` (label `listener`) counts the
+  requests with `X-Forwarded-For` from a loopback, private or link-local peer that is
+  not in `OATHID_TRUSTED_PROXIES`. After such a request, `GET /health/ready` gives the
+  optional list `warnings` with `x_forwarded_for_ignored`.
+- The Flow API message `error.code_wait` (context `minutes`). The message
+  `error.resend_limit` can have the context `minutes`.
 
 ### Changed
 
@@ -83,6 +92,20 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
   a trusted peer, the client address is the rightmost address of the header that is
   not in the list. If the header comes from a loopback, private or link-local peer
   that is not in the list, OathID logs one warning.
+- Each identifier (an email address, known or unknown) gets 3 codes in 24 hours
+  without a wait. Before each more code, a wait applies after the previous code: 2,
+  4, 8, 16, 32 and 64 minutes, then 120 minutes. This applies to these codes:
+  - the code of a new flow, and each resend
+  - a code as a second factor
+  - the code of a change of the email address.
+
+  During the wait, the request gets `400` with the message
+  `error.code_wait` (or `error.resend_limit` for a resend) and OathID sends no email.
+  Passkeys stay possible. Thus one identifier gets at most 19 codes in 24 hours. With
+  5 tries for each code, a person can guess at most 95 times in 24 hours, from
+  1,000,000 possible codes. When an identifier gets more than the free number of
+  codes, the risk engine records the action `delay` with the new cause code
+  `code_send_velocity`.
 
 ## [0.4.0] - 2026-12-14
 

@@ -111,7 +111,7 @@ func TestClientIP(t *testing.T) {
 			r.Header.Set("X-Forwarded-For", xff)
 		}
 		var got string
-		ClientAddress(trusted)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = ClientIP(r) })).ServeHTTP(httptest.NewRecorder(), r)
+		ClientAddress(trusted, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = ClientIP(r) })).ServeHTTP(httptest.NewRecorder(), r)
 		return got
 	}
 	for _, c := range []struct {

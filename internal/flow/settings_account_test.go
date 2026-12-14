@@ -456,6 +456,33 @@ func TestSettingsEmailChangeGuessing(t *testing.T) {
 	signInEmail(t, h, other, "ada@example.com")
 }
 
+// TestSettingsEmailChangeCodeWait makes sure that the codes to a new address count
+// for that address: after the free codes, a change_email request waits.
+func TestSettingsEmailChangeCodeWait(t *testing.T) {
+	h := newHarness(t)
+	h.withDefaultRisk()
+	h.createIdentity("ada@example.com")
+	b := h.browser()
+	signInEmail(t, h, b, "ada@example.com")
+	for i := 0; i < 3; i++ {
+		flowID, _ := startSettings(t, b)
+		expectStatus(t, b.submit(flowID, "settings", map[string]any{"action": "change_email", "email": "target@example.com"}), http.StatusOK, "")
+	}
+	emails := h.emailCount()
+	flowID, _ := startSettings(t, b)
+	res := b.submit(flowID, "settings", map[string]any{"action": "change_email", "email": "target@example.com"})
+	expectStatus(t, res, http.StatusBadRequest, "")
+	if name, _ := stepOf(t, res); name != stepSettings {
+		t.Fatalf("step %s", name)
+	}
+	if key, mctx := stepMessage(t, res); key != "error.code_wait" || mctx["minutes"] != float64(2) {
+		t.Fatalf("message %s %v", key, mctx)
+	}
+	if h.emailCount() != emails {
+		t.Fatal("an email during the wait")
+	}
+}
+
 // TestSettingsEmailChangeVelocity makes sure that the velocity rules count a change of
 // the email address for the new address, also across flows.
 func TestSettingsEmailChangeVelocity(t *testing.T) {

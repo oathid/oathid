@@ -28,6 +28,7 @@ var (
 	riskActions = []string{"delay", "block"}
 	riskCauses  = []string{
 		"ip_velocity", "identifier_velocity", "ip_identifiers", "code_guessing", "identity_locked", "refresh_token_reuse", "authorization_code_reuse",
+		"code_send_velocity",
 	}
 	tokenGrants = []string{"authorization_code", "refresh_token", "client_credentials"}
 	outboxKinds = []string{store.OutboxWebhook, store.OutboxEmail, store.OutboxHook}
@@ -54,6 +55,10 @@ var (
 		Name: "oathid_outbox_delivered_total",
 		Help: "The number of delivered outbox entries, by kind.",
 	}, []string{"kind"})
+	forwardedIgnored = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "oathid_forwarded_header_ignored_total",
+		Help: "The number of requests with X-Forwarded-For from a loopback, private or link-local peer that is not in OATHID_TRUSTED_PROXIES, by listener.",
+	}, []string{"listener"})
 )
 
 func init() {
@@ -64,6 +69,9 @@ func init() {
 	}
 	for _, g := range tokenGrants {
 		tokensIssued.WithLabelValues(g)
+	}
+	for _, l := range []string{"public", "admin"} {
+		forwardedIgnored.WithLabelValues(l)
 	}
 	for _, k := range outboxKinds {
 		outboxFailures.WithLabelValues(k)
@@ -93,6 +101,11 @@ func RiskDecision(action string, causes []string) {
 		riskDecisions.WithLabelValues(action, c).Inc()
 	}
 }
+
+// ForwardedIgnored counts one request whose X-Forwarded-For OathID ignored, because
+// the peer is a loopback, private or link-local address that is not a trusted proxy.
+// listener is "public" or "admin".
+func ForwardedIgnored(listener string) { forwardedIgnored.WithLabelValues(listener).Inc() }
 
 // TokenIssued counts one successful token response of the grant type.
 func TokenIssued(grant string) { tokensIssued.WithLabelValues(grant).Inc() }
@@ -168,6 +181,9 @@ func (c *storeCollector) Collect(ch chan<- prometheus.Metric) {
 		slog.Warn("metrics: count the pending outbox entries", "err", err)
 		return
 	}
+	for _, l := range []string{"public", "admin"} {
+		forwardedIgnored.WithLabelValues(l)
+	}
 	for _, k := range outboxKinds {
 		ch <- prometheus.MustNewConstMetric(descPending, prometheus.GaugeValue, float64(counts[k]), k)
 	}
@@ -179,6 +195,9 @@ func (c *storeCollector) Collect(ch chan<- prometheus.Metric) {
 }
 
 func known(kind string) bool {
+	for _, l := range []string{"public", "admin"} {
+		forwardedIgnored.WithLabelValues(l)
+	}
 	for _, k := range outboxKinds {
 		if k == kind {
 			return true

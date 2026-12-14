@@ -361,6 +361,17 @@ func (o *op) startEmailChange(values map[string]json.RawMessage) error {
 		o.fb.step = append(o.fb.step, msgResendLimit)
 		return nil
 	}
+	if minutes, err := o.codeSendWait(email, o.d.IdentityID); err != nil || minutes > 0 {
+		if err != nil {
+			return err
+		}
+		if err := o.toSettings(nil); err != nil {
+			return err
+		}
+		o.status = http.StatusBadRequest
+		o.fb.step = append(o.fb.step, msgCodeWait(minutes))
+		return nil
+	}
 	o.d.EmailChange.Email = email
 	o.d.EmailChange.Sends++
 	o.d.Attempts, o.d.NoCode = 0, false
@@ -411,6 +422,13 @@ func (o *op) resendEmailChange() error {
 		o.status = http.StatusBadRequest
 		o.fb.step = append(o.fb.step, msgResendLimit)
 		return nil
+	}
+	if minutes, err := o.codeSendWait(o.d.EmailChange.Email, o.d.IdentityID); err != nil || minutes > 0 {
+		if minutes > 0 {
+			o.status = http.StatusBadRequest
+			o.fb.step = append(o.fb.step, msgResendWait(minutes))
+		}
+		return err
 	}
 	o.d.EmailChange.Sends++
 	o.dirty = true

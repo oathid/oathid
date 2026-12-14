@@ -1241,3 +1241,14 @@ components:
           type: object
           additionalProperties:
             type: string
+        warnings:
+          type: array
+          description: |
+            Optional. Problems of the configuration that do not change the status.
+            `x_forwarded_for_ignored`: the process got X-Forwarded-For from a loopback,
+            private or link-local peer that is not in `OATHID_TRUSTED_PROXIES`, and
+            ignored it. The metric `oathid_forwarded_header_ignored_total` counts these
+            requests.
+          items:
+            type: string
+          example: [x_forwarded_for_ignored]

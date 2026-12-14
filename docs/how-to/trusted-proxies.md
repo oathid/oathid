@@ -20,8 +20,13 @@ address.
   not an address stops the search, and the client address is the last trusted
   address on its right.
 - **The TCP peer is not in the list:** OathID ignores the header. If the peer has a
-  loopback, private or link-local address, OathID logs one warning. Such a peer is
-  possibly a proxy that is not in the list.
+  loopback, private or link-local address, such a peer is possibly a proxy that is
+  not in the list. Then OathID does these steps:
+  - It logs one warning.
+  - It counts the request in the metric `oathid_forwarded_header_ignored_total`, with
+    the label `listener` (`public` or `admin`).
+  - `GET /health/ready` gives `"warnings": ["x_forwarded_for_ignored"]`. The status
+    does not change.
 
 A proxy appends the address of its peer on the right of `X-Forwarded-For`. A client
 can add false addresses only on the left. Thus OathID gets the correct address when

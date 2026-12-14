@@ -529,7 +529,9 @@ func riskView(p *store.RiskPolicy, t *store.Tenant) riskOut {
 	if p.Version == 0 || updated.IsZero() {
 		updated = t.CreatedAt
 	}
-	return riskOut{RiskPolicyDoc: p.Policy, UpdatedAt: utc(updated)}
+	doc := p.Policy
+	doc.CodeGuessing = doc.CodeGuessing.WithDefaults()
+	return riskOut{RiskPolicyDoc: doc, UpdatedAt: utc(updated)}
 }
 
 func (a *API) getRiskPolicy(w http.ResponseWriter, r *http.Request) {
@@ -557,6 +559,18 @@ func minOne(e *fieldErrs, ptr string, v *int) int {
 		e.add(ptr, "out_of_range", "the minimum is 1")
 	}
 	return *v
+}
+
+// minZero returns an optional value that must be 0 or more. An absent value gives
+// def.
+func minZero(e *fieldErrs, ptr string, v *int, def int) *int {
+	if v == nil {
+		return &def
+	}
+	if *v < 0 {
+		e.add(ptr, "out_of_range", "the minimum is 0")
+	}
+	return v
 }
 
 func (ri *ruleIn) rule(e *fieldErrs, ptr string) store.VelocityRule {
@@ -587,8 +601,10 @@ func (a *API) putRiskPolicy(w http.ResponseWriter, r *http.Request) {
 		IdentifierVelocity *ruleIn `json:"identifier_velocity"`
 		IPIdentifiers      *ruleIn `json:"ip_identifiers"`
 		CodeGuessing       *struct {
-			MaxFailures *int `json:"max_failures"`
-			LockSeconds *int `json:"lock_seconds"`
+			MaxFailures        *int `json:"max_failures"`
+			LockSeconds        *int `json:"lock_seconds"`
+			FreeCodes          *int `json:"free_codes"`
+			MaxCodeWaitSeconds *int `json:"max_code_wait_seconds"`
 		} `json:"code_guessing"`
 		DelayMS *int `json:"delay_ms"`
 	}
@@ -607,6 +623,9 @@ func (a *API) putRiskPolicy(w http.ResponseWriter, r *http.Request) {
 	} else {
 		doc.CodeGuessing.MaxFailures = minOne(&e, "/code_guessing/max_failures", body.CodeGuessing.MaxFailures)
 		doc.CodeGuessing.LockSeconds = minOne(&e, "/code_guessing/lock_seconds", body.CodeGuessing.LockSeconds)
+		// Optional: an absent value is the default.
+		doc.CodeGuessing.FreeCodes = minZero(&e, "/code_guessing/free_codes", body.CodeGuessing.FreeCodes, store.DefaultFreeCodes)
+		doc.CodeGuessing.MaxCodeWaitSeconds = minZero(&e, "/code_guessing/max_code_wait_seconds", body.CodeGuessing.MaxCodeWaitSeconds, store.DefaultMaxCodeWaitSeconds)
 	}
 	switch {
 	case body.DelayMS == nil:

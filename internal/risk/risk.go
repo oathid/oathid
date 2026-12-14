@@ -28,6 +28,7 @@ const (
 	CauseIdentifierVelocity = "identifier_velocity"
 	CauseIPIdentifiers      = "ip_identifiers"
 	CauseCodeGuessing       = "code_guessing"
+	CauseCodeSendVelocity   = "code_send_velocity"
 	CauseIdentityLocked     = "identity_locked"
 	CauseRefreshReuse       = "refresh_token_reuse"
 	CauseTOTPGuessing       = "totp_guessing"
@@ -55,6 +56,16 @@ const (
 	sigCodeFailureNetwork = "code_failure_network"
 	sigCodeBlockIP        = "code_block_ip"
 	sigCodeBlockNetwork   = "code_block_network"
+	// sigCodeSent is a code that OathID issued for an identifier, and
+	// sigCodeSendNotice the risk decision when the identifier passed the free codes.
+	sigCodeSent       = "code_sent"
+	sigCodeSendNotice = "code_send_notice"
+)
+
+// The window of the code sends for an identifier, and the unit of the wait.
+const (
+	codeSendWindow = 24 * time.Hour
+	codeSendUnit   = time.Minute
 )
 
 // The numbers of the code_guessing rule that the policy does not give.
@@ -121,6 +132,9 @@ type Engine struct {
 
 // New makes a risk engine.
 func New(s *store.Store) *Engine { return &Engine{Store: s, now: time.Now} }
+
+// SetClock sets the clock of the engine. Tests use it.
+func (e *Engine) SetClock(now func() time.Time) { e.now = now }
 
 func rank(a string) int {
 	switch a {
@@ -434,6 +448,75 @@ func (e *Engine) codeRule(ctx context.Context, q *store.Q, t *store.Tenant) (sto
 	return rule, codeWindow(rule), nil
 }
 
+// CodeSend examines a request for a new code for an identifier (an email address),
+// known or unknown: the code of a new flow, a resend, a code as a second factor, or
+// the code of a change of the email address.
+//
+// The first free_codes codes in 24 hours have no wait. Before code number
+// free_codes + k (k >= 1), at least min(2^k minutes, max_code_wait_seconds) must
+// pass after the previous code. CodeSend returns the time that is left to wait, or
+// zero. With zero, it records the code: the caller must issue it.
+//
+// When the identifier gets more than the free number of codes, CodeSend records a
+// delay decision with the cause code code_send_velocity, one time in 24 hours. Call
+// it in a transaction: it locks the identifier until the transaction ends, thus
+// parallel requests count correctly.
+func (e *Engine) CodeSend(ctx context.Context, q *store.Q, t *store.Tenant, in Input) (time.Duration, error) {
+	key := in.Identifier
+	if key == "" {
+		return 0, nil
+	}
+	if err := q.LockKey(ctx, "code_send:"+t.ID+":"+key); err != nil {
+		return 0, err
+	}
+	now := e.now().UTC()
+	rule, _, err := e.codeRule(ctx, q, t)
+	if err != nil {
+		return 0, err
+	}
+	since := now.Add(-codeSendWindow)
+	n, err := q.CountRiskSignals(ctx, t.ID, sigCodeSent, key, since)
+	if err != nil {
+		return 0, err
+	}
+	if k := n + 1 - rule.Free(); k >= 1 {
+		if _, noticed, err := q.LatestRiskSignal(ctx, t.ID, sigCodeSendNotice, key, since); err != nil {
+			return 0, err
+		} else if !noticed {
+			if err := q.InsertRiskSignal(ctx, t.ID, sigCodeSendNotice, key, in.FlowID, now); err != nil {
+				return 0, err
+			}
+			in.Operation = OpFlowSubmit
+			if err := e.record(ctx, q, t.ID, in, Decision{Action: Delay, CauseCodes: []string{CauseCodeSendVelocity}}, nil); err != nil {
+				return 0, err
+			}
+		}
+		if wait := CodeSendWait(k, rule.MaxCodeWait()); wait > 0 {
+			last, ok, err := q.LatestRiskSignal(ctx, t.ID, sigCodeSent, key, since)
+			if err != nil {
+				return 0, err
+			}
+			if left := last.Add(wait).Sub(now); ok && left > 0 {
+				return left, nil
+			}
+		}
+	}
+	return 0, q.InsertRiskSignal(ctx, t.ID, sigCodeSent, key, in.FlowID, now)
+}
+
+// CodeSendWait returns the wait before code number free_codes + k: 2^k minutes, to
+// the maximum. A maximum of zero gives no wait.
+func CodeSendWait(k int, maxWait time.Duration) time.Duration {
+	if k < 1 || maxWait <= 0 {
+		return 0
+	}
+	wait := codeSendUnit
+	for i := 0; i < k && wait < maxWait; i++ {
+		wait *= 2
+	}
+	return min(wait, maxWait)
+}
+
 // failureKey is the key of the code failures of an identifier: the normalized
 // identifier. Thus a known and an unknown identifier get the same responses, and the
 // responses do not tell which accounts exist.
@@ -494,9 +577,10 @@ func (e *Engine) CodeFailure(ctx context.Context, q *store.Q, t *store.Tenant, i
 	return &until, nil
 }
 
-// Unlock removes the lock of an identity, the code failures of its identifiers and
-// the incorrect second-factor codes of the identity. Thus it also removes the delays
-// of its identifiers. It does not remove the block of a source.
+// Unlock removes the lock of an identity, the code failures and the code sends of
+// its identifiers and the incorrect second-factor codes of the identity. Thus it also
+// removes the delays and the code waits of its identifiers. It does not remove the
+// block of a source.
 // Call it in a transaction.
 func (e *Engine) Unlock(ctx context.Context, q *store.Q, tenantID, identityID string) error {
 	if err := q.UnlockIdentity(ctx, tenantID, identityID); err != nil {
@@ -507,8 +591,10 @@ func (e *Engine) Unlock(ctx context.Context, q *store.Q, tenantID, identityID st
 		return err
 	}
 	for _, id := range idents {
-		if err := q.DeleteRiskSignals(ctx, tenantID, sigCodeFailure, id.Value); err != nil {
-			return err
+		for _, kind := range []string{sigCodeFailure, sigCodeSent, sigCodeSendNotice} {
+			if err := q.DeleteRiskSignals(ctx, tenantID, kind, id.Value); err != nil {
+				return err
+			}
 		}
 	}
 	for _, kind := range factorSignals {

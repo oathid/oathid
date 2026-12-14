@@ -279,6 +279,15 @@ func (o *op) emailFactor() error {
 			o.fb.step = append(o.fb.step, msgResendLimit)
 			return nil
 		}
+	}
+	if minutes, err := o.codeSendWait(o.d.codeAddress(), o.d.IdentityID); err != nil || minutes > 0 {
+		if minutes > 0 {
+			o.status = http.StatusBadRequest
+			o.fb.step = append(o.fb.step, msgCodeWait(minutes))
+		}
+		return err
+	}
+	if o.d.CodeSentAt != nil {
 		o.d.Resends++
 	}
 	o.d.NoCode = false

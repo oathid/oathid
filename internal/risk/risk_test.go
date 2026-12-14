@@ -265,6 +265,170 @@ func TestBlockKeepsItsEnd(t *testing.T) {
 	}
 }
 
+// codeSend requests a new code for the identifier from the engine, at the time of the
+// clock.
+func codeSend(t *testing.T, s *store.Store, e *risk.Engine, tn *store.Tenant, identifier string) time.Duration {
+	t.Helper()
+	var wait time.Duration
+	err := s.Tx(context.Background(), func(q *store.Q) error {
+		var err error
+		wait, err = e.CodeSend(context.Background(), q, tn, risk.Input{Identifier: identifier, FlowID: "flw_x"})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wait
+}
+
+// TestCodeSendWaits gives the waits between the codes of one identifier, and the
+// bound of 19 codes in 24 hours with the default policy. A test clock moves the
+// time.
+func TestCodeSendWaits(t *testing.T) {
+	s, tn := setup(t)
+	ctx := context.Background()
+	e := risk.New(s)
+	start := time.Now().UTC().Truncate(time.Second)
+	now := start
+	e.SetClock(func() time.Time { return now })
+
+	// The first 3 codes have no wait. Then the waits are 2, 4, 8, 16, 32, 64 and
+	// 120 minutes.
+	for i := 0; i < 3; i++ {
+		if w := codeSend(t, s, e, tn, "ada@example.com"); w != 0 {
+			t.Fatalf("free code %d: wait %v", i+1, w)
+		}
+	}
+	for _, minutes := range []int{2, 4, 8, 16, 32, 64, 120, 120} {
+		w := codeSend(t, s, e, tn, "ada@example.com")
+		if w != time.Duration(minutes)*time.Minute {
+			t.Fatalf("wait %v, want %d minutes", w, minutes)
+		}
+		now = now.Add(w - time.Second)
+		if w := codeSend(t, s, e, tn, "ada@example.com"); w != time.Second {
+			t.Fatalf("one second before the end of the wait: %v", w)
+		}
+		now = now.Add(time.Second)
+		if w := codeSend(t, s, e, tn, "ada@example.com"); w != 0 {
+			t.Fatalf("at the end of the wait: %v", w)
+		}
+	}
+
+	// The bound: an identifier that requests a code as soon as possible gets at most
+	// 19 codes in each window of 24 hours (3 free, then 2, 4, 8, 16, 32 and 64
+	// minutes, then each 120 minutes). 19 codes x 5 tries = 95 guesses.
+	now = start.Add(48 * time.Hour)
+	var sent []time.Time
+	for end := now.Add(48 * time.Hour); now.Before(end); {
+		if w := codeSend(t, s, e, tn, "bound@example.com"); w > 0 {
+			now = now.Add(w)
+			continue
+		}
+		sent = append(sent, now)
+	}
+	most := 0
+	for i := range sent {
+		n := 0
+		for _, at := range sent[i:] {
+			if at.Sub(sent[i]) < 24*time.Hour {
+				n++
+			}
+		}
+		most = max(most, n)
+	}
+	if most != 19 {
+		t.Fatalf("most codes in 24 hours: %d, want 19", most)
+	}
+
+	// One decision with the cause code code_send_velocity for each identifier in 24
+	// hours: when it gets more than the free number of codes.
+	evs, _, err := s.Q().ListAuditEvents(ctx, tn.ID, store.AuditFilter{Action: "risk.decision"}, store.Page{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, ev := range evs {
+		var det struct{ Action string }
+		if err := json.Unmarshal(ev.Details, &det); err != nil {
+			t.Fatal(err)
+		}
+		if slices.Equal(ev.CauseCodes, []string{risk.CauseCodeSendVelocity}) {
+			if det.Action != risk.Delay {
+				t.Fatalf("decision %s", ev.Details)
+			}
+			n++
+		}
+	}
+	// ada: 1. bound: 1 in each 24 hours of the 48 hours.
+	if n != 3 {
+		t.Fatalf("code_send_velocity decisions %d, want 3", n)
+	}
+}
+
+// TestCodeSendPolicy makes sure that free_codes and max_code_wait_seconds change the
+// waits, and that the unlock removes them.
+func TestCodeSendPolicy(t *testing.T) {
+	s, tn := setup(t)
+	ctx := context.Background()
+	e := risk.New(s)
+	now := time.Now().UTC().Truncate(time.Second)
+	e.SetClock(func() time.Time { return now })
+	set := func(free, wait int) {
+		t.Helper()
+		pol, err := s.Q().GetRiskPolicy(ctx, tn.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pol.Policy.CodeGuessing.FreeCodes, pol.Policy.CodeGuessing.MaxCodeWaitSeconds = &free, &wait
+		if err := s.Q().PutRiskPolicy(ctx, pol, pol.Version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(1, 300)
+	if w := codeSend(t, s, e, tn, "ada@example.com"); w != 0 {
+		t.Fatalf("free code: %v", w)
+	}
+	if w := codeSend(t, s, e, tn, "ada@example.com"); w != 2*time.Minute {
+		t.Fatalf("second code: %v", w)
+	}
+	set(0, 0)
+	for i := 0; i < 5; i++ {
+		if w := codeSend(t, s, e, tn, "ada@example.com"); w != 0 {
+			t.Fatalf("no wait: %v", w)
+		}
+	}
+	set(1, 300)
+	var ident *store.Identity
+	if err := s.Tx(ctx, func(q *store.Q) error {
+		var err error
+		ident, err = identity.Create(ctx, q, tn.ID, identity.CreateParams{Traits: []byte(`{"email":"ada@example.com"}`)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if w := codeSend(t, s, e, tn, "ada@example.com"); w != 5*time.Minute {
+		t.Fatalf("capped wait: %v", w)
+	}
+	if err := s.Tx(ctx, func(q *store.Q) error { return e.Unlock(ctx, q, tn.ID, ident.ID) }); err != nil {
+		t.Fatal(err)
+	}
+	if w := codeSend(t, s, e, tn, "ada@example.com"); w != 0 {
+		t.Fatalf("after the unlock: %v", w)
+	}
+}
+
+// TestCodeSendWaitValues gives the wait for code number free_codes + k.
+func TestCodeSendWaitValues(t *testing.T) {
+	for k, want := range map[int]time.Duration{0: 0, 1: 2 * time.Minute, 2: 4 * time.Minute, 6: 64 * time.Minute, 7: 120 * time.Minute, 100: 120 * time.Minute} {
+		if got := risk.CodeSendWait(k, 2*time.Hour); got != want {
+			t.Errorf("k %d: %v, want %v", k, got, want)
+		}
+	}
+	if got := risk.CodeSendWait(5, 0); got != 0 {
+		t.Errorf("no maximum: %v", got)
+	}
+}
+
 // TestCodeDelay gives the delays for the incorrect codes of one identifier.
 func TestCodeDelay(t *testing.T) {
 	base := 1500 * time.Millisecond
