@@ -31,9 +31,11 @@ import (
 )
 
 // FlowStarter starts a sign_in flow for the authorize endpoint. The flow module
-// implements it.
+// implements it. StartConsentFlow starts the flow at the consent step, for a person
+// with a session.
 type FlowStarter interface {
-	StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, returnTo string) (string, error)
+	StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, returnTo string, consent *flow.ConsentRequest) (string, error)
+	StartConsentFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, s *store.Session, returnTo string, consent flow.ConsentRequest) (string, error)
 }
 
 // Deps are the dependencies of the provider.

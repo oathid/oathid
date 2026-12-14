@@ -121,17 +121,6 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	case !c.HasGrant(string(oidc.GrantTypeCode)):
 		fail(oidc.ErrUnauthorizedClient().WithDescription("the client cannot use the authorization code grant"))
 		return
-	case !c.FirstParty:
-		// Release 0.1 has no consent screen. Thus OathID gives a code only to a
-		// first-party client, never to a client without the consent of the person.
-		redirectWith(w, r, req.RedirectURI, url.Values{
-			"error":             {string(oidc.UnauthorizedClient)},
-			"error_description": {httpx.ErrConsentNotSupported.Title},
-			"error_uri":         {httpx.ProblemBase + httpx.ErrConsentNotSupported.Name},
-			"state":             {req.State},
-			"iss":               {t.Issuer},
-		})
-		return
 	case req.ResponseType != oidc.ResponseTypeCode:
 		fail(&oidc.Error{ErrorType: "unsupported_response_type", Description: "only response_type code is supported"})
 		return
@@ -182,6 +171,36 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// The browser comes back to this URL after the flow, with the new session.
+	// Without prompt and max_age, the new session gets the code.
+	back := r.URL.Query()
+	back.Del("prompt")
+	back.Del("max_age")
+	returnTo := endpoint(t, pathAuthorize) + "?" + back.Encode()
+	// A client without the first-party flag gets a code only after the consent of
+	// the person (record 0005).
+	consent := consentRequest(c, req, scopes)
+	if sess != nil && consent != nil {
+		covered, err := p.d.Store.Q().ConsentCovers(ctx, t.ID, sess.IdentityID, c, scopes)
+		if err != nil {
+			slog.ErrorContext(ctx, "authorize: read the consent", "err", err, "trace_id", httpx.TraceID(ctx))
+			fail(oidc.ErrServerError())
+			return
+		}
+		if !covered || consent.Force {
+			if promptNone {
+				fail(&oidc.Error{ErrorType: "consent_required", Description: "the person did not give consent to the client"})
+				return
+			}
+			if p.d.Flows == nil {
+				fail(oidc.ErrServerError())
+				return
+			}
+			flowID, err := p.d.Flows.StartConsentFlow(w, r, t, c, sess, returnTo, *consent)
+			toFlow(w, r, t, flowID, err, fail)
+			return
+		}
+	}
 	if sess != nil {
 		code, err := p.issueCode(ctx, p.d.Store.Q(), t, c, sess, codeParams{
 			RedirectURI: req.RedirectURI, Scopes: scopes, State: req.State, Nonce: req.Nonce,
@@ -203,20 +222,21 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		fail(oidc.ErrServerError())
 		return
 	}
-	// The browser comes back to this URL after the flow, with the new session.
-	// Without prompt and max_age, the new session gets the code.
-	back := r.URL.Query()
-	back.Del("prompt")
-	back.Del("max_age")
-	returnTo := endpoint(t, pathAuthorize) + "?" + back.Encode()
-	flowID, err := p.d.Flows.StartAuthorizeFlow(w, r, t, c, returnTo)
+	flowID, err := p.d.Flows.StartAuthorizeFlow(w, r, t, c, returnTo, consent)
+	toFlow(w, r, t, flowID, err, fail)
+}
+
+// toFlow sends the browser to the sign-in page of the UI with the flow flowID. If err
+// is not nil, the flow did not start, and the client gets the error at its redirect
+// URI.
+func toFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, flowID string, err error, fail func(*oidc.Error)) {
 	if err != nil {
 		var he *httpx.Error
 		if errors.As(err, &he) && he.Code.Status < 500 {
 			fail(oidc.ErrAccessDenied().WithDescription("%s", he.Code.Title))
 			return
 		}
-		slog.ErrorContext(ctx, "authorize: start the flow", "err", err, "trace_id", httpx.TraceID(ctx))
+		slog.ErrorContext(r.Context(), "authorize: start the flow", "err", err, "trace_id", httpx.TraceID(r.Context()))
 		fail(oidc.ErrServerError())
 		return
 	}

@@ -24,17 +24,22 @@ func init() {
 type settingsView struct {
 	creds []*store.Credential
 	// account is the data of the profile and email groups.
-	account *accountView
+	account  *accountView
+	consents []*store.Consent
 }
 
-// viewSettings reads the credentials of the identity and the data of the profile
-// and email groups.
+// viewSettings reads the credentials and the consents of the identity, and the data
+// of the profile and email groups.
 func viewSettings(v *viewCtx) error {
 	creds, err := v.e.d.Store.Q().ListCredentials(v.ctx, v.t.ID, v.d.IdentityID)
 	if err != nil {
 		return err
 	}
-	v.d.settings = &settingsView{creds: creds}
+	consents, err := v.e.d.Store.Q().ListConsents(v.ctx, v.t.ID, v.d.IdentityID)
+	if err != nil {
+		return err
+	}
+	v.d.settings = &settingsView{creds: creds, consents: consents}
 	return viewAccount(v)
 }
 
@@ -68,12 +73,13 @@ func credentialNodes(c *store.Credential, group string) []node {
 }
 
 // buildSettings adds the nodes of the settings step: the groups profile, email,
-// passkey, security_key, totp and recovery_codes, and the done button.
+// passkey, security_key, totp, recovery_codes and consent, and the done button.
 func buildSettings(f *store.Flow, d *flowData, s *step) {
 	buildAccountGroups(d, s)
 	var creds []*store.Credential
+	var consents []*store.Consent
 	if d.settings != nil {
-		creds = d.settings.creds
+		creds, consents = d.settings.creds, d.settings.consents
 	}
 	group := func(typ string) {
 		for _, c := range creds {
@@ -119,12 +125,16 @@ func buildSettings(f *store.Flow, d *flowData, s *step) {
 		s.Nodes = append(s.Nodes,
 			node{Type: "text", Name: "recovery_codes_left", Group: "recovery_codes", Text: recoveryCodesLeftText(left)}, b)
 	}
+	s.Nodes = append(s.Nodes, consentNodes(consents)...)
 	s.Nodes = append(s.Nodes, buttonNode("action", "done", lblDone))
 }
 
-// handleSettings processes a submit at the settings step. Each change of a
-// credential needs a recent authentication.
+// handleSettings processes a submit at the settings step. A recent authentication is
+// necessary for each change of a credential, but not for a revocation of a consent.
 func handleSettings(o *op, values map[string]json.RawMessage) error {
+	if _, found := values["revoke_consent"]; found {
+		return o.revokeConsent(values)
+	}
 	if raw, found := values["action"]; found {
 		var a string
 		if err := json.Unmarshal(raw, &a); err != nil {

@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-jose/go-jose/v4"
@@ -41,6 +43,7 @@ type clientDoc struct {
 	JWKS                    json.RawMessage `json:"jwks"`
 	IDTokenAlg              string          `json:"id_token_signed_response_alg"`
 	ThemeID                 *string         `json:"theme_id"`
+	ConsentPolicyVersion    string          `json:"consent_policy_version"`
 }
 
 func clientDocOf(c *store.Client) clientDoc {
@@ -48,7 +51,7 @@ func clientDocOf(c *store.Client) clientDoc {
 		Name: c.Name, FirstParty: c.FirstParty, RedirectURIs: nz(c.RedirectURIs),
 		PostLogoutRedirectURIs: nz(c.PostLogoutRedirectURIs), AllowedOrigins: nz(c.AllowedOrigins),
 		GrantTypes: nz(c.GrantTypes), Scopes: nz(c.Scopes), TokenEndpointAuthMethod: c.TokenEndpointAuthMethod,
-		JWKS: c.JWKS, IDTokenAlg: c.IDTokenAlg, ThemeID: c.ThemeID,
+		JWKS: c.JWKS, IDTokenAlg: c.IDTokenAlg, ThemeID: c.ThemeID, ConsentPolicyVersion: c.ConsentPolicyVersion,
 	}
 }
 
@@ -103,12 +106,14 @@ func (d *clientDoc) validate(ctx context.Context, q *store.Q, tenantID string, c
 		}
 		seen[g] = true
 	}
-	// Release 0.1 has no consent screen: the authorize endpoint gives codes only to
-	// first-party clients. Thus a client with the authorization_code grant must be
-	// first-party.
-	if seen["authorization_code"] && !d.FirstParty {
-		e.add("/first_party", httpx.ErrConsentNotSupported.Name,
-			"release 0.1 has no consent screen: a client with the grant authorization_code must have first_party true")
+	// A client without the first-party flag gets the codes and the tokens of a
+	// person only after the consent of the person. After a new version of the policy
+	// text, the consent step occurs again.
+	d.ConsentPolicyVersion = strings.TrimSpace(d.ConsentPolicyVersion)
+	if d.ConsentPolicyVersion == "" {
+		d.ConsentPolicyVersion = store.DefaultConsentPolicyVersion
+	} else if utf8.RuneCountInString(d.ConsentPolicyVersion) > 64 || strings.ContainsFunc(d.ConsentPolicyVersion, unicode.IsControl) {
+		e.add("/consent_policy_version", "invalid", "the version is a text of 1 to 64 characters without control characters")
 	}
 	for i, s := range d.Scopes {
 		if s == "" || len(s) > 200 || strings.ContainsAny(s, " \t\r\n\"\\") {
@@ -157,6 +162,7 @@ func (d *clientDoc) apply(c *store.Client) {
 	c.RedirectURIs, c.PostLogoutRedirectURIs, c.AllowedOrigins = nz(d.RedirectURIs), nz(d.PostLogoutRedirectURIs), nz(d.AllowedOrigins)
 	c.GrantTypes, c.Scopes = nz(d.GrantTypes), nz(d.Scopes)
 	c.TokenEndpointAuthMethod, c.JWKS, c.IDTokenAlg, c.ThemeID = d.TokenEndpointAuthMethod, d.JWKS, d.IDTokenAlg, d.ThemeID
+	c.ConsentPolicyVersion = d.ConsentPolicyVersion
 	if c.TokenEndpointAuthMethod != "client_secret_basic" {
 		// A secret stops when the client does not use it.
 		c.SecretHash = nil
@@ -177,6 +183,7 @@ type clientOut struct {
 	JWKS                    json.RawMessage `json:"jwks"`
 	IDTokenAlg              string          `json:"id_token_signed_response_alg"`
 	ThemeID                 *string         `json:"theme_id"`
+	ConsentPolicyVersion    string          `json:"consent_policy_version"`
 	CreatedAt               time.Time       `json:"created_at"`
 	UpdatedAt               time.Time       `json:"updated_at"`
 	ClientSecret            string          `json:"client_secret,omitempty"`
@@ -195,7 +202,8 @@ func clientView(c *store.Client) clientOut {
 		ID: c.ID, Name: c.Name, Type: typ, FirstParty: c.FirstParty, RedirectURIs: nz(c.RedirectURIs),
 		PostLogoutRedirectURIs: nz(c.PostLogoutRedirectURIs), AllowedOrigins: nz(c.AllowedOrigins),
 		GrantTypes: nz(c.GrantTypes), Scopes: nz(c.Scopes), TokenEndpointAuthMethod: c.TokenEndpointAuthMethod,
-		JWKS: jwks, IDTokenAlg: c.IDTokenAlg, ThemeID: c.ThemeID, CreatedAt: utc(c.CreatedAt), UpdatedAt: utc(c.UpdatedAt),
+		JWKS: jwks, IDTokenAlg: c.IDTokenAlg, ThemeID: c.ThemeID, ConsentPolicyVersion: c.ConsentPolicyVersion,
+		CreatedAt: utc(c.CreatedAt), UpdatedAt: utc(c.UpdatedAt),
 	}
 }
 
@@ -318,14 +326,15 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		c = cur
-		version := cur.Version
+		version, wasFirstParty := cur.Version, cur.FirstParty
 		d.apply(c)
 		if err := q.UpdateClient(ctx, c, version); err != nil {
 			return err
 		}
-		// A client that loses the right to get the tokens of a person also loses its
-		// refresh tokens.
-		if !c.FirstParty || !c.HasGrant("refresh_token") {
+		// A client that loses the refresh_token grant also loses its refresh tokens.
+		// A client that loses the first-party flag loses its refresh tokens, because
+		// it got them without the consent step.
+		if (wasFirstParty && !c.FirstParty) || !c.HasGrant("refresh_token") {
 			if err := q.RevokeClientTokens(ctx, tid, c.ID, time.Now().UTC()); err != nil {
 				return err
 			}

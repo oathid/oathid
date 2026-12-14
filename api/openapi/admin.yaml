@@ -1503,9 +1503,11 @@ components:
           type: boolean
           default: false
           description: |
-            Only a first-party client can start native flows. Release 0.1 has no
-            consent screen: the authorize endpoint gives codes to each client of the
-            tenant without a consent step.
+            Only a first-party client can start native flows and use the session
+            endpoints with an access token. A client without this flag gets the codes
+            and the tokens of a person only after the consent of the person: the
+            sign-in flow then has the step `consent`. The person can revoke the
+            consent in the `settings` flow.
         redirect_uris:
           type: array
           items:
@@ -1548,6 +1550,19 @@ components:
             uses an RSA key. ES256 uses an EC key on the curve P-256.
         theme_id:
           type: [string, 'null']
+        consent_policy_version:
+          type: string
+          maxLength: 64
+          default: '1'
+          description: |
+            The version of the consent policy text of the client. A consent of a person
+            applies to one version. After a change of the version, the next
+            authorization request of the client shows the consent step again. The
+            tokens of the previous consent stay valid until the person accepts the new
+            version. Then a token is valid only if the new consent contains its
+            scopes. A refresh can ask for fewer scopes. An empty value or `null` in a
+            merge patch sets the default.
+          example: '2026-12'
     ClientCreate:
       allOf:
         - $ref: '#/components/schemas/ClientFields'
