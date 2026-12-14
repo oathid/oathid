@@ -419,8 +419,12 @@ func TestRegistrationWithEmailCode(t *testing.T) {
 	}
 	expectStatus(t, other.do("GET", "/v1/session", nil, nil), http.StatusUnauthorized, "unauthenticated")
 
-	// Sign out.
-	expectStatus(t, b.do("DELETE", "/v1/session", nil, nil), http.StatusNoContent, "")
+	// Sign out, with the CSRF token of the session.
+	csrf, _ := sres.body["csrf_token"].(string)
+	if csrf == "" {
+		t.Fatalf("no csrf_token: %s", sres.raw)
+	}
+	expectStatus(t, b.do("DELETE", "/v1/session", nil, map[string]string{csrfHeader: csrf}), http.StatusNoContent, "")
 	expectStatus(t, b.do("GET", "/v1/session", nil, nil), http.StatusUnauthorized, "unauthenticated")
 }
 

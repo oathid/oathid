@@ -104,19 +104,14 @@ func (e *Engine) currentSession(r *http.Request, t *store.Tenant) (*store.Sessio
 
 // checkCSRF protects the state-changing session requests of a browser against CSRF.
 // A request with the session cookie must send the header X-OathID-CSRF with the CSRF
-// token of the session (GET /v1/session gives it). A missing header gives 403
-// csrf_invalid only if required is true. An incorrect value always gives 403
-// csrf_invalid. A request with an Authorization header (a bearer token) skips the
-// check: it does not use the cookie.
-func checkCSRF(r *http.Request, t *store.Tenant, required bool) error {
+// token of the session (GET /v1/session gives it). A missing header or an incorrect
+// value gives 403 csrf_invalid. A request with an Authorization header (a bearer
+// token) skips the check: it does not use the cookie.
+func checkCSRF(r *http.Request, t *store.Tenant) error {
 	if r.Header.Get("Authorization") != "" {
 		return nil
 	}
-	got := r.Header.Get(csrfHeader)
-	if got == "" && !required {
-		return nil
-	}
-	if !session.CheckCSRF(session.CookieToken(r, t), got) {
+	if !session.CheckCSRF(session.CookieToken(r, t), r.Header.Get(csrfHeader)) {
 		return httpx.E(httpx.ErrCSRFInvalid, "")
 	}
 	return nil
@@ -188,10 +183,7 @@ func (e *Engine) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, err)
 		return
 	}
-	// The released UIs of 0.1 do not send the CSRF header yet. Thus this endpoint
-	// accepts a request without it, but refuses an incorrect value. A later breaking
-	// change sets required to true.
-	if err := checkCSRF(r, t, false); err != nil {
+	if err := checkCSRF(r, t); err != nil {
 		httpx.WriteProblem(w, r, err)
 		return
 	}
