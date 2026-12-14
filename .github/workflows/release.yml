@@ -145,13 +145,36 @@ jobs:
             echo "Next version: $version"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      # Own cache key (go.sum and .goreleaser.yaml): the compiled dependencies
+      # of the four GoReleaser targets. Only this job uses this key, and it
+      # runs only on main. A cache that a pull request run writes stays in the
+      # scope of that pull request, thus this job cannot restore it. The Go
+      # build cache is content-addressed: it cannot change the binaries.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.version.outputs.version != ''
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            .goreleaser.yaml
+      # The release binary of Cosign, examined with its SHA-256. A build from
+      # the source (go install) takes approximately 2 minutes.
       - name: Install Cosign
         if: steps.version.outputs.version != '' && steps.sign.outputs.signed == 'true'
-        run: go install github.com/sigstore/cosign/v2/cmd/cosign@v2.6.6
+        env:
+          COSIGN_VERSION: v2.6.6
+          # SHA-256 of cosign-linux-amd64 v2.6.6, from cosign_checksums.txt of
+          # the Cosign release.
+          COSIGN_SHA256: 5fa3aa8eb78b8bdb29f129ee080a7581b411fa2240e270174f8b0ce18ef78905
+        run: |
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          curl -fsSL --retry 3 -o "$bin/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/$COSIGN_VERSION/cosign-linux-amd64"
+          echo "$COSIGN_SHA256  $bin/cosign" | sha256sum --check --strict
+          chmod +x "$bin/cosign"
+          echo "$bin" >> "$GITHUB_PATH"
+          "$bin/cosign" version
       # Before the tag: the password must open the private key, and the file
       # deploy/cosign.pub (if it exists) must be the public key of the private
       # key.
