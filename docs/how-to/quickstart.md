@@ -41,16 +41,17 @@ step 2.
 docker compose -f deploy/compose.yaml up --build
 ```
 
-This command builds the server image from `oathid` and the images of the UIs and the
-sample app from `sdk-node`. Then it starts these services:
+This command builds the server image from `oathid`. It builds the two UI images and the
+image of the sample app from `sdk-node`. Then it starts these services:
 
 | Service | Function | URL |
 |---|---|---|
 | `postgres` | PostgreSQL 17, the only stateful dependency | Not published |
 | `mailpit` | Gets the email that OathID sends | <http://localhost:8025> |
 | `migrate` | Applies the database migrations, and then stops | Not published |
-| `oathid` | The server, with the development data | Through the proxy |
-| `proxy` | Caddy: the account app, the admin app and the API paths | <http://localhost:8000> and <http://localhost:8001> |
+| `oathid` | The server, with the development data | Through `account-ui` and `admin-ui` |
+| `account-ui` | Caddy: the account app and the API paths `/v1`, `/oauth2`, `/.well-known` and `/health` | <http://localhost:8000> |
+| `admin-ui` | Caddy: the admin app and the Admin API `/admin/v1` | <http://localhost:8001> |
 | `sample` | The sample web app | <http://localhost:3001> |
 
 You can use the stack when the log shows that the `sample` service is healthy. To start
@@ -61,6 +62,12 @@ The flag `--seed-dev` of `oathid serve` adds these items:
 - The tenant `dev`, with the issuer `http://localhost:8000`
 - The public client `cli_sample`, with the redirect URI `http://localhost:3001/callback`
 - The WebAuthn relying party ID `localhost`
+
+In production, the two UI images go on different networks. Put
+`ghcr.io/oathid/account-ui` on the public edge. Put `ghcr.io/oathid/admin-ui` only on the
+private network, because it sends requests to the admin listener. The variables
+`OATHID_PUBLIC_UPSTREAM` and `OATHID_ADMIN_UPSTREAM` give the addresses of the two
+listeners of `oathid`.
 
 ## 3. Sign in with an email code
 

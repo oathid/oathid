@@ -9,6 +9,12 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+### Changed
+
+- The Compose stack runs the two UI images of `oathid/sdk-node` in place of the service
+  `proxy`. `account-ui` on port 8000 has the account app and the public API paths.
+  `admin-ui` on port 8001 has the admin app and the Admin API.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added

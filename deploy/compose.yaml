@@ -1,8 +1,9 @@
 # Development stack of OathID. This stack is for a local computer only. It
 # uses public development secrets. Do not use it in production.
 #
-# The stack builds the server from this repository, and the UIs and the
-# sample app from the repository oathid/sdk-node (record 0016). Clone the two
+# The stack builds the server from this repository. It builds the two UI
+# images (account-ui and admin-ui) and the sample app from the repository
+# oathid/sdk-node (record 0016). Clone the two
 # repositories side by side:
 #
 #   work/oathid     this repository
@@ -21,8 +22,8 @@
 #     docker compose -f deploy/compose.yaml --profile observability up --build
 #
 # URLs:
-#   http://localhost:8000  public site: Flow API, OAuth and OIDC, account app
-#   http://localhost:8001  admin app and Admin API
+#   http://localhost:8000  account-ui: Flow API, OAuth and OIDC, account app
+#   http://localhost:8001  admin-ui: admin app and Admin API
 #   http://localhost:3001  sample app
 #   http://localhost:8025  Mailpit, the mailbox for email codes
 
@@ -113,13 +114,34 @@ services:
         condition: service_started
     restart: unless-stopped
 
-  proxy:
+  # The account app and the API paths, as on the public edge. The image is
+  # ghcr.io/oathid/account-ui, built here from the sdk-node repository.
+  account-ui:
     build:
       context: ${OATHID_SDK_NODE_DIR:-../../sdk-node}
       dockerfile: deploy/ui.Dockerfile
-    image: oathid-proxy:dev
+      target: account-ui
+    image: oathid-account-ui:dev
+    environment:
+      OATHID_PUBLIC_UPSTREAM: oathid:8080
     ports:
       - "127.0.0.1:8000:8000"
+    depends_on:
+      oathid:
+        condition: service_started
+    restart: unless-stopped
+
+  # The admin app and the Admin API. In production, run this image
+  # (ghcr.io/oathid/admin-ui) only on the private network.
+  admin-ui:
+    build:
+      context: ${OATHID_SDK_NODE_DIR:-../../sdk-node}
+      dockerfile: deploy/ui.Dockerfile
+      target: admin-ui
+    image: oathid-admin-ui:dev
+    environment:
+      OATHID_ADMIN_UPSTREAM: oathid:8081
+    ports:
       - "127.0.0.1:8001:8001"
     depends_on:
       oathid:
@@ -137,7 +159,7 @@ services:
     ports:
       - "127.0.0.1:3001:3001"
     depends_on:
-      proxy:
+      account-ui:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3001/config.json"]

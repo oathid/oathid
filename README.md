@@ -8,6 +8,19 @@ sign-in UI, or uses the white-labelled first-party UI from
 This repository holds the Go server, its OpenAPI documents and the files that build,
 test and deploy it.
 
+## Listeners and images
+
+The server has two listeners. The public listener (`:8080`) serves the Flow API, OAuth
+2.1 and OpenID Connect. The admin listener (`:8081`) serves the Admin API and the
+metrics. Publish only the public listener on the public edge.
+
+The first-party UI comes as two images from `oathid/sdk-node`:
+
+| Image | Network | Sends requests to |
+|---|---|---|
+| `ghcr.io/oathid/account-ui` | Public edge | The public listener |
+| `ghcr.io/oathid/admin-ui` | Private network only | The admin listener |
+
 ## Start
 
 Follow the [quickstart](docs/how-to/quickstart.md). It starts the server, the UIs and a
