@@ -2010,11 +2010,13 @@ components:
             free_codes:
               type: integer
               minimum: 0
+              maximum: 1000000
               default: 3
               description: Optional. The codes for one identifier in 24 hours without a wait.
             max_code_wait_seconds:
               type: integer
               minimum: 0
+              maximum: 86400
               default: 7200
               description: Optional. The maximum wait before a new code for one identifier. 0 gives no wait.
         delay_ms:

@@ -181,9 +181,6 @@ func (c *storeCollector) Collect(ch chan<- prometheus.Metric) {
 		slog.Warn("metrics: count the pending outbox entries", "err", err)
 		return
 	}
-	for _, l := range []string{"public", "admin"} {
-		forwardedIgnored.WithLabelValues(l)
-	}
 	for _, k := range outboxKinds {
 		ch <- prometheus.MustNewConstMetric(descPending, prometheus.GaugeValue, float64(counts[k]), k)
 	}
@@ -195,9 +192,6 @@ func (c *storeCollector) Collect(ch chan<- prometheus.Metric) {
 }
 
 func known(kind string) bool {
-	for _, l := range []string{"public", "admin"} {
-		forwardedIgnored.WithLabelValues(l)
-	}
 	for _, k := range outboxKinds {
 		if k == kind {
 			return true

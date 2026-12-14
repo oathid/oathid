@@ -712,6 +712,11 @@ func TestConfiguration(t *testing.T) {
 	if r.header.Get("ETag") != `"v0"` || r.m(t)["delay_ms"].(float64) != 1500 {
 		t.Fatalf("risk policy %s %v", r.body, r.header)
 	}
+	// The optional fields of code_guessing show their defaults.
+	if cg := r.m(t)["code_guessing"].(map[string]any); cg["max_failures"] != float64(10) || cg["free_codes"] != float64(3) ||
+		cg["max_code_wait_seconds"] != float64(7200) {
+		t.Fatalf("code_guessing %v", cg)
+	}
 	policy := map[string]any{
 		"ip_velocity":         map[string]any{"window_seconds": 1, "delay_threshold": 1000000, "block_threshold": 1000000},
 		"identifier_velocity": map[string]any{"window_seconds": 1, "delay_threshold": 1000000, "block_threshold": 1000000},
@@ -736,6 +741,21 @@ func TestConfiguration(t *testing.T) {
 		if !strings.Contains(string(r.body), `"`+ptr+`"`) {
 			t.Fatalf("no error for %s: %s", ptr, r.body)
 		}
+	}
+	// free_codes and max_code_wait_seconds: optional, from 0 to their maximum.
+	policy["code_guessing"] = map[string]any{"max_failures": 10, "lock_seconds": 900, "free_codes": -1, "max_code_wait_seconds": 86401}
+	r = h.do("PUT", base+"/risk-policy", h.owner, policy, "If-Match", `"v1"`)
+	h.expect(r, 400, "validation_failed")
+	for _, ptr := range []string{"/code_guessing/free_codes", "/code_guessing/max_code_wait_seconds"} {
+		if !strings.Contains(string(r.body), `"`+ptr+`"`) {
+			t.Fatalf("no error for %s: %s", ptr, r.body)
+		}
+	}
+	policy["code_guessing"] = map[string]any{"max_failures": 10, "lock_seconds": 900, "free_codes": 0, "max_code_wait_seconds": 0}
+	r = h.do("PUT", base+"/risk-policy", h.owner, policy, "If-Match", `"v1"`)
+	h.expect(r, 200, "")
+	if cg := r.m(t)["code_guessing"].(map[string]any); cg["free_codes"] != float64(0) || cg["max_code_wait_seconds"] != float64(0) {
+		t.Fatalf("code_guessing %v", cg)
 	}
 
 	// Flow definitions.
