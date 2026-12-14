@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"context"
 	"encoding/json"
 	"time"
 
@@ -10,8 +11,9 @@ import (
 
 // label is the label of a node: a key and the English text.
 type label struct {
-	Key  string `json:"key"`
-	Text string `json:"text"`
+	Key     string         `json:"key"`
+	Text    string         `json:"text"`
+	Context map[string]any `json:"context,omitempty"`
 }
 
 // message is a message of a node or of a step.
@@ -26,6 +28,7 @@ type message struct {
 type node struct {
 	Type       string            `json:"type"`
 	Name       string            `json:"name"`
+	Group      string            `json:"group,omitempty"`
 	InputType  string            `json:"input_type,omitempty"`
 	Required   *bool             `json:"required,omitempty"`
 	Value      string            `json:"value,omitempty"`
@@ -33,7 +36,12 @@ type node struct {
 	Mediation  string            `json:"mediation,omitempty"`
 	Options    json.RawMessage   `json:"options,omitempty"`
 	Text       *message          `json:"text,omitempty"`
+	Values     []string          `json:"values,omitempty"`
+	Src        string            `json:"src,omitempty"`
+	Width      int               `json:"width,omitempty"`
+	Height     int               `json:"height,omitempty"`
 	Label      *label            `json:"label,omitempty"`
+	ValueLabel *label            `json:"value_label,omitempty"`
 	Attributes map[string]string `json:"attributes,omitempty"`
 	Messages   []message         `json:"messages"`
 }
@@ -106,6 +114,27 @@ func buildStep(f *store.Flow, d *flowData) *step {
 		def.build(f, d, s)
 	}
 	return s
+}
+
+// viewCtx is the context of the view function of a step.
+type viewCtx struct {
+	e   *Engine
+	ctx context.Context
+	t   *store.Tenant
+	f   *store.Flow
+	d   *flowData
+}
+
+// view runs the view function of the current step, if the step has one.
+func (e *Engine) view(ctx context.Context, t *store.Tenant, f *store.Flow, d *flowData) error {
+	if f.State != stateActive || f.Step == nil {
+		return nil
+	}
+	def, ok := steps[*f.Step]
+	if !ok || def.view == nil {
+		return nil
+	}
+	return def.view(&viewCtx{e: e, ctx: ctx, t: t, f: f, d: d})
 }
 
 // render returns the Flow response of the flow with the messages of fb.

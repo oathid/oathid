@@ -16,10 +16,6 @@ type stepRecord struct {
 
 type stepRecordKey struct{}
 
-// knownSteps are the step names of release 0.1. Other values from the request
-// become "other", thus the metric has a small set of label values.
-var knownSteps = map[string]bool{stepIdentifier: true, stepCode: true, stepPasskeyEnroll: true}
-
 // recordStep sets the flow type and the step of the submit in the context record.
 func recordStep(ctx context.Context, flowType, step string) {
 	rec, ok := ctx.Value(stepRecordKey{}).(*stepRecord)
@@ -27,7 +23,9 @@ func recordStep(ctx context.Context, flowType, step string) {
 		return
 	}
 	rec.flowType = flowType
-	if knownSteps[step] {
+	// A value that is not a registered step becomes "other", thus the metric has a
+	// small set of label values without personal data.
+	if _, ok := steps[step]; ok {
 		rec.step = step
 	} else {
 		rec.step = "other"
