@@ -34,6 +34,19 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A theme can have the optional member `tokens_dark`, with the colors for the dark
   color scheme. The Admin API resource `themes` accepts it, and `GET /v1/theme`
   returns it. A theme without `tokens_dark` stays valid.
+- An authenticator app (TOTP, RFC 6238) as a second factor. The `settings` flow adds
+  the app with a QR code and a confirmation code. OathID refuses a code that it
+  accepted before. After 5 incorrect codes in 15 minutes, the risk engine blocks the
+  codes of that identity with the cause code `totp_guessing`.
+- The `second_factor` step in the `sign_in` and `registration` flows. If the identity
+  has a second factor, OathID makes the session only after the second factor. The
+  session then has the `amr` value `mfa` and the `acr` value `urn:oathid:aal2`.
+- The `settings` flow, which starts only with the current session. It lists, adds and
+  removes passkeys and the authenticator app. A change of a credential must have a
+  recent sign-in. The tenant value `reauthentication_max_age_seconds` (default 900)
+  gives the maximum age. If the last sign-in is older, the step `step_up` asks for a
+  sign-in method first.
+- Each session keeps the list of its sign-in methods (`methods`).
 
 ### Changed
 
@@ -49,6 +62,14 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - The Compose stack runs the two UI images of `oathid/sdk-node` in place of the service
   `proxy`. `account-ui` on port 8000 has the account app and the public API paths.
   `admin-ui` on port 8001 has the admin app and the Admin API.
+- A passkey sign-in without user verification gives the `amr` value `hwk` only. The
+  value `user` occurs only after user verification.
+
+### Security
+
+- The `acr` value of a passkey sign-in comes from the user verification of that
+  sign-in. Before, a passkey that did user verification one time always gave
+  `urn:oathid:aal2`, also without user verification.
 
 ### Fixed
 

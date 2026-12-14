@@ -25,6 +25,8 @@ type softAuthenticator struct {
 	credID     []byte
 	userHandle []byte
 	count      uint32
+	// noUV makes assertions without user verification.
+	noUV bool
 }
 
 var b64 = base64.RawURLEncoding
@@ -107,7 +109,11 @@ func (a *softAuthenticator) create(t *testing.T, opts map[string]any) map[string
 func (a *softAuthenticator) get(t *testing.T, opts map[string]any) map[string]any {
 	t.Helper()
 	a.count++
-	ad := a.authData(0x05, false)
+	flags := byte(0x05)
+	if a.noUV {
+		flags = 0x01
+	}
+	ad := a.authData(flags, false)
 	cd := a.clientData("webauthn.get", opts["challenge"].(string))
 	h := sha256.Sum256(cd)
 	digest := sha256.Sum256(append(append([]byte{}, ad...), h[:]...))
