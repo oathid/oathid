@@ -141,6 +141,12 @@ func input(name, inputType string, required bool, key, text string) map[string]a
 	}
 }
 
+// withAttributes returns the node with the HTML attributes.
+func withAttributes(n map[string]any, attrs map[string]any) map[string]any {
+	n["attributes"] = attrs
+	return n
+}
+
 // step returns a step with the nodes and no step messages.
 func step(name string, nodes ...any) map[string]any {
 	return map[string]any{"name": name, "nodes": nodes, "messages": []any{}}
@@ -153,10 +159,11 @@ var contractCases = []contractCase{
 			{"add", "/step/nodes/4", redirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XN", "google", "Google")},
 			{"add", "/step/nodes/5", redirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XP", "saml", "Example Corp")},
 		}},
-	{id: "sign_in.native.identifier.connections", desc: "A native sign-in with return_to and a connection: the start URL of the redirect node has the query parameter start. The app opens it in the system browser.",
+	{id: "sign_in.native.identifier.connections", desc: "A native sign-in with return_to and two connections: the start URL of each redirect node has the query parameter start, with one value for the flow. The app opens the URL in the system browser.",
 		base: "sign_in.native.identifier", ops: []patch{
 			{"replace", "/return_to", contractReturnTo},
 			{"add", "/step/nodes/3", nativeRedirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XN", "google", "Google")},
+			{"add", "/step/nodes/4", nativeRedirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XP", "saml", "Example Corp")},
 		}},
 	{id: "sign_in.native.connection_return", desc: "The step after the start URL in native mode: the app sends the one-time code of the return URI and the PKCE verifier in the hidden inputs.",
 		base: "sign_in.native.code", ops: []patch{
@@ -174,10 +181,11 @@ var contractCases = []contractCase{
 			redirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XP", "saml", "Example Corp"),
 			button("action", "back", "button.change_identifier", "Use a different email address"),
 		)}}},
-	{id: "sign_in.native.profile", desc: "The profile step: one input for each necessary trait of the identity schema that the identity does not have.",
+	{id: "sign_in.native.profile", desc: "The profile step: one input for each necessary trait of the identity schema that the identity does not have. A string trait gives text, and an integer trait gives text with inputmode numeric.",
 		base: "sign_in.native.code", ops: []patch{{"replace", "/step", step("profile",
 			textNode("profile_intro", "info.profile", "Complete your profile to continue.", nil),
 			input("traits.name", "text", true, "field.name", "Name"),
+			withAttributes(input("traits.customer_number", "text", true, "field.customer_number", "Customer number"), map[string]any{"inputmode": "numeric"}),
 			button("action", "submit", "button.continue", "Continue"),
 		)}}},
 	{id: "sign_in.browser.link_connection", desc: "The link of a connection after a sign-in with a method of the identity: the text with the provider account, and the buttons link and skip.",

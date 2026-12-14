@@ -123,6 +123,7 @@ func TestCompatGuards(t *testing.T) {
 //   - The url of a redirect node of a native flow does not have the query parameter
 //     start only, or the url of a browser flow has a query or a fragment.
 //   - A native flow with a redirect node has no return_to.
+//   - Two redirect nodes of a native flow have different start values.
 func TestContractGuards(t *testing.T) {
 	s := loadTestSpec(t)
 	samples, err := flow.ContractSamples()
@@ -147,22 +148,32 @@ func TestContractGuards(t *testing.T) {
 	emptyFragment := redirectNode("con_01", "google", "Google")
 	emptyFragment["url"] = emptyFragment["url"].(string) + "#"
 	returnTo := patch{"replace", "/return_to", contractReturnTo}
-	for _, c := range []contractCase{
-		{id: "sign_in.native.code", base: "sign_in.native.code"},
-		{id: "no url", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", noURL}}},
-		{id: "other flow", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", otherFlow}}},
-		{id: "other value", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", otherValue}}},
-		{id: "browser query", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", browserQuery}}},
-		{id: "browser empty query", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", emptyQuery}}},
-		{id: "browser empty fragment", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", emptyFragment}}},
-		{id: "native no start", base: "sign_in.native.identifier", ops: []patch{returnTo, {"add", "/step/nodes/3", node}}},
-		{id: "native other parameter", base: "sign_in.native.identifier", ops: []patch{returnTo, {"add", "/step/nodes/3", nativeOther}}},
-		{id: "native start twice", base: "sign_in.native.identifier", ops: []patch{returnTo, {"add", "/step/nodes/3", nativeTwice}}},
-		{id: "native no return_to", base: "sign_in.native.identifier", ops: []patch{{"add", "/step/nodes/3", native}}},
-		{id: "no sample", base: "nothing"},
+	otherStart := nativeRedirectNode("con_02", "saml", "Example Corp")
+	otherStart["url"] = contractIssuer + "/v1/flows/" + contractFlowID + "/connections/con_02?start=b3RoZXI"
+	for _, g := range []struct {
+		c    contractCase
+		want string
+	}{
+		{contractCase{id: "sign_in.native.code", base: "sign_in.native.code"}, "the server makes a sample"},
+		{contractCase{id: "no url", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", noURL}}}, "not valid against the Flow schema"},
+		{contractCase{id: "other flow", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", otherFlow}}}, "does not end with"},
+		{contractCase{id: "other value", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", otherValue}}}, "does not end with"},
+		{contractCase{id: "browser query", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", browserQuery}}}, "browser flow must have no query"},
+		{contractCase{id: "browser empty query", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", emptyQuery}}}, "browser flow must have no query"},
+		{contractCase{id: "browser empty fragment", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", emptyFragment}}}, "has a fragment"},
+		{contractCase{id: "native no start", base: "sign_in.native.identifier", ops: []patch{returnTo, {"add", "/step/nodes/3", node}}}, "query parameter start only"},
+		{contractCase{id: "native other parameter", base: "sign_in.native.identifier", ops: []patch{returnTo, {"add", "/step/nodes/3", nativeOther}}}, "query parameter start only"},
+		{contractCase{id: "native start twice", base: "sign_in.native.identifier", ops: []patch{returnTo, {"add", "/step/nodes/3", nativeTwice}}}, "query parameter start only"},
+		{contractCase{id: "native no return_to", base: "sign_in.native.identifier", ops: []patch{{"add", "/step/nodes/3", native}}}, "must have a return_to"},
+		{contractCase{id: "native other start", base: "sign_in.native.identifier", ops: []patch{returnTo, {"add", "/step/nodes/3", native}, {"add", "/step/nodes/4", otherStart}}}, "not the start value of the other redirect nodes"},
+		{contractCase{id: "no sample", base: "nothing"}, "no sample nothing"},
 	} {
-		if _, err := contractVectors(s, samples, []contractCase{c}); err == nil {
-			t.Errorf("%s: the case passed", c.id)
+		_, err := contractVectors(s, samples, []contractCase{g.c})
+		switch {
+		case err == nil:
+			t.Errorf("%s: the case passed", g.c.id)
+		case !strings.Contains(err.Error(), g.want):
+			t.Errorf("%s: the error %q does not contain %q", g.c.id, err, g.want)
 		}
 	}
 	twice := contractCase{id: "twice", base: "sign_in.browser.identifier", ops: []patch{{"add", "/step/nodes/3", node}}}

@@ -8127,7 +8127,7 @@
     },
     {
       "id": "sign_in.native.identifier.connections",
-      "description": "A native sign-in with return_to and a connection: the start URL of the redirect node has the query parameter start. The app opens it in the system browser.",
+      "description": "A native sign-in with return_to and two connections: the start URL of each redirect node has the query parameter start, with one value for the flow. The app opens the URL in the system browser.",
       "source": "flow_api",
       "response": {
         "status": 201,
@@ -8203,6 +8203,20 @@
                 "type": "redirect",
                 "url": "http://localhost:8000/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/connections/con_01KCQ0Z4G8V6M3T9R2B7N5W1XN?start=c2FtcGxlLXN0YXJ0LXZhbHVlLTAwMDAwMDAwMDAwMDA",
                 "value": "con_01KCQ0Z4G8V6M3T9R2B7N5W1XN"
+              },
+              {
+                "label": {
+                  "context": {
+                    "name": "Example Corp"
+                  },
+                  "key": "button.connection",
+                  "text": "Continue with Example Corp"
+                },
+                "name": "connection",
+                "provider": "saml",
+                "type": "redirect",
+                "url": "http://localhost:8000/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/connections/con_01KCQ0Z4G8V6M3T9R2B7N5W1XP?start=c2FtcGxlLXN0YXJ0LXZhbHVlLTAwMDAwMDAwMDAwMDA",
+                "value": "con_01KCQ0Z4G8V6M3T9R2B7N5W1XP"
               }
             ]
           },
@@ -8237,6 +8251,12 @@
               {
                 "type": "button",
                 "name": "method",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "redirect",
+                "name": "connection",
                 "group": null,
                 "messages": []
               },
@@ -8479,7 +8499,7 @@
     },
     {
       "id": "sign_in.native.profile",
-      "description": "The profile step: one input for each necessary trait of the identity schema that the identity does not have.",
+      "description": "The profile step: one input for each necessary trait of the identity schema that the identity does not have. A string trait gives text, and an integer trait gives text with inputmode numeric.",
       "source": "flow_api",
       "response": {
         "status": 200,
@@ -8522,6 +8542,20 @@
                 "type": "input"
               },
               {
+                "attributes": {
+                  "inputmode": "numeric"
+                },
+                "input_type": "text",
+                "label": {
+                  "key": "field.customer_number",
+                  "text": "Customer number"
+                },
+                "messages": [],
+                "name": "traits.customer_number",
+                "required": true,
+                "type": "input"
+              },
+              {
                 "label": {
                   "key": "button.continue",
                   "text": "Continue"
@@ -8558,6 +8592,12 @@
               {
                 "type": "input",
                 "name": "traits.name",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "traits.customer_number",
                 "group": null,
                 "messages": []
               },

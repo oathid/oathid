@@ -67,6 +67,8 @@ tags:
     description: Audit events.
   - name: api-keys
     description: API keys of the Admin API.
+  - name: modules
+    description: The modules of the binary and the schemas of their configuration.
 paths:
   /tenants:
     get:
@@ -1221,8 +1223,9 @@ paths:
         provider as the redirect URI. The schema `ConnectionFields` gives the rules for
         the URLs that OathID calls.
 
-        A connection must have `button` = `true` or one or more domains. A domain of a
-        different connection of the tenant gets `409` with the problem `conflict`.
+        A connection without a button and without a domain gets `400` with the problem
+        `validation_failed` and the pointer `/button`. A domain of a different
+        connection of the tenant gets `409` with the problem `conflict`.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1283,7 +1286,8 @@ paths:
       summary: Update a connection
       description: |
         A JSON Merge Patch (RFC 7396). The request must send `If-Match`. A connection
-        must have `button` = `true` or one or more domains. A domain of a different
+        without a button and without a domain gets `400` with the problem
+        `validation_failed` and the pointer `/button`. A domain of a different
         connection of the tenant gets `409` with the problem `conflict`.
       parameters:
         - $ref: '#/components/parameters/IfMatch'
@@ -1370,6 +1374,7 @@ paths:
         description: The name of the secret. The configuration of a module refers to the secret by this name.
         schema:
           type: string
+          pattern: '^[a-z][a-z0-9_.-]{0,62}$'
         example: sms_api_token
     put:
       tags: [secrets]
@@ -1377,8 +1382,9 @@ paths:
       x-oathid-roles: [owner, tenant_admin]
       summary: Set the value of a secret
       description: |
-        Sets the value of the secret with the name. OathID encrypts the value with the
-        master key. The value is write only: no response gives it.
+        Makes the secret with the name, or replaces its value. The two give `200` with
+        the name and the times. OathID encrypts the value with the master key. The
+        value is write only: no response gives it.
 
         The configuration of a module holds no secret value. It refers to a secret by
         its name. A module reads a secret only through the core, and only a secret
@@ -1410,6 +1416,9 @@ paths:
       operationId: deleteSecret
       x-oathid-roles: [owner, tenant_admin]
       summary: Delete a secret
+      description: |
+        A secret that the configuration of a module names (`module_config`) gets `409`
+        with the problem `conflict`. Remove the name from the configuration first.
       responses:
         '204':
           description: The secret is deleted.
@@ -1801,6 +1810,38 @@ paths:
               $ref: '#/components/headers/RateLimit'
             RateLimit-Policy:
               $ref: '#/components/headers/RateLimit-Policy'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /modules:
+    get:
+      tags: [modules]
+      operationId: listModules
+      x-oathid-roles: [owner, tenant_admin, auditor]
+      summary: List the modules of the binary
+      description: |
+        Gives each module of the binary, with its slot, its interface and the JSON
+        Schema of its configuration. The admin app uses the list for two tasks:
+
+        - It shows the modules that a tenant can select (`settings.modules`).
+        - It makes a form for the configuration of a module (`settings.module_config`).
+
+        The list is the same for all tenants of a deployment, thus no tenant is in the
+        path. The response has no configuration value and no secret. The list has no
+        pages: `next_cursor` is `null`.
+      responses:
+        '200':
+          description: The modules of the binary.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModuleList'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -2283,8 +2324,8 @@ components:
           type: array
           readOnly: true
           description: |
-            Read only. `GET /tenants/{tenant_id}` gives this member: the codes of the
-            problems of the configuration of the tenant. The admin UI shows each code
+            Read only. Only the read of one tenant (`GET /tenants/{tenant_id}`) gives
+            this member: the codes of the problems of the configuration of the tenant. The admin UI shows each code
             with the key `warning.<code>`.
 
             - `breached_passwords_missing`: a flow definition of the tenant has the
@@ -3111,10 +3152,11 @@ components:
             - `registration`: after a registration only.
 
             An upstream registration that does not give a necessary trait always gets
-            the step. The step supports a trait of the type `string` (also with
-            `format: email` or `format: phone`) or `boolean`. The Admin API refuses a
-            flow definition with `profile_step` if its schema has a necessary trait of
-            a different type.
+            the step. The step shows a trait of the type `string`, `number`, `integer`
+            or `boolean`. The schema of a `sign_in` or `registration` flow definition
+            must not have a necessary trait of the type `object` or `array`. Else the
+            response is `400` with the problem `validation_failed` and the pointer
+            `/schema_id`.
         registration_enabled:
           type: boolean
           description: '`sign_in` only. If `true`, an unknown identifier starts a registration.'
@@ -3358,19 +3400,21 @@ components:
           description: |
             If `true`, the step `identifier` of the Flow API has a `redirect` node for
             the connection. If `false`, only the email domains of `domains` go to the
-            connection. A connection must have `button` = `true` or one or more domains.
+            connection. A connection without a button and without a domain gets `400`
+            with the problem `validation_failed` and the pointer `/button`.
         domains:
           type: array
           default: []
           items:
             type: string
           description: |
-            Email domains in lowercase. In the step `identifier` of the Flow API, an
-            email address with one of these domains goes to this connection, for each
-            method. OathID matches the domain exactly, without subdomains. A domain
-            belongs to one connection of the tenant only: a domain of a different
-            connection gets `409` with the problem `conflict`. Only the Admin API can
-            add a domain.
+            Email domains. The Admin API stores each domain in lowercase, in the IDNA
+            ASCII form. In the step `identifier` of the Flow API, an email address with
+            one of these domains goes to this connection, for each method. OathID
+            matches the domain exactly, without subdomains. A disabled connection
+            routes no domain. A domain belongs to one connection of the tenant only: a
+            domain of a different connection gets `409` with the problem `conflict`.
+            Only the Admin API can add a domain.
           example: [example.com]
         trust_email_verified:
           type: boolean
@@ -3545,6 +3589,67 @@ components:
             $ref: '#/components/schemas/Connection'
         next_cursor:
           $ref: '#/components/schemas/NextCursor'
+    Module:
+      type: object
+      description: A module of the binary. The item has no configuration value and no secret.
+      required: [id, slot, name, interface, built_in, permitted, config_schema]
+      properties:
+        id:
+          type: string
+          description: The module ID.
+          example: sms.twilio
+        slot:
+          type: [string, 'null']
+          description: |
+            The slot of the interface catalog that selects the module, for example
+            `sms.provider`. `null` for a module without a slot, for example a social
+            connector.
+          example: sms.provider
+        name:
+          type: string
+          description: The display name of the module.
+          example: Twilio
+        interface:
+          type: string
+          description: The interface ID of the module (the package, the Go interface and the version).
+          example: sms.Sender/v1
+        built_in:
+          type: boolean
+          description: |
+            `true` for the built-in module of a slot: a tenant without a value for the
+            slot in `settings.modules` uses it.
+        permitted:
+          type: boolean
+          description: |
+            `false` if the deployment refuses the module, for example `sms.console`
+            outside the `dev` role. The admin app then does not offer the module.
+        config_schema:
+          type: [object, 'null']
+          additionalProperties: true
+          description: |
+            The JSON Schema (draft 2020-12) of the configuration of the module, or
+            `null` if the module has no configuration. A member that names a tenant
+            secret has `"x-oathid-secret": true`. Its value is the name of a secret of
+            `/tenants/{tenant_id}/secrets`, never a secret value.
+          example:
+            type: object
+            properties:
+              account_sid:
+                type: string
+              auth_token:
+                type: string
+                x-oathid-secret: true
+            required: [account_sid, auth_token]
+    ModuleList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Module'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
     TenantSecretWrite:
       type: object
       required: [value]
@@ -3552,7 +3657,10 @@ components:
         value:
           type: string
           writeOnly: true
-          description: The secret value. OathID encrypts it with the master key and never returns it.
+          maxLength: 8192
+          description: |
+            The secret value, a maximum of 8 KiB. OathID encrypts it with the master key
+            and never returns it.
     TenantSecret:
       type: object
       description: A secret of the tenant, without its value.
@@ -3560,6 +3668,7 @@ components:
       properties:
         name:
           type: string
+          pattern: '^[a-z][a-z0-9_.-]{0,62}$'
           example: sms_api_token
         created_at:
           type: string

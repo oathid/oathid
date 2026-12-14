@@ -319,7 +319,7 @@ components:
                   type: array
                   items:
                     type: string
-                    enum: [passkey, email_code, security_key, totp, recovery_code, password, sms_code, magic_link]
+                    enum: [passkey, email_code, security_key, totp, recovery_code, password, sms_code, magic_link, connection]
                 failure:
                   type: [string, 'null']
                   description: The code of the failure, for example `flow_cancelled` or `rate_limited`.
