@@ -74,6 +74,10 @@ right to submit the change with the license of the project. The full text is at
 a contributor license agreement (CLA). This agrees with the intellectual property rules
 of the Cloud Native Computing Foundation (CNCF).
 
+Dependabot signs off its commits as `dependabot[bot] <support@github.com>`, but its
+commits have a different author address. The CI check accepts this one pair of
+addresses, and only for commits that Dependabot is the author of.
+
 To add the sign-off, use the `-s` flag:
 
 ```bash

@@ -1,25 +1,37 @@
-# Dependabot opens pull requests for new versions of the dependencies.
-# Each pull request runs the license scan of the CI workflow.
+# Dependabot opens pull requests for new versions of the dependencies of the
+# Go server. Each pull request runs the full CI workflow, also the license scan.
+# Commit messages obey Conventional Commits: "build(deps): ..." for the Go
+# modules and the images, "ci(deps): ..." for the actions. A build or ci commit
+# makes no release (record 0018) and needs no changelog entry (record 0022).
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      github-actions:
+        patterns: ["*"]
   - package-ecosystem: gomod
     directory: /
     schedule:
       interval: weekly
-  - package-ecosystem: npm
-    directories:
-      - /ui
-      - /test/e2e
-      - /examples/sample-web
-    schedule:
-      interval: weekly
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      # These modules must move together: they require each other at the same version.
+      opentelemetry:
+        patterns: ["go.opentelemetry.io/*"]
+      golang-x:
+        patterns: ["golang.org/x/*"]
   - package-ecosystem: docker
-    directories:
-      - /deploy
-      - /examples/sample-web
+    directory: /deploy
     schedule:
       interval: weekly
+    commit-message:
+      prefix: build
+      include: scope
