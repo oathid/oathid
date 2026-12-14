@@ -12,8 +12,14 @@ Each signed release has these signatures:
 | `checksums.txt` | `checksums.txt.sig` | Asset of the GitHub release |
 | Each archive `oathid_<version>_<os>_<arch>.tar.gz` | `<archive>.sig` | Asset of the GitHub release |
 | The image `ghcr.io/oathid/oathid:<version>` | The tag `sha256-<digest>.sig` | The registry, in the same repository as the image |
+| The copy of the image on Docker Hub, `docker.io/oathid/oathid:<version>` | The tag `sha256-<digest>.sig` | Docker Hub, in the repository `oathid/oathid` |
 
 `checksums.txt` has the SHA-256 checksum of each archive and of each SBOM file.
+
+The image on Docker Hub has the same digest as the image on `ghcr.io`. The first
+releases are only on `ghcr.io`. To use the Docker Hub image in this guide, use
+`docker.io/oathid/oathid` in place of `ghcr.io/oathid/oathid` in step 2. Then the field
+`docker-reference` of step 5 gives `docker.io/oathid/oathid`.
 
 The project signs with a key pair, and does not put the signatures in the public
 transparency log of Sigstore. Thus each cosign command in this guide has

@@ -195,6 +195,11 @@ together. The GitHub release uses the section of the version as its text. It bui
 binaries and the image `ghcr.io/oathid/oathid`. A 0.x release is a prerelease. Do not
 commit version changes yourself: the tag is the version.
 
+If the environment `release` has the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`,
+the job `docker-hub` of the release workflow copies the image to `docker.io/oathid/oathid`
+and signs it. The token is a Docker Hub access token with the permission "Read & Write".
+Without the two secrets, the job ends with a notice.
+
 If the release job has the secrets `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD`, cosign
 signs the image, the archives and `checksums.txt` of each release. These secrets are
 in the environment `release`, which only the branch `main` can use. The owner sets up the
