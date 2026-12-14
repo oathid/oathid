@@ -224,11 +224,16 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, strings.TrimRight(t.UIURL, "/")+"/sign-in?flow="+url.QueryEscape(flowID), http.StatusFound)
 }
 
+// maxPostRedirect is the longest redirect URL of authorizePost. A longer URL can
+// get 414 from a proxy.
+const maxPostRedirect = 8 << 10
+
 // authorizePost accepts an authorization request with POST and the parameters in
 // a form body (OIDC Core, section 3.1.2.1). It sends a 303 redirect to the same
 // request with GET. The session cookie has SameSite=Lax, thus a browser sends it
 // with the GET of the redirect, but not with a POST from a different site. The
-// GET then does all the checks.
+// GET then does all the checks. The parameters are in the URL of the GET, as
+// for a request that starts with GET.
 func (p *Provider) authorizePost(w http.ResponseWriter, r *http.Request) {
 	t := tenantOf(w, r)
 	if t == nil {
@@ -246,8 +251,13 @@ func (p *Provider) authorizePost(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "%s", detail))
 		return
 	}
+	target := endpoint(t, pathAuthorize) + "?" + r.PostForm.Encode()
+	if len(target) > maxPostRedirect {
+		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "the parameters are too long for the authorization endpoint"))
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, endpoint(t, pathAuthorize)+"?"+r.PostForm.Encode(), http.StatusSeeOther)
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 // idTokenHint holds the claims of an ID token hint that the provider uses.

@@ -68,7 +68,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - The authorization endpoint accepts POST with a form body, as OpenID Connect Core 1.0,
   section 3.1.2.1 requires. Before, a POST request got the status 405. The endpoint
   sends a 303 redirect to the same request with GET. Thus the browser sends the session
-  cookie also after a POST from a different site.
+  cookie also after a POST from a different site. If the redirect URL is longer than
+  8 KiB, the POST gets the problem `invalid_request`.
 
 ### Security
 

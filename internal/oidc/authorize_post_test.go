@@ -1,6 +1,7 @@
 package oidc_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -71,13 +72,21 @@ func TestAuthorizePost(t *testing.T) {
 		dup[k] = v
 	}
 	dup["state"] = []string{"a", "b"}
+	long := url.Values{}
+	for k, v := range form {
+		long[k] = v
+	}
+	for i := range 3 {
+		long.Set(fmt.Sprintf("extra%d", i), strings.Repeat("x", 4000))
+	}
 	for name, c := range map[string]struct {
 		query, contentType string
 		form               url.Values
 	}{
-		"JSON body":                   {"", "application/json", form},
-		"a parameter two times":       {"", "application/x-www-form-urlencoded", dup},
-		"parameters in the query too": {"?client_id=" + spaClient, "application/x-www-form-urlencoded", form},
+		"JSON body":                     {"", "application/json", form},
+		"a parameter two times":         {"", "application/x-www-form-urlencoded", dup},
+		"parameters in the query too":   {"?client_id=" + spaClient, "application/x-www-form-urlencoded", form},
+		"parameters too long for a URL": {"", "application/x-www-form-urlencoded", long},
 	} {
 		resp := e.postAuthorize(c.query, c.form, c.contentType)
 		if resp.StatusCode != http.StatusBadRequest || resp.Header.Get("Location") != "" {
