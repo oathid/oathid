@@ -9,6 +9,20 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-14
+
+### Added
+
+- The interface catalog gives the extension points of OathID as Go interfaces with a
+  version: `keys.Driver/v1`, `intelligence.Source/v1`, `audit.Sink/v1` and
+  `replication.Replicator/v1`. A module registers itself in the package
+  `github.com/oathid/oathid/module` at compile time. If a newer core API version is
+  necessary for a module, the Go compiler stops the build.
+- The member `settings.modules` of a tenant selects a module for a slot by its module
+  ID, for example `{"keys.driver": "keys.local"}`. The built-in key driver `keys.local`
+  keeps the signing keys as before. The Admin API refuses an unknown module, and a
+  change of the key driver of a tenant.
+
 ## [0.12.0] - 2026-12-14
 
 ### Added
@@ -537,7 +551,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/oathid/oathid/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/oathid/oathid/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/oathid/oathid/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/oathid/oathid/compare/v0.10.0...v0.11.0
