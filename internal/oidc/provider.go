@@ -92,6 +92,7 @@ func (p *Provider) Routes(r chi.Router) {
 	r.Get(pathASMetadata, p.discovery)
 	r.Get(pathJWKS, p.jwks)
 	r.Get(pathAuthorize, p.authorize)
+	r.Post(pathAuthorize, p.authorizePost)
 	r.Post(pathToken, p.token)
 	r.Get(pathUserinfo, p.userinfo)
 	r.Post(pathUserinfo, p.userinfo)

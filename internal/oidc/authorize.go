@@ -224,6 +224,32 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, strings.TrimRight(t.UIURL, "/")+"/sign-in?flow="+url.QueryEscape(flowID), http.StatusFound)
 }
 
+// authorizePost accepts an authorization request with POST and the parameters in
+// a form body (OIDC Core, section 3.1.2.1). It sends a 303 redirect to the same
+// request with GET. The session cookie has SameSite=Lax, thus a browser sends it
+// with the GET of the redirect, but not with a POST from a different site. The
+// GET then does all the checks.
+func (p *Provider) authorizePost(w http.ResponseWriter, r *http.Request) {
+	t := tenantOf(w, r)
+	if t == nil {
+		return
+	}
+	if r.URL.RawQuery != "" {
+		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "put the parameters of a POST in the form body"))
+		return
+	}
+	if err := parsePostForm(w, r); err != nil {
+		detail := "the form body is not valid"
+		if oe := new(oidc.Error); errors.As(err, &oe) {
+			detail = oe.Description
+		}
+		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "%s", detail))
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, endpoint(t, pathAuthorize)+"?"+r.PostForm.Encode(), http.StatusSeeOther)
+}
+
 // idTokenHint holds the claims of an ID token hint that the provider uses.
 type idTokenHint struct {
 	Issuer   string        `json:"iss"`

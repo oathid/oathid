@@ -65,6 +65,10 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
   are also in the audit events of each of these tenants. Thus the staff of a
   tenant can find the keys that can use the tenant. This applies to the events after
   the update to this version.
+- The authorization endpoint accepts POST with a form body, as OpenID Connect Core 1.0,
+  section 3.1.2.1 requires. Before, a POST request got the status 405. The endpoint
+  sends a 303 redirect to the same request with GET. Thus the browser sends the session
+  cookie also after a POST from a different site.
 
 ### Security
 
