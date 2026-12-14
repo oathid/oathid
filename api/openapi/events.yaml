@@ -289,7 +289,7 @@ components:
                   type: string
                 cause:
                   type: string
-                  enum: [sign_out, admin, refresh_token_reuse, identity_deleted]
+                  enum: [sign_out, admin, refresh_token_reuse, identity_deleted, authorization_code_reuse]
     FlowEvent:
       allOf:
         - $ref: '#/components/schemas/CloudEvent'
@@ -339,10 +339,10 @@ components:
                   type: array
                   items:
                     type: string
-                    enum: [ip_velocity, identifier_velocity, ip_identifiers, code_guessing, identity_locked, refresh_token_reuse, totp_guessing, recovery_code_guessing]
+                    enum: [ip_velocity, identifier_velocity, ip_identifiers, code_guessing, identity_locked, refresh_token_reuse, totp_guessing, recovery_code_guessing, authorization_code_reuse]
                 operation:
                   type: string
-                  enum: [flow_submit, token_refresh]
+                  enum: [flow_submit, token_refresh, token_code]
                 flow_id:
                   type: [string, 'null']
                 identity_id:

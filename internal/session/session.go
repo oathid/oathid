@@ -26,6 +26,7 @@ const (
 	CauseSignOut         = "sign_out"
 	CauseAdmin           = "admin"
 	CauseRefreshReuse    = "refresh_token_reuse"
+	CauseCodeReuse       = "authorization_code_reuse"
 	CauseIdentityDeleted = "identity_deleted"
 )
 

@@ -345,11 +345,6 @@ func TestAuthorizeCodeFlowAndUserinfo(t *testing.T) {
 		t.Fatalf("ID token claims = %v", idt)
 	}
 
-	// The code is valid one time only.
-	if status, body := e.post("/oauth2/token", form, "", ""); status != http.StatusBadRequest || body["error"] != "invalid_grant" {
-		t.Fatalf("second exchange: %d %v", status, body)
-	}
-
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		req, _ := http.NewRequest(method, e.srv.URL+"/oauth2/userinfo", nil)
 		req.Header.Set("Authorization", "Bearer "+body["access_token"].(string))
@@ -367,6 +362,12 @@ func TestAuthorizeCodeFlowAndUserinfo(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(resp.Header.Get("WWW-Authenticate"), `error="invalid_token"`) {
 		t.Fatalf("userinfo with a bad token: %d %q", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
+	}
+
+	// The code is valid one time only (TestCodeReuseRevokesSession examines the
+	// revocation).
+	if status, body := e.post("/oauth2/token", form, "", ""); status != http.StatusBadRequest || body["error"] != "invalid_grant" {
+		t.Fatalf("second exchange: %d %v", status, body)
 	}
 }
 

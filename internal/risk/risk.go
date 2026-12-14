@@ -27,12 +27,14 @@ const (
 	CauseCodeGuessing       = "code_guessing"
 	CauseIdentityLocked     = "identity_locked"
 	CauseRefreshReuse       = "refresh_token_reuse"
+	CauseCodeReuse          = "authorization_code_reuse"
 )
 
 // The operations.
 const (
 	OpFlowSubmit   = "flow_submit"
 	OpTokenRefresh = "token_refresh"
+	OpTokenCode    = "token_code"
 )
 
 // The kinds of signals in the store.
@@ -299,6 +301,13 @@ func (e *Engine) Unlock(ctx context.Context, q *store.Q, tenantID, identityID st
 		}
 	}
 	return q.DeleteRiskSignals(ctx, tenantID, sigCodeFailure, identityID)
+}
+
+// CodeReuse records the reuse of an authorization code: a block with the cause
+// code authorization_code_reuse. Call it in a transaction.
+func (e *Engine) CodeReuse(ctx context.Context, q *store.Q, t *store.Tenant, in Input) error {
+	in.Operation = OpTokenCode
+	return e.record(ctx, q, t.ID, in, Decision{Action: Block, CauseCodes: []string{CauseCodeReuse}}, nil)
 }
 
 // RefreshReuse records the reuse of a refresh token: a block with the cause code

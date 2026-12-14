@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -100,9 +101,15 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	telemetry.TokenIssued(string(gt))
 }
 
-// codeGrant exchanges an authorization code. The code is valid one time only: the
-// exchange deletes its auth request, also if a check fails.
-func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tenant, c *store.Client) (*oidc.AccessTokenResponse, error) {
+// codeGrant exchanges an authorization code. The code is valid one time only. If a
+// check does not pass, the exchange deletes the auth request of the code. After a
+// successful exchange, the auth request stays as a used code for usedCodeTTL.
+// The same client can send the code again in that time, with the correct
+// redirect_uri and code verifier. Then OathID revokes the session of the code
+// with its refresh tokens (RFC 6749, section 4.1.2). Thus the access tokens of
+// the code also stop at the userinfo endpoint. A party with only a leaked code
+// cannot revoke the session.
+func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tenant, c *store.Client) (resp *oidc.AccessTokenResponse, err error) {
 	var req oidc.AccessTokenRequest
 	if err := p.decoder.Decode(&req, r.PostForm); err != nil {
 		return nil, oidc.ErrInvalidRequest().WithDescription("the token request is not valid")
@@ -114,18 +121,46 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 		return nil, oidc.ErrInvalidRequest().WithDescription("code_verifier is missing")
 	}
 	var ar *store.AuthRequest
-	err := p.d.Store.Tx(ctx, func(q *store.Q) error {
+	var refusal error
+	now := p.now()
+	err = p.d.Store.Tx(ctx, func(q *store.Q) error {
 		a, err := q.GetAuthRequestByCode(ctx, t.ID, id.Hash(req.Code))
 		if errors.Is(err, store.ErrNotFound) {
+			refusal = invalidGrant("the code is not valid")
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if err := q.DeleteAuthRequest(ctx, t.ID, a.ID); errors.Is(err, store.ErrNotFound) {
+		if !a.Done {
+			// A used code. Only the client of the code with its verifier can make
+			// the revocation, and only in the time of the used code.
+			refusal = invalidGrant("the code is not valid")
+			if now.Before(a.ExpiresAt) && codeCheck(a, c, req) == nil {
+				return p.codeReuse(ctx, q, t, a, httpx.ClientIP(r))
+			}
 			return nil
-		} else if err != nil {
+		}
+		if !now.Before(a.ExpiresAt) {
+			refusal = invalidGrant("the code expired")
+		} else if e := codeCheck(a, c, req); e != nil {
+			refusal = e
+		}
+		if refusal != nil {
+			// The code is valid one time only, also after a check that did not pass.
+			if err := q.DeleteAuthRequest(ctx, t.ID, a.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			return nil
+		}
+		ok, err := q.MarkAuthRequestUsed(ctx, t.ID, a.ID, now.UTC().Add(usedCodeTTL))
+		if err != nil {
 			return err
+		}
+		if !ok {
+			// The row lock makes this impossible. Refuse without a revocation.
+			refusal = invalidGrant("the code is not valid")
+			return nil
 		}
 		ar = a
 		return nil
@@ -133,21 +168,20 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 	if err != nil {
 		return nil, err
 	}
-	now := p.now()
-	switch {
-	case ar == nil:
-		return nil, invalidGrant("the code is not valid")
-	case !ar.Done || ar.Subject == nil || ar.AuthTime == nil || ar.ClientID != c.ID:
-		return nil, invalidGrant("the code is not valid")
-	case !now.Before(ar.ExpiresAt):
-		return nil, invalidGrant("the code expired")
-	case ar.RedirectURI != req.RedirectURI:
-		return nil, invalidGrant("redirect_uri is not the redirect URI of the authorization request")
-	case ar.CodeChallengeMethod != string(oidc.CodeChallengeMethodS256) || ar.CodeChallenge == "" ||
-		!validChallenge(req.CodeVerifier) ||
-		!oidc.VerifyCodeChallenge(&oidc.CodeChallenge{Challenge: ar.CodeChallenge, Method: oidc.CodeChallengeMethodS256}, req.CodeVerifier):
-		return nil, invalidGrant("the PKCE verification failed")
+	if refusal != nil {
+		return nil, refusal
 	}
+	// Without tokens, the code is not a used code: delete its auth request. Do
+	// this also if the client closed the connection.
+	defer func() {
+		if resp != nil {
+			return
+		}
+		dctx := context.WithoutCancel(ctx)
+		if derr := p.d.Store.Q().DeleteAuthRequest(dctx, t.ID, ar.ID); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+			slog.WarnContext(dctx, "token: delete the auth request", "err", derr, "trace_id", httpx.TraceID(dctx))
+		}
+	}()
 	sid := ""
 	if ar.SessionID != nil {
 		sess, err := p.d.Sessions.Active(ctx, t, *ar.SessionID)
@@ -178,6 +212,59 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 		}
 	}
 	return tokenResponse(tk, refresh, g.Scopes), nil
+}
+
+// codeCheck does the checks of a code that do not use the time. It examines the
+// client, the redirect URI and the PKCE verifier.
+func codeCheck(a *store.AuthRequest, c *store.Client, req oidc.AccessTokenRequest) *oidc.Error {
+	switch {
+	case a.Subject == nil || a.AuthTime == nil || a.ClientID != c.ID:
+		return invalidGrant("the code is not valid")
+	case a.RedirectURI != req.RedirectURI:
+		return invalidGrant("redirect_uri is not the redirect URI of the authorization request")
+	case a.CodeChallengeMethod != string(oidc.CodeChallengeMethodS256) || a.CodeChallenge == "" ||
+		!validChallenge(req.CodeVerifier) ||
+		!oidc.VerifyCodeChallenge(&oidc.CodeChallenge{Challenge: a.CodeChallenge, Method: oidc.CodeChallengeMethodS256}, req.CodeVerifier):
+		return invalidGrant("the PKCE verification failed")
+	}
+	return nil
+}
+
+// codeReuse handles a used code that came back. It revokes the session of the
+// code with its refresh tokens: the refresh tokens of the code and their
+// rotations are in that session. It records the risk decision. Call it in a
+// transaction.
+func (p *Provider) codeReuse(ctx context.Context, q *store.Q, t *store.Tenant, a *store.AuthRequest, ip string) error {
+	in := risk.Input{IP: ip}
+	if a.Subject != nil {
+		in.IdentityID = *a.Subject
+	}
+	if a.SessionID == nil {
+		return nil
+	}
+	sess, err := q.GetSessionForUpdate(ctx, t.ID, *a.SessionID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	in.SessionID = sess.ID
+	switch {
+	case sess.RevokedAt == nil:
+		if err := p.d.Sessions.Revoke(ctx, q, t.ID, sess, session.CauseCodeReuse, []string{risk.CauseCodeReuse}); err != nil {
+			return err
+		}
+	case sess.RevokeCause != nil && *sess.RevokeCause == session.CauseCodeReuse:
+		// One decision for each reuse incident.
+		return nil
+	}
+	// A session that a sign-out or an administrator revoked gets no revocation,
+	// but the decision records the reuse.
+	if p.d.Risk == nil {
+		return nil
+	}
+	return p.d.Risk.CodeReuse(ctx, q, t, in)
 }
 
 // refreshGrant rotates a refresh token. A refresh token that comes back after its
