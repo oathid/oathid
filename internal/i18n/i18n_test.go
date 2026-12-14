@@ -172,3 +172,25 @@ func TestLoadRejectsBadFiles(t *testing.T) {
 		t.Fatalf("sms template: %v %v", sets, err)
 	}
 }
+
+func TestRenderEmailChanged(t *testing.T) {
+	want := map[string]string{"en": "Your email address changed", "fr": "Votre adresse e-mail a changé", "de": "Ihre E-Mail-Adresse wurde geändert"}
+	for _, loc := range Default {
+		if !HasTemplate(ChannelEmail, KindEmailChanged, loc) {
+			t.Errorf("no email_changed template for %s", loc)
+		}
+		m, err := Render(ChannelEmail, KindEmailChanged, loc, EmailChangedData{NewAddress: "n...@example.com"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Locale != loc || m.Subject != want[loc] || !strings.Contains(m.Text, "n...@example.com") {
+			t.Errorf("%s: %+v", loc, m)
+		}
+		if strings.Contains(m.Text, "Machine translation") || strings.Contains(m.Text, "\n") || sixDigits.MatchString(m.Text) {
+			t.Errorf("%s: the text has a comment, a line break or a code: %q", loc, m.Text)
+		}
+	}
+	if _, err := Render(ChannelEmail, KindEmailChanged, "en", CodeData{Code: "123456"}); err == nil {
+		t.Fatal("data without NewAddress gives no error")
+	}
+}

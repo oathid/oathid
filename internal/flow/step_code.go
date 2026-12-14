@@ -24,6 +24,9 @@ func init() {
 
 // handleCode processes a submit at the code step: a code, or the resend action.
 func handleCode(o *op, values map[string]json.RawMessage) error {
+	if o.d.EmailChange.pending() {
+		return handleEmailChangeCode(o, values)
+	}
 	if action, found := values["action"]; found {
 		var a string
 		if err := json.Unmarshal(action, &a); err != nil || (a != "resend" && a != "submit" && a != "cancel") {
@@ -52,7 +55,7 @@ func buildCode(f *store.Flow, d *flowData, s *step) {
 	s.Nodes = append(s.Nodes,
 		node{Type: "text", Name: "code_sent", Text: &message{
 			Key: "info.code_sent", Text: "We sent a code to {address}.", Type: "info",
-			Context: map[string]any{"address": identity.MaskEmail(d.Identifier)},
+			Context: map[string]any{"address": identity.MaskEmail(d.codeAddress())},
 		}},
 		inputNode("code", "code", true, label{Key: "field.code", Text: "Code"}, map[string]string{
 			"autocomplete": "one-time-code", "inputmode": "numeric", "maxlength": "6", "pattern": "[0-9]{6}",
@@ -108,7 +111,7 @@ func (o *op) issueCode(send bool) error {
 		return err
 	}
 	return events.SendEmail(o.ctx, o.q, o.t.ID, events.Email{
-		From: from, To: o.d.Identifier, Subject: msg.Subject, Text: msg.Text, Code: code,
+		From: from, To: o.d.codeAddress(), Subject: msg.Subject, Text: msg.Text, Code: code,
 	})
 }
 
