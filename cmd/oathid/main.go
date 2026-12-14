@@ -20,7 +20,7 @@ import (
 // The build sets these variables with -ldflags, for example
 // -X main.version=0.1.0 -X main.commit=abc1234 -X main.date=2026-12-14T00:20:00Z.
 var (
-	version = "0.1.0-dev"
+	version = "dev"
 	commit  = "none"
 	date    = "unknown"
 )
