@@ -25,7 +25,7 @@ func recordStep(ctx context.Context, flowType, step string) {
 	rec.flowType = flowType
 	// A value that is not a registered step becomes "other", thus the metric has a
 	// small set of label values without personal data.
-	if _, ok := steps[step]; ok {
+	if _, ok := lookupStep(flowType, step); ok {
 		rec.step = step
 	} else {
 		rec.step = "other"

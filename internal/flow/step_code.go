@@ -104,7 +104,11 @@ func (o *op) issueCode(send bool) error {
 	if from == "" {
 		from = "OathID <no-reply@localhost>"
 	}
-	msg, err := i18n.Render(i18n.ChannelEmail, i18n.KindCode, o.d.Locale, i18n.CodeData{
+	kind := i18n.KindCode
+	if k := flowKinds[o.f.Type]; k.codeEmail != "" {
+		kind = k.codeEmail
+	}
+	msg, err := i18n.Render(i18n.ChannelEmail, kind, o.d.Locale, i18n.CodeData{
 		Code: code, Minutes: int(math.Ceil(ttl.Minutes())),
 	})
 	if err != nil {

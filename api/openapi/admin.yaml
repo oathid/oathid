@@ -775,7 +775,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [sign_in, registration, verification, settings]
+          enum: [sign_in, registration, verification, recovery, settings]
     get:
       tags: [flow-definitions]
       operationId: getFlowDefinition
@@ -2311,7 +2311,8 @@ components:
           description: |
             The sign-in methods of the flow, in the sequence of the UI: `passkey` and
             `email_code`. For the `settings` flow: the credentials that a person can
-            manage, `passkey`, `security_key`, `totp` and `recovery_code`.
+            manage, `passkey`, `security_key`, `totp` and `recovery_code`. For the
+            `recovery` flow: the recovery methods, `email_code` and `recovery_code`.
           items:
             type: string
             enum: [passkey, email_code, security_key, totp, recovery_code]
@@ -2332,7 +2333,7 @@ components:
           properties:
             type:
               type: string
-              enum: [sign_in, registration, verification, settings]
+              enum: [sign_in, registration, verification, recovery, settings]
             updated_at:
               type: string
               format: date-time

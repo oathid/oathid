@@ -73,17 +73,43 @@ type flowKind struct {
 	// cancel processes the cancel action at the choice step. It is optional: the
 	// default fails the flow.
 	cancel func(o *op) error
+
+	// steps are the steps of the flow type that replace the shared step of the
+	// same name. They are optional. Use lookupStep to find the step of a flow.
+	steps map[string]stepDef
+	// codeEmail is the template kind of the email with the code. The default is
+	// i18n.KindCode.
+	codeEmail string
+	// verifiedOnly tells that the identifier step sends a code only to a verified
+	// address of an active identity. An unknown address does not register.
+	verifiedOnly bool
 }
 
 // flowKinds holds the flow types by name.
 var flowKinds = map[string]flowKind{}
 
-// registerFlowKind adds a flow type. It panics if the name is already registered.
+// registerFlowKind adds a flow type. It panics if the name is registered, or if a
+// step of the flow type has no handler or no builder.
 func registerFlowKind(name string, k flowKind) {
 	if _, dup := flowKinds[name]; dup {
 		panic(fmt.Sprintf("flow: flow type %q is registered two times", name))
 	}
+	for s, def := range k.steps {
+		if def.handle == nil || def.build == nil {
+			panic(fmt.Sprintf("flow: step %q of flow type %q has no handler or no builder", s, name))
+		}
+	}
 	flowKinds[name] = k
+}
+
+// lookupStep returns the step of a flow type: the step of the flow type, else the
+// shared step of the name.
+func lookupStep(flowType, name string) (stepDef, bool) {
+	if def, ok := flowKinds[flowType].steps[name]; ok {
+		return def, true
+	}
+	def, ok := steps[name]
+	return def, ok
 }
 
 // flowKindList returns the names of the flow types in sorted sequence, for an error

@@ -143,9 +143,12 @@ func (o *op) makeRecoveryCodes() error {
 	return nil
 }
 
-// checkRecoveryCode does a check of a recovery code of the identity. It locks the
-// credential row, compares the hash with each unused code in constant time, and
-// marks the code used in the same transaction.
+// checkRecoveryCode does a check of a recovery code of the identity. It compares the
+// hash with each unused code in constant time. Only a match locks the credential row:
+// the function then compares again with the lock and marks the code used in the
+// same transaction. Thus an incorrect code costs the same database work for an
+// identity with codes, an identity without codes and an unknown identifier (the
+// recovery flow).
 func (o *op) checkRecoveryCode(v string) (bool, error) {
 	norm, ok := normalizeRecoveryCode(v)
 	if !ok {
@@ -160,6 +163,12 @@ func (o *op) checkRecoveryCode(v string) (bool, error) {
 		if c.Type != store.CredentialRecoveryCodes {
 			continue
 		}
+		if _, match, err := unusedRecoveryCode(c.Data, want); err != nil || match < 0 {
+			if err != nil {
+				return false, err
+			}
+			continue
+		}
 		c, err := o.q.GetCredentialForUpdate(o.ctx, o.t.ID, o.d.IdentityID, c.ID)
 		if errors.Is(err, store.ErrNotFound) {
 			continue
@@ -167,15 +176,10 @@ func (o *op) checkRecoveryCode(v string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		var r recoveryData
-		if err := json.Unmarshal(c.Data, &r); err != nil {
+		// A parallel submit can use the code before the lock.
+		r, match, err := unusedRecoveryCode(c.Data, want)
+		if err != nil {
 			return false, err
-		}
-		match := -1
-		for i, e := range r.Codes {
-			if subtle.ConstantTimeCompare(e.Hash, want) == 1 && e.UsedAt == nil {
-				match = i
-			}
 		}
 		if match < 0 {
 			continue
@@ -192,6 +196,23 @@ func (o *op) checkRecoveryCode(v string) (bool, error) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// unusedRecoveryCode decodes the data of a recovery_codes credential and returns the
+// index of the unused code with the hash want, or -1. It compares each code in
+// constant time.
+func unusedRecoveryCode(data, want []byte) (recoveryData, int, error) {
+	var r recoveryData
+	if err := json.Unmarshal(data, &r); err != nil {
+		return r, -1, err
+	}
+	match := -1
+	for i, e := range r.Codes {
+		if subtle.ConstantTimeCompare(e.Hash, want) == 1 && e.UsedAt == nil {
+			match = i
+		}
+	}
+	return r, match, nil
 }
 
 // recoveryFactor does a check of a recovery code at the recovery_code step.

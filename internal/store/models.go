@@ -186,6 +186,8 @@ func DefaultFlowDefinition(flowType string) FlowDefinitionDoc {
 		d.Methods = []string{"email_code"}
 	case "settings":
 		d.Methods = []string{"passkey", "security_key", "totp", "recovery_code"}
+	case "recovery":
+		d.Methods = []string{"email_code", "recovery_code"}
 	}
 	return d
 }

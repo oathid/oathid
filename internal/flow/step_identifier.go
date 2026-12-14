@@ -122,13 +122,14 @@ func (o *op) identifier(raw, name string) error {
 	}
 	o.d.Identifier = email
 	send := false
+	verifiedOnly := flowKinds[o.f.Type].verifiedOnly
 	switch {
-	case ident != nil && ident.State == "active":
+	case ident != nil && ident.State == "active" && (!verifiedOnly || idf.Verified):
 		o.d.IdentityID = ident.ID
 		send = true
 	case ident != nil:
 		o.d.NoCode = true
-	case o.f.Type != typeVerification && (o.d.Def.RegistrationEnabled || o.f.Type == typeRegistration):
+	case !verifiedOnly && o.f.Type != typeVerification && (o.d.Def.RegistrationEnabled || o.f.Type == typeRegistration):
 		o.d.Registration = true
 		o.d.Name = name
 		send = true
