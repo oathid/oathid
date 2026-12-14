@@ -290,10 +290,14 @@ func TestDiscoveryAndJWKS(t *testing.T) {
 		if _, ok := d["introspection_endpoint"]; ok {
 			t.Error("introspection_endpoint is in the document")
 		}
+		if got, _ := json.Marshal(d["id_token_signing_alg_values_supported"]); string(got) != `["RS256","ES256"]` {
+			t.Errorf("id_token_signing_alg_values_supported = %s", got)
+		}
 	}
+	// The current key and the next key of each algorithm.
 	resp := e.get("/oauth2/jwks", "", nil)
 	set := readJSON(t, resp)
-	if ks, _ := set["keys"].([]any); len(ks) != 2 {
+	if ks, _ := set["keys"].([]any); len(ks) != 4 {
 		t.Fatalf("jwks = %v", set)
 	}
 }

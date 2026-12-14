@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-jose/go-jose/v4"
 
 	"github.com/oathid/oathid/internal/hooks"
 	"github.com/oathid/oathid/internal/identity"
@@ -685,21 +686,26 @@ func TestBearerSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sign := func(claims map[string]any) string {
-		tok, err := h.km.Sign(ctx, h.ten.ID, "at+jwt", claims)
+	signAlg := func(alg jose.SignatureAlgorithm, claims map[string]any) string {
+		tok, err := h.km.Sign(ctx, h.ten.ID, alg, "at+jwt", claims)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return tok
 	}
+	sign := func(claims map[string]any) string { return signAlg(keys.DefaultAlg, claims) }
 	b := h.browser()
 	exp := float64(4102444800)
-	good := sign(map[string]any{"iss": h.ten.Issuer, "aud": h.ten.Issuer, "client_id": "cli_app", "exp": exp, "sid": s.ID, "sub": ident.ID})
-	res := b.do("GET", "/v1/session", nil, map[string]string{"Authorization": "Bearer " + good})
-	expectStatus(t, res, http.StatusOK, "")
-	if res.body["id"] != s.ID {
-		t.Fatalf("session: %s", res.raw)
+	goodClaims := map[string]any{"iss": h.ten.Issuer, "aud": h.ten.Issuer, "client_id": "cli_app", "exp": exp, "sid": s.ID, "sub": ident.ID}
+	// The bearer check accepts a token of each algorithm of the tenant keys.
+	for _, alg := range keys.Algorithms {
+		res := b.do("GET", "/v1/session", nil, map[string]string{"Authorization": "Bearer " + signAlg(alg, goodClaims)})
+		expectStatus(t, res, http.StatusOK, "")
+		if res.body["id"] != s.ID {
+			t.Fatalf("session (%s): %s", alg, res.raw)
+		}
 	}
+	good := sign(goodClaims)
 	// The token of a client that is not first-party, or a token without the issuer as
 	// audience, does not give the session.
 	for _, claims := range []map[string]any{
@@ -713,7 +719,7 @@ func TestBearerSession(t *testing.T) {
 	expectStatus(t, b.do("GET", "/v1/session", nil, map[string]string{"Authorization": "Bearer " + wrongIss}), http.StatusUnauthorized, "unauthenticated")
 	expired := sign(map[string]any{"iss": h.ten.Issuer, "exp": 1000, "sid": s.ID})
 	expectStatus(t, b.do("GET", "/v1/session", nil, map[string]string{"Authorization": "Bearer " + expired}), http.StatusUnauthorized, "unauthenticated")
-	idTok, _ := h.km.Sign(ctx, h.ten.ID, "JWT", map[string]any{"iss": h.ten.Issuer, "exp": exp, "sid": s.ID})
+	idTok, _ := h.km.Sign(ctx, h.ten.ID, keys.DefaultAlg, "JWT", map[string]any{"iss": h.ten.Issuer, "exp": exp, "sid": s.ID})
 	expectStatus(t, b.do("GET", "/v1/session", nil, map[string]string{"Authorization": "Bearer " + idTok}), http.StatusUnauthorized, "unauthenticated")
 	expectStatus(t, b.do("DELETE", "/v1/session", nil, map[string]string{"Authorization": "Bearer " + good}), http.StatusNoContent, "")
 	expectStatus(t, b.do("GET", "/v1/session", nil, map[string]string{"Authorization": "Bearer " + good}), http.StatusUnauthorized, "unauthenticated")

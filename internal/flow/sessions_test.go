@@ -11,6 +11,7 @@ import (
 	"github.com/oathid/oathid/internal/audit"
 	"github.com/oathid/oathid/internal/events"
 	"github.com/oathid/oathid/internal/id"
+	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/session"
 	"github.com/oathid/oathid/internal/store"
 )
@@ -167,7 +168,7 @@ func TestListSessions(t *testing.T) {
 	// A bearer access token of a first-party client gives the list. The token of a
 	// client that is not first-party does not.
 	sign := func(clientID string) string {
-		tok, err := h.km.Sign(ctx, h.ten.ID, "at+jwt", map[string]any{
+		tok, err := h.km.Sign(ctx, h.ten.ID, keys.DefaultAlg, "at+jwt", map[string]any{
 			"iss": h.ten.Issuer, "aud": h.ten.Issuer, "client_id": clientID, "exp": float64(4102444800), "sid": a1.ID, "sub": ada.ID,
 		})
 		if err != nil {
@@ -323,7 +324,7 @@ func TestSessionDeleteCSRF(t *testing.T) {
 	if csrf == "" || csrf != session.CSRFToken(curTok) || strings.Contains(csrf, curTok) {
 		t.Fatalf("csrf_token: %s", res.raw)
 	}
-	tok, err := h.km.Sign(ctx, h.ten.ID, "at+jwt", map[string]any{
+	tok, err := h.km.Sign(ctx, h.ten.ID, keys.DefaultAlg, "at+jwt", map[string]any{
 		"iss": h.ten.Issuer, "aud": h.ten.Issuer, "client_id": "cli_app", "exp": float64(4102444800), "sid": cur.ID, "sub": ada.ID,
 	})
 	if err != nil {
@@ -384,7 +385,7 @@ func TestSessionDeleteCSRF(t *testing.T) {
 	}
 	// A bearer token does not need the header.
 	three, _ := h.newSession(ada.ID, "", "")
-	tok3, err := h.km.Sign(ctx, h.ten.ID, "at+jwt", map[string]any{
+	tok3, err := h.km.Sign(ctx, h.ten.ID, keys.DefaultAlg, "at+jwt", map[string]any{
 		"iss": h.ten.Issuer, "aud": h.ten.Issuer, "client_id": "cli_app", "exp": float64(4102444800), "sid": three.ID, "sub": ada.ID,
 	})
 	if err != nil {

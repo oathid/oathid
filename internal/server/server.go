@@ -189,7 +189,10 @@ func (a *App) healthRoutes(r chi.Router) {
 			status = http.StatusServiceUnavailable
 		} else {
 			for _, tid := range ids {
-				if _, err := a.Keys.Current(ctx, tid); err != nil {
+				// Only the default algorithm: a tenant from release 0.1 has no ES256
+				// keys until the worker makes them. This must not stop the
+				// rolling upgrade.
+				if _, err := a.Keys.Current(ctx, tid, keys.DefaultAlg); err != nil {
 					checks["keys"] = "unavailable"
 					status = http.StatusServiceUnavailable
 					break
@@ -293,6 +296,12 @@ func Run(ctx context.Context, cfg config.Config, build BuildInfo) error {
 		}
 		slog.InfoContext(ctx, "dev seed ready", "tenant", tenant.DevSlug, "issuer", tenant.DevIssuer, "client_id", tenant.DevClientID)
 	}
+	// A tenant from an earlier release can lack the keys of an algorithm.
+	if n, err := km.EnsureAll(ctx); err != nil {
+		return err
+	} else if n > 0 {
+		slog.InfoContext(ctx, "signing keys made", "tenants", n)
+	}
 	app, err := New(cfg, s, km)
 	if err != nil {
 		return err
@@ -362,6 +371,13 @@ func (a *App) cleanup(ctx context.Context) {
 		}
 		if err := q.DeleteExpiredIdempotency(ctx, now); err != nil {
 			slog.WarnContext(ctx, "cleanup", "err", err)
+		}
+		// A process of release 0.1 can make a tenant without ES256 keys, or rotate
+		// the keys without a new ES256 next key.
+		if n, err := a.Keys.EnsureAll(ctx); err != nil {
+			slog.WarnContext(ctx, "cleanup: signing keys", "err", err)
+		} else if n > 0 {
+			slog.InfoContext(ctx, "signing keys made", "tenants", n)
 		}
 	}
 }

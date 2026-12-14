@@ -19,6 +19,13 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
   `X-OathID-CSRF` with `DELETE /v1/session` and `DELETE /v1/sessions/{session_id}`.
   `DELETE /v1/sessions/{session_id}` refuses a request without it. `DELETE /v1/session`
   refuses an incorrect value, but accepts a request without the header.
+- A client can select ES256 for its ID tokens and access tokens with the field
+  `id_token_signed_response_alg`. RS256 stays the default. Each tenant has an ES256 key
+  (curve P-256) and an RS256 key. The JWKS endpoint, the key list of the Admin API and
+  the key rotation include the keys of the two algorithms. At the start, OathID makes
+  the ES256 keys of each tenant that does not have them. During a rolling upgrade from
+  0.1.0, processes of 0.1.0 can sign tokens with RS256 only. Thus, do not start a key
+  rotation and do not select ES256 for a client before the upgrade is completed.
 
 ### Changed
 

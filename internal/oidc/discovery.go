@@ -6,6 +6,7 @@ import (
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 
 	"github.com/oathid/oathid/internal/httpx"
+	"github.com/oathid/oathid/internal/keys"
 )
 
 // supportedScopes are the scopes of the discovery document.
@@ -38,7 +39,7 @@ func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 			oidc.GrantTypeCode, oidc.GrantTypeRefreshToken, oidc.GrantTypeClientCredentials,
 		},
 		SubjectTypesSupported:                           []string{"public"},
-		IDTokenSigningAlgValuesSupported:                []string{"RS256"},
+		IDTokenSigningAlgValuesSupported:                keys.AlgorithmNames(),
 		TokenEndpointAuthMethodsSupported:               authMethods,
 		TokenEndpointAuthSigningAlgValuesSupported:      assertionAlgNames(),
 		RevocationEndpointAuthMethodsSupported:          authMethods,
@@ -55,7 +56,7 @@ func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 }
 
 // jwks writes the public keys of the tenant: the next, the current and the
-// previous key.
+// previous key of each algorithm.
 func (p *Provider) jwks(w http.ResponseWriter, r *http.Request) {
 	t := tenantOf(w, r)
 	if t == nil {
