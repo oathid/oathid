@@ -13,12 +13,12 @@ func TestRegistry(t *testing.T) {
 			t.Errorf("step %q is not registered", name)
 		}
 	}
-	for _, name := range []string{typeSignIn, typeRegistration, typeVerification, typeSettings} {
+	for _, name := range []string{typeSignIn, typeRegistration, typeVerification, typeSettings, typeStepUp} {
 		if _, ok := flowKinds[name]; !ok {
 			t.Errorf("flow type %q is not registered", name)
 		}
 	}
-	if got := flowKindList(); got != "registration, settings, sign_in or verification" {
+	if got := flowKindList(); got != "registration, settings, sign_in, step_up or verification" {
 		t.Errorf("flowKindList = %q", got)
 	}
 	expectPanic(t, "step", func() { registerStep(stepCode, steps[stepCode]) })

@@ -30,6 +30,14 @@ type authState struct {
 	// TargetACR is the ACR value that the flow must get, for example from the
 	// acr_values parameter. An empty value means no requirement.
 	TargetACR string `json:"target_acr,omitempty"`
+	// ACRValues are the requested ACR values that OathID knows, in the sequence of
+	// preference. The target is the first value that the person can get
+	// (resolveTarget).
+	ACRValues []string `json:"acr_values,omitempty"`
+	// MinACR is the lowest target: the ACR value of the session of a step_up flow.
+	MinACR string `json:"min_acr,omitempty"`
+	// Resolved tells that resolveTarget set the target. The target then stays.
+	Resolved bool `json:"resolved,omitempty"`
 }
 
 // add records a completed factor.

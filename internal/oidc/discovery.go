@@ -7,6 +7,7 @@ import (
 
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/keys"
+	"github.com/oathid/oathid/internal/session"
 )
 
 // supportedScopes are the scopes of the discovery document.
@@ -44,6 +45,7 @@ func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 		TokenEndpointAuthSigningAlgValuesSupported:      assertionAlgNames(),
 		RevocationEndpointAuthMethodsSupported:          authMethods,
 		RevocationEndpointAuthSigningAlgValuesSupported: assertionAlgNames(),
+		ACRValuesSupported:                              session.SupportedACR,
 		ClaimsSupported: []string{
 			"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "acr", "amr", "sid", "email", "email_verified", "name",
 		},

@@ -46,7 +46,10 @@ type fakeFlows struct {
 	returnTo string
 	client   string
 	consent  *flow.ConsentRequest
-	session  string
+	// session is the session of the last consent flow or step_up flow.
+	session string
+	// unreachable are the ACR values that the person cannot get in a step_up flow.
+	unreachable map[string]bool
 }
 
 func (f *fakeFlows) StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, returnTo string, consent *flow.ConsentRequest) (string, error) {
@@ -57,6 +60,15 @@ func (f *fakeFlows) StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t
 func (f *fakeFlows) StartConsentFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, s *store.Session, returnTo string, consent flow.ConsentRequest) (string, error) {
 	f.returnTo, f.client, f.consent, f.session = returnTo, c.ID, &consent, s.ID
 	return "flw_consent", nil
+}
+
+func (f *fakeFlows) CanStepUp(ctx context.Context, t *store.Tenant, s *store.Session, acr string) (bool, error) {
+	return !f.unreachable[acr], nil
+}
+
+func (f *fakeFlows) StartStepUpFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, s *store.Session, returnTo string) (string, error) {
+	f.returnTo, f.client, f.consent, f.session = returnTo, c.ID, nil, s.ID
+	return "flw_stepup", nil
 }
 
 type env struct {
@@ -736,7 +748,7 @@ func TestNativeCode(t *testing.T) {
 
 func TestAuthorizeReauthentication(t *testing.T) {
 	e := newEnv(t)
-	_, _, cookie := e.signIn("fay@example.com", "Fay")
+	_, sess, cookie := e.signIn("fay@example.com", "Fay")
 	_, challenge := pkce()
 	base := url.Values{
 		"response_type": {"code"}, "client_id": {spaClient}, "redirect_uri": {spaRedirect}, "scope": {"openid"},
@@ -756,7 +768,9 @@ func TestAuthorizeReauthentication(t *testing.T) {
 		e.flows.returnTo = ""
 		resp := e.get("/oauth2/authorize?"+q.Encode(), cookie, nil)
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != uiURL+"/sign-in?flow=flw_test" {
+		// The session gets a new authentication in a step_up flow.
+		if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != uiURL+"/step-up?flow=flw_stepup" ||
+			e.flows.session != sess.ID {
 			t.Fatalf("%s: %d %s", name, resp.StatusCode, resp.Header.Get("Location"))
 		}
 		back, _ := url.Parse(e.flows.returnTo)

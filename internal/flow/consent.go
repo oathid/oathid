@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"slices"
 	"time"
 
@@ -200,19 +199,11 @@ func signInResult(o *op) (any, error) {
 // access_denied, the state and the issuer (RFC 9207). The authorize endpoint made
 // sure that the redirect URI is a redirect URI of the client.
 func deniedRedirect(t *store.Tenant, cr *ConsentRequest) string {
-	u, err := url.Parse(cr.RedirectURI)
+	to, err := oauthErrorURL(t, cr.RedirectURI, cr.State, oauthAccessDenied, "the person denied the consent")
 	if err != nil {
 		return cr.RedirectURI
 	}
-	q := u.Query()
-	q.Set("error", "access_denied")
-	q.Set("error_description", "the person denied the consent")
-	if cr.State != "" {
-		q.Set("state", cr.State)
-	}
-	q.Set("iss", t.Issuer)
-	u.RawQuery = q.Encode()
-	return u.String()
+	return to
 }
 
 // consentNodes returns the nodes of the consent group of the settings step: a text

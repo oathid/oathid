@@ -9,7 +9,6 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/oathid/oathid/internal/httpx"
-	"github.com/oathid/oathid/internal/session"
 	"github.com/oathid/oathid/internal/store"
 )
 
@@ -107,21 +106,7 @@ func settingsReauthenticated(o *op) error {
 	if s == nil || !s.Active(o.now) {
 		return httpx.E(httpx.ErrUnauthenticated, "")
 	}
-	methods := append([]string{}, s.Methods...)
-	for _, m := range o.d.Auth.methods() {
-		methods = appendNew(methods, m)
-	}
-	amr := append([]string{}, s.AMR...)
-	for _, v := range o.d.Auth.amr() {
-		amr = appendNew(amr, v)
-	}
-	// Only the factors of this authentication can raise the level: the earlier
-	// factors of the session can be old.
-	acr := o.d.Auth.acr()
-	if s.ACR == session.AAL2 {
-		acr = session.AAL2
-	}
-	if err := o.e.d.Sessions.Reauthenticate(o.ctx, o.q, o.t, s, amr, acr, methods); err != nil {
+	if err := o.reauthenticate(s, true); err != nil {
 		return err
 	}
 	o.d.Auth.Factors = nil

@@ -181,6 +181,12 @@ func planConfig(p setupParams, c1, c2 client) map[string]any {
 			{"click", "id", "sign-in"},
 		},
 	}
+	// prompt=login and max_age send the browser to the step-up page. It has the
+	// same button.
+	stepUp := map[string]any{
+		"task": "Step up", "optional": true, "match": p.Issuer + "/step-up*",
+		"commands": signIn["commands"],
+	}
 	complete := map[string]any{
 		"task": "Verify complete", "match": callback,
 		"commands": [][]any{{"wait", "id", "submission_complete", 10}},
@@ -205,7 +211,7 @@ func planConfig(p setupParams, c1, c2 client) map[string]any {
 		"client_secret_post": map[string]any{"client_id": c1.ID, "client_secret": c1.Secret},
 		"browser": []any{map[string]any{
 			"match": p.Issuer + "/oauth2/authorize*",
-			"tasks": []any{signIn, complete},
+			"tasks": []any{signIn, stepUp, complete},
 		}},
 		// Two modules expect an error page for a redirect URI that is not
 		// registered. The page source fills the image placeholder.

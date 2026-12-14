@@ -45,6 +45,9 @@ type flowKind struct {
 	// prepare changes the data of a new flow before the engine stores it, for
 	// example to add the passkey options. It is optional.
 	prepare func(ctx context.Context, e *Engine, t *store.Tenant, d *flowData)
+	// start changes a new flow and its data before the engine stores them, after
+	// prepare. An error stops the start of the flow. It is optional.
+	start func(ctx context.Context, e *Engine, t *store.Tenant, f *store.Flow, d *flowData) error
 	// result returns the result of the completed flow. It is optional: the default
 	// is the result of a sign-in (defaultResult).
 	result func(o *op) (any, error)
@@ -52,6 +55,9 @@ type flowKind struct {
 	// session tells that the flow starts only with the current session and belongs
 	// to that session.
 	session bool
+	// code tells that a native flow of the current session gives an authorization
+	// code. Thus its start must have the PKCE values.
+	code bool
 	// firstStep is the step of a new flow. The default is the identifier step.
 	firstStep string
 	// choiceStep is the step that offers the authentication methods when the flow
