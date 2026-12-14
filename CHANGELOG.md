@@ -9,6 +9,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
 ### Added
 
 - Security keys as a second factor. The `settings` flow adds and removes security keys.
@@ -137,7 +139,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/oathid/oathid/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/oathid/oathid/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/oathid/oathid/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/oathid/oathid/releases/tag/v0.1.0
