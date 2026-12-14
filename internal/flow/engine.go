@@ -60,13 +60,27 @@ type Deps struct {
 type Engine struct {
 	d     Deps
 	codes CodeIssuer
+	// wait waits for the delay of a submit. Only a test replaces it.
+	wait func(ctx context.Context, d time.Duration) bool
 
 	mu sync.Mutex
 	wa map[string]cachedWebAuthn
 }
 
 // New makes an engine.
-func New(d Deps) *Engine { return &Engine{d: d, wa: map[string]cachedWebAuthn{}} }
+func New(d Deps) *Engine { return &Engine{d: d, wait: sleep, wa: map[string]cachedWebAuthn{}} }
+
+// sleep waits for the duration d. It returns false if ctx stops before the end of d.
+func sleep(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
 
 // SetCodeIssuer sets the issuer of authorization codes for native flows.
 func (e *Engine) SetCodeIssuer(c CodeIssuer) { e.codes = c }

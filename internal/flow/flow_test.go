@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -671,15 +672,26 @@ func TestCodeGuessingOwnerSignsIn(t *testing.T) {
 func TestCodeCheckAfterBlockStarts(t *testing.T) {
 	h := newHarness(t)
 	h.withDefaultRisk()
+	// The delay of the submit waits for the test, not for a timer. Thus the block
+	// starts after the risk evaluation and before the code check on each run.
+	waiting, release := make(chan struct{}, 1), make(chan struct{})
+	h.eng.wait = func(ctx context.Context, _ time.Duration) bool {
+		select {
+		case waiting <- struct{}{}:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-release:
+			return true
+		}
+	}
+	// If the test stops before the end, the cleanup lets the submit continue. Then the
+	// server can close.
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free)
 	ctx := context.Background()
-	pol, err := h.s.Q().GetRiskPolicy(ctx, h.ten.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pol.Policy.DelayMS = 500
-	if err := h.s.Q().PutRiskPolicy(ctx, pol, pol.Version); err != nil {
-		t.Fatal(err)
-	}
 	ident := h.createIdentity("known@example.com")
 	b := h.browser()
 	b.ip = "203.0.113.50"
@@ -697,18 +709,23 @@ func TestCodeCheckAfterBlockStarts(t *testing.T) {
 		}
 	}
 	// 3 incorrect codes for the identifier from a different source: the next code
-	// submit gets a delay of 500 ms.
+	// submit gets a delay.
 	for i := 0; i < 3; i++ {
 		failure(risk.Input{IP: "198.51.100.9", Identifier: "known@example.com", IdentityID: ident.ID})
 	}
 	done := make(chan result, 1)
 	go func() { done <- b.submit(flowID, "code", map[string]any{"code": correct}) }()
-	time.Sleep(150 * time.Millisecond)
+	select {
+	case <-waiting:
+	case res := <-done:
+		t.Fatalf("no delay before the code check: %d %s", res.status, res.raw)
+	}
 	// During the delay, the source gets a block after incorrect codes for a different
 	// identifier.
 	for i := 0; i < 10; i++ {
 		failure(risk.Input{IP: "203.0.113.50", Identifier: "other@example.com"})
 	}
+	free()
 	res = <-done
 	expectStatus(t, res, http.StatusTooManyRequests, "rate_limited")
 }
