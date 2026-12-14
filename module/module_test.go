@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/oathid/oathid/ext/audit"
+	"github.com/oathid/oathid/ext/email"
 	"github.com/oathid/oathid/ext/keys"
 	"github.com/oathid/oathid/module"
 )
@@ -160,8 +161,11 @@ func TestCheckAndSelected(t *testing.T) {
 		slot, id string
 		want     error
 	}{
-		{"email.sender", "keys.test_c", module.ErrUnknownSlot},
+		{"nothere.slot", "keys.test_c", module.ErrUnknownSlot},
 		{"", "keys.test_c", module.ErrUnknownSlot},
+		{module.SlotEmailSender, "keys.test_c", module.ErrWrongInterface},
+		{module.SlotSMSProvider, "audit.test_c", module.ErrWrongInterface},
+		{module.SlotSMSProvider, "sms.nothere", module.ErrUnknownModule},
 		{module.SlotKeyDriver, "keys.nothere", module.ErrUnknownModule},
 		{module.SlotKeyDriver, "", module.ErrUnknownModule},
 		{module.SlotKeyDriver, "audit.test_c", module.ErrWrongInterface},
@@ -177,8 +181,15 @@ func TestCheckAndSelected(t *testing.T) {
 	if got := module.Selected(map[string]string{module.SlotKeyDriver: "keys.test_c"}, module.SlotKeyDriver); got != "keys.test_c" {
 		t.Fatalf("Selected: %q", got)
 	}
-	if got := module.Slots(); !slices.Equal(got, []string{"keys.driver"}) {
+	if got := module.Slots(); !slices.Equal(got, []string{"email.sender", "keys.driver", "sms.provider"}) {
 		t.Fatalf("Slots: %v", got)
+	}
+	// The slot sms.provider has no built-in module.
+	if got := module.Selected(nil, module.SlotSMSProvider); got != "" {
+		t.Fatalf("Selected of sms.provider without a value: %q", got)
+	}
+	if got := module.Selected(nil, module.SlotEmailSender); got != "email.smtp" {
+		t.Fatalf("Selected of email.sender without a value: %q", got)
 	}
 }
 
@@ -247,14 +258,69 @@ func TestCatalog(t *testing.T) {
 			t.Errorf("LookupInterface(%s): %+v", i.ID, got)
 		}
 	}
-	want := []string{"audit.Sink/v1", "intelligence.Source/v1", "keys.Driver/v1", "replication.Replicator/v1"}
+	want := []string{"audit.Sink/v1", "email.Sender/v1", "intelligence.Source/v1", "keys.Driver/v1",
+		"replication.Replicator/v1", "sms.Sender/v1", "social.Provider/v1"}
 	if !slices.Equal(ids, want) {
 		t.Fatalf("Interfaces: %v", ids)
 	}
-	if got := module.CoreAPI().String(); got != "1.0" {
+	if got := module.CoreAPI().String(); got != "1.1" {
 		t.Fatalf("CoreAPI: %s", got)
 	}
-	if module.KeyDriverV1.Info().Slot != module.SlotKeyDriver {
-		t.Fatalf("KeyDriverV1: %+v", module.KeyDriverV1.Info())
+	for _, c := range []struct {
+		got  module.InterfaceInfo
+		want module.InterfaceInfo
+	}{
+		{module.KeyDriverV1.Info(), module.InterfaceInfo{ID: "keys.Driver/v1", Slot: "keys.driver", Builtin: "keys.local", Since: module.CoreAPIv1_0}},
+		{module.EmailSenderV1.Info(), module.InterfaceInfo{ID: "email.Sender/v1", Slot: "email.sender", Builtin: "email.smtp", Since: module.CoreAPIv1_1}},
+		{module.SMSSenderV1.Info(), module.InterfaceInfo{ID: "sms.Sender/v1", Slot: "sms.provider", Since: module.CoreAPIv1_1}},
+		{module.SocialProviderV1.Info(), module.InterfaceInfo{ID: "social.Provider/v1", Since: module.CoreAPIv1_1}},
+	} {
+		if c.got != c.want {
+			t.Errorf("catalog entry %+v, want %+v", c.got, c.want)
+		}
+	}
+}
+
+// A connector interface of core API 1.1 refuses a module that gives core API 1.0.
+func TestConnectorNeedsCoreAPI11(t *testing.T) {
+	expectPanic(t, "needs core API 1.1 or newer", func() {
+		module.Register(module.EmailSenderV1, module.Info[email.Sender]{ID: "email.test_old", CoreAPI: module.CoreAPIv1_0,
+			New: func(module.Context) (email.Sender, error) { return nil, nil }})
+	})
+}
+
+// The registry keeps the configuration schema of a module. Core API 1.1 is
+// necessary for a schema, and the schema must be a JSON object.
+func TestConfigSchema(t *testing.T) {
+	schema := []byte(`{"type": "object", "properties": {"region": {"enum": ["eu", "us"]}}}`)
+	register(t, module.KeyDriverV1, module.Info[keys.Driver]{ID: "keys.test_schema", CoreAPI: module.CoreAPIv1_1, New: newDriver,
+		ConfigSchema: schema})
+	e, ok := module.Get("keys.test_schema")
+	if !ok || string(e.ConfigSchema) != string(schema) {
+		t.Fatalf("Get: %+v", e)
+	}
+	// The registry keeps a copy: a change of the bytes of the caller does not change it.
+	schema[0], e.ConfigSchema[0] = ' ', ' '
+	if e, _ := module.Get("keys.test_schema"); e.ConfigSchema[0] != '{' {
+		t.Fatalf("the registry did not keep a copy: %s", e.ConfigSchema)
+	}
+	register(t, module.KeyDriverV1, module.Info[keys.Driver]{ID: "keys.test_no_schema", CoreAPI: module.CoreAPIv1_1, New: newDriver})
+	if e, ok := module.Get("keys.test_no_schema"); !ok || e.ConfigSchema != nil {
+		t.Fatalf("a module without a schema: %+v", e)
+	}
+	for _, c := range []struct {
+		name, want string
+		info       module.Info[keys.Driver]
+	}{
+		{"core API 1.0", "needs core API 1.1 or newer", module.Info[keys.Driver]{ID: "keys.test_schema_old", CoreAPI: module.CoreAPIv1_0,
+			New: newDriver, ConfigSchema: []byte(`{}`)}},
+		{"not JSON", "not a JSON object", module.Info[keys.Driver]{ID: "keys.test_schema_json", CoreAPI: module.CoreAPIv1_1,
+			New: newDriver, ConfigSchema: []byte(`{"type":`)}},
+		{"not an object", "not a JSON object", module.Info[keys.Driver]{ID: "keys.test_schema_array", CoreAPI: module.CoreAPIv1_1,
+			New: newDriver, ConfigSchema: []byte(`[]`)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			expectPanic(t, c.want, func() { module.Register(module.KeyDriverV1, c.info) })
+		})
 	}
 }

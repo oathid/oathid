@@ -63,6 +63,37 @@ func (q *Q) GetTenantModules(ctx context.Context, id string) (map[string]string,
 	return mods, nil
 }
 
+// ModuleSettings are the members modules and module_config of the settings of a
+// tenant.
+type ModuleSettings struct {
+	// Modules is the module of each slot. A slot without a value uses its built-in
+	// module.
+	Modules map[string]string
+	// Config is the configuration of the module of each slot.
+	Config map[string]json.RawMessage
+}
+
+// GetTenantModuleSettings reads settings.modules and settings.module_config of a
+// tenant.
+func (q *Q) GetTenantModuleSettings(ctx context.Context, id string) (ModuleSettings, error) {
+	var mods, cfg []byte
+	if err := q.db.QueryRow(ctx, `SELECT settings->'modules', settings->'module_config' FROM tenants WHERE id = $1`, id).Scan(&mods, &cfg); err != nil {
+		return ModuleSettings{}, mapErr(err)
+	}
+	var out ModuleSettings
+	if len(mods) > 0 {
+		if err := json.Unmarshal(mods, &out.Modules); err != nil {
+			return ModuleSettings{}, err
+		}
+	}
+	if len(cfg) > 0 {
+		if err := json.Unmarshal(cfg, &out.Config); err != nil {
+			return ModuleSettings{}, err
+		}
+	}
+	return out, nil
+}
+
 // GetTenantBySlug reads a tenant by slug.
 func (q *Q) GetTenantBySlug(ctx context.Context, slug string) (*Tenant, error) {
 	return scanTenant(q.db.QueryRow(ctx, `SELECT `+tenantCols+` FROM tenants WHERE slug = $1`, slug))

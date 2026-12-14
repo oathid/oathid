@@ -41,6 +41,10 @@ type TenantSettings struct {
 	// PasswordMinLength is the minimum length of a new password, in Unicode code
 	// points after the NFKC normalization. 0: DefaultPasswordMinLength.
 	PasswordMinLength int `json:"password_min_length,omitempty"`
+	// ModuleConfig gives the configuration of the module of a slot: the slot name to
+	// a JSON object. The configuration schema of the module validates it. It holds
+	// no secret value.
+	ModuleConfig map[string]json.RawMessage `json:"module_config,omitempty"`
 }
 
 // WebAuthnConf is the WebAuthn relying party of a tenant.

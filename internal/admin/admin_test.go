@@ -35,11 +35,19 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessWith(t, func(*admin.Deps) {})
+}
+
+// newHarnessWith makes a harness. edit changes the dependencies of the Admin API.
+func newHarnessWith(t *testing.T, edit func(*admin.Deps)) *harness {
+	t.Helper()
 	s := storetest.New(t)
 	km := keys.NewManager(s, storetest.MasterKey(t))
-	api := admin.New(admin.Deps{
+	d := admin.Deps{
 		Store: s, Keys: km, Tenants: tenant.NewResolver(s, ""), Sessions: session.New(s), Risk: risk.New(s),
-	})
+	}
+	edit(&d)
+	api := admin.New(d)
 	r := chi.NewRouter()
 	r.Use(httpx.Trace)
 	r.NotFound(httpx.NotFound)

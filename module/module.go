@@ -15,13 +15,16 @@
 //	}
 //
 // The member settings.modules of a tenant selects a module for a slot by its module
-// ID, for example {"keys.driver": "keys.acme"}. The reference page of the interface
-// catalog (docs/reference/interface-catalog.md) lists the interfaces, their slots and
-// their built-in modules.
+// ID, for example {"keys.driver": "keys.acme"}. The member settings.module_config
+// gives the configuration of the module of a slot for the tenant. The reference page
+// of the interface catalog (docs/reference/interface-catalog.md) lists the
+// interfaces, their slots and their built-in modules.
 package module
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -38,7 +41,7 @@ import (
 // version is necessary for a module, an older core does not have its variable. Then
 // the Go compiler stops the build of the binary with this message:
 //
-//	undefined: module.CoreAPIv1_1
+//	undefined: module.CoreAPIv1_2
 //
 // In a new major version of the core API, the core removes the variables of the
 // previous major version. Then the build of a module for the previous major version
@@ -53,10 +56,14 @@ var (
 	// keys.Driver/v1, intelligence.Source/v1, audit.Sink/v1 and
 	// replication.Replicator/v1.
 	CoreAPIv1_0 = APIVersion{major: 1, minor: 0}
+	// CoreAPIv1_1 is the core API version 1.1: the configuration schema of a module
+	// (Info.ConfigSchema) and the connector interfaces email.Sender/v1,
+	// sms.Sender/v1 and social.Provider/v1.
+	CoreAPIv1_1 = APIVersion{major: 1, minor: 1}
 )
 
 // CoreAPI returns the newest core API version of this core.
-func CoreAPI() APIVersion { return CoreAPIv1_0 }
+func CoreAPI() APIVersion { return CoreAPIv1_1 }
 
 // Major returns the major version.
 func (v APIVersion) Major() int { return v.major }
@@ -99,6 +106,14 @@ type Info[T any] struct {
 	// New makes an instance of the module. The core calls it one time for each
 	// process, when it first needs the module.
 	New func(Context) (T, error)
+	// ConfigSchema is the JSON Schema (draft 2020-12) of the configuration of the
+	// module for a tenant: the member of settings.module_config for the slot of
+	// the module. The configuration is a JSON object. The Admin API refuses a
+	// configuration that does not agree with the schema. If ConfigSchema is empty,
+	// the module has no configuration: the Admin API accepts only an empty object.
+	// The configuration must not contain secret values. Core API 1.1 or newer is
+	// necessary for a module with a ConfigSchema.
+	ConfigSchema json.RawMessage
 }
 
 // Entry gives the data of a registered module.
@@ -110,6 +125,9 @@ type Entry struct {
 	Interface string
 	// CoreAPI is the core API version that is necessary for the module.
 	CoreAPI APIVersion
+	// ConfigSchema is the JSON Schema of the configuration of the module, or nil
+	// if the module has no configuration.
+	ConfigSchema json.RawMessage
 }
 
 type registered struct {
@@ -150,9 +168,20 @@ func Register[T any](iface *Interface[T], m Info[T]) {
 		panic(fmt.Sprintf("module: Register: the module %s implements %s, which needs core API %s or newer: the module gives %s",
 			m.ID, iface.info.ID, iface.info.Since, m.CoreAPI))
 	}
+	var schema json.RawMessage
+	if len(m.ConfigSchema) > 0 {
+		if m.CoreAPI.Less(CoreAPIv1_1) {
+			panic(fmt.Sprintf("module: Register: the module %s has a configuration schema, which needs core API 1.1 or newer: the module gives %s",
+				m.ID, m.CoreAPI))
+		}
+		if !isObject(m.ConfigSchema) {
+			panic(fmt.Sprintf("module: Register: the configuration schema of the module %s is not a JSON object", m.ID))
+		}
+		schema = bytes.Clone(m.ConfigSchema)
+	}
 	newT := m.New
 	r := &registered{
-		Entry:  Entry{ID: m.ID, Interface: iface.info.ID, CoreAPI: m.CoreAPI},
+		Entry:  Entry{ID: m.ID, Interface: iface.info.ID, CoreAPI: m.CoreAPI, ConfigSchema: schema},
 		newAny: func(c Context) (any, error) { return newT(c) },
 	}
 	mu.Lock()
@@ -163,6 +192,12 @@ func Register[T any](iface *Interface[T], m Info[T]) {
 	modules[m.ID] = r
 }
 
+// isObject tells if b is a valid JSON object.
+func isObject(b []byte) bool {
+	t := bytes.TrimSpace(b)
+	return len(t) > 0 && t[0] == '{' && json.Valid(t)
+}
+
 // Get returns the registered module with the ID.
 func Get(id string) (Entry, bool) {
 	mu.RLock()
@@ -171,7 +206,15 @@ func Get(id string) (Entry, bool) {
 	if !ok {
 		return Entry{}, false
 	}
-	return r.Entry, true
+	return r.entry(), true
+}
+
+// entry returns a copy of the entry. The caller cannot change the schema of the
+// registry.
+func (r *registered) entry() Entry {
+	e := r.Entry
+	e.ConfigSchema = bytes.Clone(e.ConfigSchema)
+	return e
 }
 
 // List returns the registered modules in the sequence of their IDs.
@@ -179,7 +222,7 @@ func List() []Entry {
 	mu.RLock()
 	out := make([]Entry, 0, len(modules))
 	for _, r := range modules {
-		out = append(out, r.Entry)
+		out = append(out, r.entry())
 	}
 	mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

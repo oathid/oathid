@@ -1,0 +1,180 @@
+// Package connectors has the built-in connector modules of the core, and keeps the
+// instances of the connector modules of a process.
+//
+// The built-in modules are email.smtp (email.Sender/v1) and sms.console
+// (sms.Sender/v1, only in the dev role). The core gives them their configuration in
+// the context of module.New. Thus a module of a different package cannot read the
+// configuration, for example the password in OATHID_SMTP_URL.
+package connectors
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/oathid/oathid/ext/email"
+	"github.com/oathid/oathid/ext/sms"
+	"github.com/oathid/oathid/module"
+)
+
+// The module IDs of the built-in connectors.
+const (
+	// EmailSMTP sends the emails through the SMTP server of OATHID_SMTP_URL. In the
+	// dev role without SMTP, it writes each email to the standard output.
+	EmailSMTP = "email.smtp"
+	// SMSConsole writes each SMS to the standard output. It operates only in the
+	// dev role.
+	SMSConsole = "sms.console"
+)
+
+// Config is the configuration of the built-in connectors of a process.
+type Config struct {
+	// SMTPURL is the SMTP server of email.smtp (OATHID_SMTP_URL), for example
+	// smtp://mailpit:1025.
+	SMTPURL string
+	// ConsoleEmail makes email.smtp write each email to Out: the dev role without
+	// SMTP.
+	ConsoleEmail bool
+	// Dev is the dev role. Only the dev role can make sms.console.
+	Dev bool
+	// Out receives the messages of the console. The default is the standard output.
+	Out io.Writer
+}
+
+// EmailReady tells if email.smtp can send an email: through SMTP or to the console.
+// If it cannot, the emails of the tenants with email.smtp stay in the outbox.
+func (c Config) EmailReady() bool { return c.SMTPURL != "" || c.ConsoleEmail }
+
+// configKey is the context key of the Config. Only the context of a built-in module
+// has it.
+type configKey struct{}
+
+// codeKey is the context key of the one-time code of a message.
+type codeKey struct{}
+
+// WithCode returns a context with the one-time code of a message. The console of
+// the dev role shows the code. A module of a different package cannot read it.
+func WithCode(ctx context.Context, code string) context.Context {
+	return context.WithValue(ctx, codeKey{}, code)
+}
+
+func codeFrom(ctx context.Context) string {
+	c, _ := ctx.Value(codeKey{}).(string)
+	return c
+}
+
+// SMSProvider returns the module ID of the slot sms.provider of a tenant. The slot
+// has no built-in module. In the dev role, a tenant without a module uses
+// sms.console. Else SMSProvider returns an empty string: the tenant cannot send an
+// SMS.
+func SMSProvider(modules map[string]string, dev bool) string {
+	if id := module.Selected(modules, module.SlotSMSProvider); id != "" {
+		return id
+	}
+	if dev {
+		return SMSConsole
+	}
+	return ""
+}
+
+// DevOnly tells if the module with the ID operates only in the dev role.
+func DevOnly(id string) bool { return id == SMSConsole }
+
+// Set makes one instance of each connector module of a process, and keeps it. All
+// tenants use the same instance.
+type Set struct {
+	cfg   Config
+	email instances[email.Sender]
+	sms   instances[sms.Sender]
+}
+
+// NewSet makes a set with the configuration of the built-in connectors.
+func NewSet(cfg Config) *Set {
+	if cfg.Out == nil {
+		cfg.Out = os.Stdout
+	}
+	return &Set{
+		cfg:   cfg,
+		email: instances[email.Sender]{iface: module.EmailSenderV1},
+		sms:   instances[sms.Sender]{iface: module.SMSSenderV1},
+	}
+}
+
+// Config returns the configuration of the built-in connectors.
+func (s *Set) Config() Config { return s.cfg }
+
+// Email returns the instance of the email module with the ID.
+func (s *Set) Email(id string) (email.Sender, error) {
+	return s.email.get(s.contextFor(id), id)
+}
+
+// SMS returns the instance of the SMS module with the ID.
+func (s *Set) SMS(id string) (sms.Sender, error) {
+	return s.sms.get(s.contextFor(id), id)
+}
+
+// contextFor returns the context of module.New for the module. Only a built-in
+// module gets the configuration.
+func (s *Set) contextFor(id string) context.Context {
+	ctx := context.Background()
+	if id == EmailSMTP || id == SMSConsole {
+		ctx = context.WithValue(ctx, configKey{}, s.cfg)
+	}
+	return ctx
+}
+
+// retryAfter is the time after a failed start of a module before the set starts it
+// again. In this time, the set gives the error again.
+const retryAfter = 10 * time.Second
+
+// instances keeps the instances of the modules of one interface.
+type instances[T any] struct {
+	iface *module.Interface[T]
+	mu    sync.Mutex
+	slots map[string]*slot[T]
+}
+
+// slot holds the instance of one module. Its lock makes sure that only one
+// goroutine starts the module. The start of a different module does not wait.
+type slot[T any] struct {
+	mu     sync.Mutex
+	v      T
+	ok     bool
+	err    error
+	failed time.Time
+}
+
+func (in *instances[T]) get(ctx context.Context, id string) (T, error) {
+	in.mu.Lock()
+	if in.slots == nil {
+		in.slots = map[string]*slot[T]{}
+	}
+	sl := in.slots[id]
+	if sl == nil {
+		sl = &slot[T]{}
+		in.slots[id] = sl
+	}
+	in.mu.Unlock()
+
+	sl.mu.Lock()
+	defer sl.mu.Unlock()
+	if sl.ok {
+		return sl.v, nil
+	}
+	if sl.err != nil && time.Since(sl.failed) < retryAfter {
+		var zero T
+		return zero, sl.err
+	}
+	v, err := module.New(in.iface, id, module.Context{Context: ctx, Logger: slog.Default()})
+	if err != nil {
+		sl.err, sl.failed = fmt.Errorf("connectors: %w", err), time.Now()
+		var zero T
+		return zero, sl.err
+	}
+	sl.v, sl.ok, sl.err = v, true, nil
+	return v, nil
+}

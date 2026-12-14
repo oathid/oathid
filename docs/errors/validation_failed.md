@@ -25,6 +25,10 @@ One or more fields of the request do not obey the schema of the API. The `errors
   implement the interface of its slot. The
   [interface catalog](../reference/interface-catalog.md) gives the codes of the field
   errors.
+- A configuration of `settings.module_config` of a tenant does not agree with the
+  configuration schema of the module of its slot. The pointer of the field error gives
+  the location in the configuration, for example
+  `/settings/module_config/sms.provider/region`.
 
 ## What to do
 

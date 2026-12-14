@@ -290,7 +290,7 @@ func (o *op) sendRecovered(addr string) error {
 	if err != nil {
 		return err
 	}
-	return events.SendEmail(o.ctx, o.q, o.t.ID, events.Email{From: from, To: addr, Subject: msg.Subject, Text: msg.Text})
+	return events.SendEmail(o.ctx, o.q, o.t.ID, events.Email{From: from, To: addr, Subject: msg.Subject, Text: msg.Text, Kind: i18n.KindAccountRecovered})
 }
 
 // recoveryPasskeyOffer makes the options of a new passkey. The options exclude the

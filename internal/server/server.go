@@ -26,6 +26,7 @@ import (
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/keys"
+	"github.com/oathid/oathid/internal/modconfig"
 	"github.com/oathid/oathid/internal/oidc"
 	"github.com/oathid/oathid/internal/risk"
 	"github.com/oathid/oathid/internal/session"
@@ -110,6 +111,10 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("OATHID_TRUSTED_PROXIES: %w", err)
 	}
+	// A binary with an incorrect configuration schema of a module does not start.
+	if err := modconfig.CheckSchemas(); err != nil {
+		return nil, err
+	}
 	a := &App{Cfg: cfg, Store: s, Keys: km, Build: BuildInfo{Version: "dev", Commit: "none", Date: "unknown"}, trusted: trusted}
 	rl := cfg.RateLimits
 	a.FlowLimit = httpx.NewRateLimiter(PolicyFlow, rl.Flow, rl.Window)
@@ -133,9 +138,10 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	a.Admin = admin.New(admin.Deps{
 		Store: s, Keys: km, Tenants: a.Tenants, Sessions: a.Sessions, Risk: a.Risk,
 		RateLimit: httpx.NewRateLimiter(PolicyAdmin, rl.Admin, rl.Window),
+		Dev:       cfg.Dev,
 	})
 	a.Worker = events.NewWorker(events.WorkerConfig{
-		Store: s, MasterKey: km.MasterKey(), SMTPURL: cfg.SMTPURL, Console: consoleEmail(cfg),
+		Store: s, MasterKey: km.MasterKey(), SMTPURL: cfg.SMTPURL, Console: consoleEmail(cfg), Dev: cfg.Dev,
 	})
 	return a, nil
 }

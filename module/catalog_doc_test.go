@@ -48,6 +48,9 @@ func TestCatalogPage(t *testing.T) {
 		"intelligence.Source/v1":    "github.com/oathid/oathid/ext/intelligence",
 		"audit.Sink/v1":             "github.com/oathid/oathid/ext/audit",
 		"replication.Replicator/v1": "github.com/oathid/oathid/ext/replication",
+		"email.Sender/v1":           "github.com/oathid/oathid/ext/email",
+		"sms.Sender/v1":             "github.com/oathid/oathid/ext/sms",
+		"social.Provider/v1":        "github.com/oathid/oathid/ext/social",
 	}
 	for _, i := range module.Interfaces() {
 		status := "Current"
