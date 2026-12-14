@@ -31,6 +31,9 @@ const (
 	BeforeRegistrationHook = "before_registration"
 	AfterRegistrationHook  = "after_registration"
 	BeforeTokenHook        = "before_token"
+	// MigrateCredentialHook has a response schema. Issue #43 adds the call of the
+	// hook to the client.
+	MigrateCredentialHook = "migrate_credential"
 )
 
 // Context is the context of a hook call.

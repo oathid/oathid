@@ -196,6 +196,11 @@ func TestValidResults(t *testing.T) {
 			`{"action":"allow","traits":null,"message":null}`,
 			`{"action":"deny"}`,
 		},
+		MigrateCredentialHook: {
+			`{"action":"not_found"}`,
+			`{"action":"reject"}`,
+			`{"action":"migrate","identity":{"traits":{"email":"ada@example.com"},"identifiers":[{"type":"email","value":"ada@example.com","verified":true}]}}`,
+		},
 	}
 	for hook, bodies := range valid {
 		for _, body := range bodies {
@@ -204,11 +209,20 @@ func TestValidResults(t *testing.T) {
 			}
 		}
 	}
+	for _, body := range []string{
+		`{"action":"migrate","identity":{"traits":{"email":"ada@example.com"}}}`,
+		`{"action":"migrate","identity":{"traits":{},"identifiers":[{"type":"username","value":"ada","verified":true}]}}`,
+		`{"action":"deny"}`,
+	} {
+		if err := validateResponse(MigrateCredentialHook, []byte(body)); err == nil {
+			t.Errorf("%s %s: the schema accepts it", MigrateCredentialHook, body)
+		}
+	}
 	if err := validateResponse(AfterRegistrationHook, []byte(`{}`)); err == nil {
 		t.Error("after_registration has a response schema")
 	}
 	names := slices.Sorted(maps.Keys(compiledSchemas))
-	if !slices.Equal(names, []string{BeforeRegistrationHook, BeforeTokenHook}) {
+	if !slices.Equal(names, []string{BeforeRegistrationHook, BeforeTokenHook, MigrateCredentialHook}) {
 		t.Fatalf("compiled schemas %v", names)
 	}
 }

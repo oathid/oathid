@@ -40,6 +40,32 @@ var responseSchemas = map[string]string{
 			}
 		}
 	}`,
+	MigrateCredentialHook: `{
+		"type": "object",
+		"required": ["action"],
+		"properties": {
+			"action": {"type": "string", "enum": ["migrate", "reject", "not_found"]},
+			"identity": {
+				"type": "object",
+				"required": ["traits", "identifiers"],
+				"properties": {
+					"traits": {"type": "object", "additionalProperties": true},
+					"identifiers": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"required": ["type", "value", "verified"],
+							"properties": {
+								"type": {"type": "string", "enum": ["email", "phone"]},
+								"value": {"type": "string"},
+								"verified": {"type": "boolean"}
+							}
+						}
+					}
+				}
+			}
+		}
+	}`,
 }
 
 // compiledSchemas are the compiled responseSchemas.
