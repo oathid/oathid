@@ -60,7 +60,7 @@ func (q *Q) GetTenantByDomain(ctx context.Context, domain string) (*Tenant, erro
 // ListTenants lists tenants in the sequence of their IDs.
 func (q *Q) ListTenants(ctx context.Context, p Page) ([]*Tenant, string, error) {
 	p = p.Norm()
-	rows, err := q.db.Query(ctx, `SELECT `+tenantCols+` FROM tenants WHERE id COLLATE "C" > $1 ORDER BY id COLLATE "C" LIMIT $2`, p.Cursor, p.Limit+1)
+	rows, err := q.db.Query(ctx, `SELECT `+tenantCols+` FROM tenants WHERE id > $1 ORDER BY id LIMIT $2`, p.Cursor, p.Limit+1)
 	if err != nil {
 		return nil, "", err
 	}
@@ -207,7 +207,7 @@ func (q *Q) GetClient(ctx context.Context, tenantID, id string) (*Client, error)
 // ListClients lists the clients of a tenant.
 func (q *Q) ListClients(ctx context.Context, tenantID string, p Page) ([]*Client, string, error) {
 	p = p.Norm()
-	rows, err := q.db.Query(ctx, `SELECT `+clientCols+` FROM clients WHERE tenant_id = $1 AND id COLLATE "C" > $2 ORDER BY id COLLATE "C" LIMIT $3`,
+	rows, err := q.db.Query(ctx, `SELECT `+clientCols+` FROM clients WHERE tenant_id = $1 AND id > $2 ORDER BY id LIMIT $3`,
 		tenantID, p.Cursor, p.Limit+1)
 	if err != nil {
 		return nil, "", err
@@ -264,7 +264,7 @@ func (q *Q) UpdateClient(ctx context.Context, c *Client, expectedVersion int) er
 // app, in the order of their IDs.
 func (q *Q) ListNativeApps(ctx context.Context, tenantID string) ([]*Client, error) {
 	rows, err := q.db.Query(ctx, `SELECT `+clientCols+` FROM clients WHERE tenant_id = $1 AND first_party
-		AND (cardinality(ios_app_ids) > 0 OR jsonb_array_length(android_apps) > 0) ORDER BY id COLLATE "C"`, tenantID)
+		AND (cardinality(ios_app_ids) > 0 OR jsonb_array_length(android_apps) > 0) ORDER BY id`, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +316,7 @@ func (q *Q) GetSchema(ctx context.Context, tenantID, id string) (*IdentitySchema
 func (q *Q) ListSchemas(ctx context.Context, tenantID string, p Page) ([]*IdentitySchema, string, error) {
 	p = p.Norm()
 	rows, err := q.db.Query(ctx, `SELECT tenant_id, id, name, schema, created_at FROM identity_schemas
-		WHERE tenant_id = $1 AND id COLLATE "C" > $2 ORDER BY id COLLATE "C" LIMIT $3`, tenantID, p.Cursor, p.Limit+1)
+		WHERE tenant_id = $1 AND id > $2 ORDER BY id LIMIT $3`, tenantID, p.Cursor, p.Limit+1)
 	if err != nil {
 		return nil, "", err
 	}
@@ -421,7 +421,7 @@ func (q *Q) ThemeForClient(ctx context.Context, tenantID, clientID string) (*The
 // ListThemes lists the themes of a tenant.
 func (q *Q) ListThemes(ctx context.Context, tenantID string, p Page) ([]*Theme, string, error) {
 	p = p.Norm()
-	rows, err := q.db.Query(ctx, `SELECT `+themeCols+` FROM themes WHERE tenant_id = $1 AND id COLLATE "C" > $2 ORDER BY id COLLATE "C" LIMIT $3`,
+	rows, err := q.db.Query(ctx, `SELECT `+themeCols+` FROM themes WHERE tenant_id = $1 AND id > $2 ORDER BY id LIMIT $3`,
 		tenantID, p.Cursor, p.Limit+1)
 	if err != nil {
 		return nil, "", err

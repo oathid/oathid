@@ -6,7 +6,7 @@ import "context"
 // The Admin API uses it for an API key that has a list of tenants.
 func (q *Q) ListTenantsIn(ctx context.Context, ids []string, p Page) ([]*Tenant, string, error) {
 	p = p.Norm()
-	rows, err := q.db.Query(ctx, `SELECT `+tenantCols+` FROM tenants WHERE id = ANY ($1) AND id COLLATE "C" > $2 ORDER BY id COLLATE "C" LIMIT $3`,
+	rows, err := q.db.Query(ctx, `SELECT `+tenantCols+` FROM tenants WHERE id = ANY ($1) AND id > $2 ORDER BY id LIMIT $3`,
 		nz(ids), p.Cursor, p.Limit+1)
 	if err != nil {
 		return nil, "", err

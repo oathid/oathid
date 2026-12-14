@@ -147,11 +147,11 @@ func (q *Q) ListIdentities(ctx context.Context, tenantID string, f IdentityFilte
 		rows, err = q.db.Query(ctx, `SELECT i.tenant_id, i.id, i.schema_id, i.state, i.traits, i.locked_until, i.lock_cause,
 			i.version, i.created_at, i.updated_at FROM identities i JOIN identifiers d
 			ON d.tenant_id = i.tenant_id AND d.identity_id = i.id
-			WHERE i.tenant_id = $1 AND d.type = $2 AND d.value = $3 AND i.id COLLATE "C" > $4 ORDER BY i.id COLLATE "C" LIMIT $5`,
+			WHERE i.tenant_id = $1 AND d.type = $2 AND d.value = $3 AND i.id > $4 ORDER BY i.id LIMIT $5`,
 			tenantID, f.IdentifierType, f.IdentifierValue, p.Cursor, p.Limit+1)
 	} else {
-		rows, err = q.db.Query(ctx, `SELECT `+identityCols+` FROM identities WHERE tenant_id = $1 AND id COLLATE "C" > $2
-			ORDER BY id COLLATE "C" LIMIT $3`, tenantID, p.Cursor, p.Limit+1)
+		rows, err = q.db.Query(ctx, `SELECT `+identityCols+` FROM identities WHERE tenant_id = $1 AND id > $2
+			ORDER BY id LIMIT $3`, tenantID, p.Cursor, p.Limit+1)
 	}
 	if err != nil {
 		return nil, "", err
@@ -249,7 +249,7 @@ func (q *Q) CreateCredential(ctx context.Context, c *Credential) error {
 // ListCredentials lists the credentials of an identity.
 func (q *Q) ListCredentials(ctx context.Context, tenantID, identityID string) ([]*Credential, error) {
 	rows, err := q.db.Query(ctx, `SELECT `+credentialCols+` FROM credentials WHERE tenant_id = $1 AND identity_id = $2
-		ORDER BY created_at, id COLLATE "C"`, tenantID, identityID)
+		ORDER BY created_at, id`, tenantID, identityID)
 	if err != nil {
 		return nil, err
 	}

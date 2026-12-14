@@ -141,7 +141,7 @@ func (q *Q) ListConsents(ctx context.Context, tenantID, identityID string) ([]*C
 	rows, err := q.db.Query(ctx, `SELECT cs.tenant_id, cs.identity_id, cs.client_id, cs.purpose, cs.policy_version,
 		cs.scopes, cs.granted_at, cs.updated_at, cs.revoked_at, coalesce(cl.name, '')
 		FROM consents cs LEFT JOIN clients cl ON cl.tenant_id = cs.tenant_id AND cl.id = cs.client_id
-		WHERE cs.tenant_id = $1 AND cs.identity_id = $2 ORDER BY cs.client_id COLLATE "C"`, tenantID, identityID)
+		WHERE cs.tenant_id = $1 AND cs.identity_id = $2 ORDER BY cs.client_id`, tenantID, identityID)
 	if err != nil {
 		return nil, err
 	}

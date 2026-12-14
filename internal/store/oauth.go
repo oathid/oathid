@@ -197,7 +197,7 @@ func (q *Q) ListTenantsWithoutKeys(ctx context.Context, algs []string) ([]string
 	rows, err := q.db.Query(ctx, `SELECT t.id FROM tenants t WHERE EXISTS (
 		SELECT 1 FROM unnest($1::text[]) AS a(alg) CROSS JOIN unnest(ARRAY['current', 'next']) AS s(state)
 		WHERE NOT EXISTS (SELECT 1 FROM signing_keys k WHERE k.tenant_id = t.id AND k.alg = a.alg AND k.state = s.state))
-		ORDER BY t.id COLLATE "C"`, algs)
+		ORDER BY t.id`, algs)
 	if err != nil {
 		return nil, err
 	}
