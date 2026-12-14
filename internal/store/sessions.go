@@ -36,6 +36,13 @@ func (q *Q) GetSession(ctx context.Context, tenantID, id string) (*Session, erro
 	return scanSession(q.db.QueryRow(ctx, `SELECT `+sessionCols+` FROM sessions WHERE tenant_id = $1 AND id = $2`, tenantID, id))
 }
 
+// GetSessionForUpdate reads a session by ID and locks its row until the end of the
+// transaction.
+func (q *Q) GetSessionForUpdate(ctx context.Context, tenantID, id string) (*Session, error) {
+	return scanSession(q.db.QueryRow(ctx, `SELECT `+sessionCols+` FROM sessions WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+		tenantID, id))
+}
+
 // GetSessionByToken reads a session by the hash of its cookie token.
 func (q *Q) GetSessionByToken(ctx context.Context, tenantID string, tokenHash []byte) (*Session, error) {
 	return scanSession(q.db.QueryRow(ctx, `SELECT `+sessionCols+` FROM sessions WHERE tenant_id = $1 AND token_hash = $2`,

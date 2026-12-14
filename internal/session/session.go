@@ -4,6 +4,9 @@ package session
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"time"
@@ -124,6 +127,36 @@ func ClearCookie(w http.ResponseWriter, t *store.Tenant) {
 		Secure:   tenant.Secure(t),
 		SameSite: http.SameSiteLaxMode,
 	})
+}
+
+// csrfPrefix separates the CSRF token of a session from other hashes of the cookie
+// token.
+const csrfPrefix = "oathid-session-csrf:"
+
+// CSRFToken returns the CSRF token of a session cookie token. The server keeps no copy:
+// the token is the base64url SHA-256 hash of the prefix and the cookie token. Never
+// write it to a log.
+func CSRFToken(cookieToken string) string {
+	sum := sha256.Sum256([]byte(csrfPrefix + cookieToken))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// CheckCSRF tells if got is the CSRF token of the cookie token. It compares in
+// constant time.
+func CheckCSRF(cookieToken, got string) bool {
+	if cookieToken == "" || got == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(CSRFToken(cookieToken)), []byte(got)) == 1
+}
+
+// CookieToken returns the value of the session cookie of the request, or "".
+func CookieToken(r *http.Request, t *store.Tenant) string {
+	c, err := r.Cookie(tenant.CookieName(t, CookieBase))
+	if err != nil {
+		return ""
+	}
+	return c.Value
 }
 
 // ErrNoSession tells that the request has no active session.

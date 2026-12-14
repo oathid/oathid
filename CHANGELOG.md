@@ -9,6 +9,17 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+### Added
+
+- The Flow API has the self-service session endpoints. `GET /v1/sessions` lists the
+  active sessions of the current identity, with the device, the authentication methods,
+  the times and a mark for the current session. `DELETE /v1/sessions/{session_id}`
+  revokes one session of the current identity and all its refresh tokens.
+- `GET /v1/session` gives `csrf_token` in browser mode. A browser sends it in the header
+  `X-OathID-CSRF` with `DELETE /v1/session` and `DELETE /v1/sessions/{session_id}`.
+  `DELETE /v1/sessions/{session_id}` refuses a request without it. `DELETE /v1/session`
+  refuses an incorrect value, but accepts a request without the header.
+
 ### Changed
 
 - The Compose stack runs the two UI images of `oathid/sdk-node` in place of the service
