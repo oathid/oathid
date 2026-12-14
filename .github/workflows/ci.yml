@@ -204,7 +204,7 @@ jobs:
 
   release:
     name: Release the next version
-    needs: [workflows, go, openapi, licenses, image]
+    needs: [commits, workflows, go, openapi, licenses, image]
     # A skipped job (a change that is only documentation) does not stop the
     # release. A failed or cancelled job stops it.
     if: >-

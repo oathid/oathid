@@ -43,4 +43,6 @@ if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
   echo "docs_only=false"
   exit 0
 fi
-git diff --name-only "$base" "$head" | classify
+# Three dots: the changes of the head since the merge base. No rename
+# detection: a renamed file shows its old path too.
+git diff --no-renames --name-only "$base...$head" | classify
