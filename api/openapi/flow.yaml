@@ -446,7 +446,9 @@ components:
           recovery codes and the consents. It starts only with the current session.
         - `step_up`: add an authentication method to the current session, for example
           for a higher `acr` value (RFC 9470). It starts only with the current session.
-      enum: [sign_in, registration, verification, recovery, settings, step_up]
+        - `logout`: the confirmation of a sign-out. Only the end session endpoint
+          starts it, if the request has no `id_token_hint`. Browser mode only.
+      enum: [sign_in, registration, verification, recovery, settings, step_up, logout]
     FlowMode:
       type: string
       enum: [browser, native]
@@ -625,23 +627,35 @@ components:
         Steps of the `settings` flow:
 
         - `settings`: the overview. Groups `profile`, `email`, `passkey`,
-          `security_key`, `totp`, `recovery_codes` and `consents`. Values: `action` =
-          `save_profile` with the `traits.*` inputs, `action` = `change_email` with
-          `email`, `passkey` or `security_key` (a new credential), `action` =
-          `add_totp`, `remove_credential` = the credential ID, `action` =
-          `new_recovery_codes`, `revoke_consent` = the consent ID, or `action` =
-          `done`. After each change, the flow stays at this step with a message of
-          the type `success`.
+          `security_key`, `totp`, `recovery_codes`, `consent` and `delete`. Values:
+          `action` = `save_profile` with the `traits.*` inputs, `action` =
+          `change_email` with `email`, `passkey` or `security_key` (a new
+          credential), `action` = `add_totp`, `remove_credential` = the credential
+          ID, `action` = `new_recovery_codes`, `revoke_consent` = the client ID,
+          `action` = `delete_account`, or `action` = `done`. After each change, the
+          flow stays at this step with a message of the type `success`.
+        - `step_up`: before a change of a credential or an identifier, and before
+          the deletion of the account, if the last authentication of the session is
+          older than the maximum age of the tenant. The nodes of the `step_up` flow.
+          After the authentication, OathID applies the change.
         - `totp_enroll`: an `image` node with the QR code, the key as text, and the
           input `totp_code`. Values `totp_code` (with `action` = `submit`), or
           `action` = `cancel`.
-        - `recovery_codes`: a text node with the new codes in `context.codes`. OathID
-          shows the codes only one time. Value `action` = `done`.
+        - `recovery_codes`: a text node with the new codes in `values`. OathID shows
+          the codes only one time. Value `action` = `done`.
+        - `delete_account`: a text node, the required checkbox input `confirm`, and
+          the buttons `action` = `delete` and `action` = `cancel`. After `delete`
+          with `confirm` = `true`, the result is `signed_out`.
         - `code`: the code to the new email address. Values as in the `code` step of
           the sign-in, and also `action` = `cancel`.
 
         Steps of the `step_up` flow: `step_up` (values as in `second_factor`, and
         `action` = `cancel`), `code` and `recovery_code`.
+
+        Steps of the `logout` flow: `logout`, with a text node and the buttons
+        `action` = `logout` and `action` = `cancel`. After `logout`, the result is
+        `signed_out`. After `cancel`, the result is `redirect` with `redirect_to` =
+        `null`, and the session stays.
       required: [name, nodes, messages]
       properties:
         name:
@@ -679,8 +693,8 @@ components:
         Optional. The group of the node. A UI can show each group as one section, for
         example in the `settings` step. A node without a group belongs to the default
         group. Values: `profile`, `email`, `passkey`, `security_key`, `totp`,
-        `recovery_code`, `recovery_codes`, `consents`. Other values can occur in a
-        subsequent release.
+        `recovery_code`, `recovery_codes`, `consent`, `delete`. Other values can
+        occur in a subsequent release.
       example: totp
     InputNode:
       type: object
@@ -776,6 +790,14 @@ components:
           $ref: '#/components/schemas/NodeGroup'
         text:
           $ref: '#/components/schemas/Message'
+        values:
+          type: array
+          description: |
+            Optional. Values that the person must keep, for example the recovery codes.
+            A UI shows them as a list that the browser does not translate, with a
+            copy button.
+          items:
+            type: string
         messages:
           type: array
           items:
@@ -797,8 +819,7 @@ components:
           $ref: '#/components/schemas/NodeGroup'
         src:
           type: string
-          description: A `data:` URL of a PNG image.
-          pattern: '^data:image/png;base64,'
+          description: A `data:` URL. OathID sends `image/png`.
           example: data:image/png;base64,iVBORw0KGgo=
         width:
           type: integer
@@ -807,6 +828,13 @@ components:
           type: integer
           example: 256
         label:
+          $ref: '#/components/schemas/Label'
+        value:
+          type: string
+          description: |
+            Optional. The content of the image as text, for a person who cannot scan
+            it. For the QR code of an authenticator app: the key in base32.
+        value_label:
           $ref: '#/components/schemas/Label'
         messages:
           type: array
@@ -821,8 +849,14 @@ components:
           example: field.identifier
         text:
           type: string
-          description: The default text in English.
+          description: The default text in English, with the values of `context` in it.
           example: Email address
+        context:
+          type: object
+          description: |
+            Optional. Values for the `{name}` placeholders of the translated text, for
+            example `{"client_name":"Shop"}`.
+          additionalProperties: true
     Message:
       type: object
       required: [key, text, type]
@@ -864,12 +898,14 @@ components:
         - $ref: '#/components/schemas/RedirectResult'
         - $ref: '#/components/schemas/SessionResult'
         - $ref: '#/components/schemas/AuthorizationCodeResult'
+        - $ref: '#/components/schemas/SignedOutResult'
       discriminator:
         propertyName: type
         mapping:
           redirect: '#/components/schemas/RedirectResult'
           session: '#/components/schemas/SessionResult'
           authorization_code: '#/components/schemas/AuthorizationCodeResult'
+          signed_out: '#/components/schemas/SignedOutResult'
     RedirectResult:
       type: object
       description: |
@@ -898,6 +934,21 @@ components:
         session_id:
           type: string
           example: ses_01JF6U
+        redirect_to:
+          type: [string, 'null']
+          format: uri
+    SignedOutResult:
+      type: object
+      description: |
+        The session ended, and the response removed the session cookie. The `logout`
+        flow gives this result after the confirmation, with the registered
+        `post_logout_redirect_uri` of the client or `null`. The `settings` flow gives
+        it after the deletion of the account, with the `return_to` value or `null`.
+      required: [type, redirect_to]
+      properties:
+        type:
+          type: string
+          const: signed_out
         redirect_to:
           type: [string, 'null']
           format: uri
