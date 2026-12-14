@@ -1,6 +1,7 @@
 // Package hooks calls the synchronous hooks of a tenant: before_registration,
 // after_registration and before_token. Each request has the Standard Webhooks
-// signature headers.
+// signature headers. Each hook of each tenant has a circuit breaker. When the breaker
+// is open, the failure policy of the hook applies immediately, without a call.
 package hooks
 
 import (
@@ -30,6 +31,9 @@ const (
 	BeforeRegistrationHook = "before_registration"
 	AfterRegistrationHook  = "after_registration"
 	BeforeTokenHook        = "before_token"
+	// MigrateCredentialHook has a response schema. Issue #43 adds the call of the
+	// hook to the client.
+	MigrateCredentialHook = "migrate_credential"
 )
 
 // Context is the context of a hook call.
@@ -58,18 +62,20 @@ func (e *ErrDenied) Error() string {
 	return "hook " + e.Hook + " denied the operation: " + e.Message.Key
 }
 
-// ErrFailed tells that a fail_closed hook failed.
+// ErrFailed tells that a fail_closed hook has a failure, or that its circuit breaker
+// is open.
 var ErrFailed = errors.New("hooks: a fail_closed hook failed")
 
-// Client calls hooks.
+// Client calls hooks. Each hook of each tenant has a circuit breaker in the client.
 type Client struct {
-	mk   *keys.MasterKey
-	http *http.Client
+	mk       *keys.MasterKey
+	http     *http.Client
+	breakers *breakers
 }
 
 // New makes a hook client.
 func New(mk *keys.MasterKey) *Client {
-	return &Client{mk: mk, http: OutboundClient(10 * time.Second)}
+	return &Client{mk: mk, http: OutboundClient(10 * time.Second), breakers: newBreakers(time.Now)}
 }
 
 // Sign returns the Standard Webhooks signature of a message with a secret
@@ -94,12 +100,33 @@ func NewSecret() string {
 	return "whsec_" + base64.StdEncoding.EncodeToString(b)
 }
 
-// call sends the hook request and decodes the response into out. It returns
-// (false, nil) if the hook is not configured.
-func (c *Client) call(ctx context.Context, t *store.Tenant, name string, hc *store.HookConfig, body map[string]any, out any) (bool, error) {
+// call sends the hook request through the circuit breaker of the hook, and decodes
+// the response into out. It returns (false, nil) if the hook is not configured. If
+// the breaker is open, it returns errOpen immediately and does not call the hook.
+func (c *Client) call(ctx context.Context, t *store.Tenant, name string, hc *store.HookConfig, body map[string]any, out *decision) (bool, error) {
 	if hc == nil || hc.URL == "" {
 		return false, nil
 	}
+	ok, trial := c.breakers.allow(t.ID, name)
+	if !ok {
+		return true, errOpen
+	}
+	err := c.send(ctx, t, name, hc, body, out)
+	c.breakers.done(t.ID, name, trial, outcomeOf(ctx, err))
+	return true, err
+}
+
+// send sends the hook request and decodes the response into out. It gives an error
+// for these items:
+//   - A timeout or a transport error
+//   - A status other than 200
+//   - A request that OathID cannot sign
+//   - A response body that is not valid or does not agree with the schema of the hook
+//
+// A response with status 200 and the action deny that does not agree with the schema
+// gives errDenyNotValid. The result is then a deny. outcomeOf tells which errors the
+// breaker counts as failures.
+func (c *Client) send(ctx context.Context, t *store.Tenant, name string, hc *store.HookConfig, body map[string]any, out *decision) error {
 	body["hook"] = name
 	body["tenant_id"] = t.ID
 	reqID := id.New("hok")
@@ -107,7 +134,7 @@ func (c *Client) call(ctx context.Context, t *store.Tenant, name string, hc *sto
 	body["time"] = time.Now().UTC().Format(time.RFC3339)
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return true, err
+		return err
 	}
 	timeout := time.Duration(hc.TimeoutMS) * time.Millisecond
 	if timeout <= 0 {
@@ -117,7 +144,7 @@ func (c *Client) call(ctx context.Context, t *store.Tenant, name string, hc *sto
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, hc.URL, bytes.NewReader(payload))
 	if err != nil {
-		return true, err
+		return err
 	}
 	ts := time.Now().Unix()
 	req.Header.Set("Content-Type", "application/json")
@@ -126,38 +153,108 @@ func (c *Client) call(ctx context.Context, t *store.Tenant, name string, hc *sto
 	if hc.Secret != "" {
 		sig, err := Sign(hc.Secret, reqID, ts, payload)
 		if err != nil {
-			return true, err
+			return err
 		}
 		req.Header.Set("webhook-signature", sig)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return true, err
+		return err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return true, err
+		return err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return true, fmt.Errorf("hooks: %s returned status %d", name, resp.StatusCode)
+		return fmt.Errorf("hooks: %s returned status %d", name, resp.StatusCode)
 	}
-	if out != nil {
-		if err := json.Unmarshal(data, out); err != nil {
-			return true, fmt.Errorf("hooks: %s returned a body that is not valid: %w", name, err)
+	if out == nil {
+		return nil
+	}
+	err = validateResponse(name, data)
+	if err == nil {
+		if *out, err = decodeDecision(data); err != nil {
+			err = errDecode
 		}
 	}
-	return true, nil
+	if err != nil {
+		if isDeny(data) {
+			return fmt.Errorf("hooks: %s: %w", name, errDenyNotValid)
+		}
+		return fmt.Errorf("hooks: %s: %w", name, err)
+	}
+	return nil
 }
 
 func failOpen(hc *store.HookConfig) bool { return hc != nil && hc.FailurePolicy == "fail_open" }
 
+// deniedAfterFailure tells if the failure of a call is a response with the action
+// deny. Then the result is a deny with the default message, for the two failure
+// policies.
+func deniedAfterFailure(err error) bool { return errors.Is(err, errDenyNotValid) }
+
+// logFailure logs a failed hook call, a call that an open breaker stopped, and a deny
+// that does not agree with the schema. The log line does not contain the body.
+func logFailure(ctx context.Context, name, tenantID string, err error) {
+	if errors.Is(err, errOpen) {
+		slog.WarnContext(ctx, "hook not called: the circuit breaker is open", "hook", name, "tenant", tenantID)
+		return
+	}
+	if errors.Is(err, errDenyNotValid) {
+		slog.WarnContext(ctx, "hook deny does not agree with the schema: OathID denies with the default message", "hook", name, "tenant", tenantID)
+		return
+	}
+	slog.WarnContext(ctx, "hook failed", "hook", name, "tenant", tenantID, "err", err)
+}
+
+// decision is the result of a hook.
 type decision struct {
-	Action            string          `json:"action"`
-	Traits            json.RawMessage `json:"traits,omitempty"`
-	AccessTokenClaims map[string]any  `json:"access_token_claims,omitempty"`
-	IDTokenClaims     map[string]any  `json:"id_token_claims,omitempty"`
-	Message           *Message        `json:"message,omitempty"`
+	Action            string
+	Traits            json.RawMessage
+	AccessTokenClaims map[string]any
+	IDTokenClaims     map[string]any
+	Message           *Message
+}
+
+// decodeDecision decodes a response body that agrees with the schema of the hook. It
+// reads each member by its exact name, as the schema does. The decoder of
+// encoding/json also accepts a name with different letter case, for example ACTION in
+// place of action.
+func decodeDecision(data []byte) (decision, error) {
+	var d decision
+	var msg json.RawMessage
+	err := decodeMembers(data, map[string]any{
+		"action": &d.Action, "traits": &d.Traits, "access_token_claims": &d.AccessTokenClaims,
+		"id_token_claims": &d.IDTokenClaims, "message": &msg,
+	})
+	if err != nil {
+		return decision{}, err
+	}
+	if len(msg) > 0 && string(msg) != "null" {
+		d.Message = &Message{}
+		if err := decodeMembers(msg, map[string]any{"key": &d.Message.Key, "text": &d.Message.Text}); err != nil {
+			return decision{}, err
+		}
+	}
+	return d, nil
+}
+
+// decodeMembers decodes the members of a JSON object with the exact names into their
+// destinations. It ignores the other members.
+func decodeMembers(data []byte, dst map[string]any) error {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(data, &m); err != nil {
+		return err
+	}
+	for name, v := range dst {
+		if raw, ok := m[name]; ok {
+			if err := json.Unmarshal(raw, v); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // BeforeRegistration calls the before_registration hook. It returns the changed
@@ -172,11 +269,15 @@ func (c *Client) BeforeRegistration(ctx context.Context, t *store.Tenant, schema
 		return nil, nil
 	}
 	if err != nil {
-		slog.WarnContext(ctx, "hook failed", "hook", BeforeRegistrationHook, "tenant", t.ID, "err", err)
-		if failOpen(hc) {
+		logFailure(ctx, BeforeRegistrationHook, t.ID, err)
+		switch {
+		case deniedAfterFailure(err):
+			d = decision{Action: "deny"}
+		case failOpen(hc):
 			return nil, nil
+		default:
+			return nil, ErrFailed
 		}
-		return nil, ErrFailed
 	}
 	if d.Action == "deny" {
 		m := Message{Key: "error.registration_denied", Text: "The registration is not permitted."}
@@ -204,7 +305,7 @@ func (c *Client) AfterRegistration(t *store.Tenant, identityID string, traits js
 		if _, err := c.call(ctx, t, AfterRegistrationHook, hc, map[string]any{
 			"identity": map[string]any{"id": identityID, "traits": traits}, "context": hctx,
 		}, nil); err != nil {
-			slog.Warn("hook failed", "hook", AfterRegistrationHook, "tenant", t.ID, "err", err)
+			logFailure(ctx, AfterRegistrationHook, t.ID, err)
 		}
 	}()
 }
@@ -245,11 +346,15 @@ func (c *Client) BeforeToken(ctx context.Context, t *store.Tenant, r TokenReques
 		return TokenResult{}, nil
 	}
 	if err != nil {
-		slog.WarnContext(ctx, "hook failed", "hook", BeforeTokenHook, "tenant", t.ID, "err", err)
-		if failOpen(hc) {
+		logFailure(ctx, BeforeTokenHook, t.ID, err)
+		switch {
+		case deniedAfterFailure(err):
+			d = decision{Action: "deny"}
+		case failOpen(hc):
 			return TokenResult{}, nil
+		default:
+			return TokenResult{}, ErrFailed
 		}
-		return TokenResult{}, ErrFailed
 	}
 	if d.Action == "deny" {
 		m := Message{Key: "error.token_denied", Text: "The token issue is not permitted."}
