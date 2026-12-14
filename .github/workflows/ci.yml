@@ -280,6 +280,34 @@ jobs:
             fi
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
+      # The suite images of registry.gitlab.com are in the Actions cache, as a
+      # "docker save" tarball. Thus a failure of that registry does not stop
+      # the job when the cache has the images. The images of Docker Hub are not
+      # in the cache: a pull with retries gets them. The key comes from the
+      # digests in scripts/conformance/compose.yaml. A pull request can read
+      # the cache of main. Only a run with a cache miss saves the cache.
+      - name: Cache key of the suite images
+        if: steps.paths.outputs.run == 'true'
+        id: images
+        run: |
+          key=$(scripts/conformance/images.sh key)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Restore the suite images from the cache
+        if: steps.paths.outputs.run == 'true'
+        id: images-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/conformance-images
+          key: ${{ steps.images.outputs.key }}
+      - name: Load or pull the suite images (scripts/conformance/images.sh)
+        if: steps.paths.outputs.run == 'true'
+        run: scripts/conformance/images.sh prepare "$RUNNER_TEMP/conformance-images" "$RUNNER_TEMP/conformance-images.yaml"
+      - name: Save the suite images in the cache
+        if: steps.paths.outputs.run == 'true' && steps.images-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/conformance-images
+          key: ${{ steps.images.outputs.key }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.paths.outputs.run == 'true'
         with:
@@ -288,6 +316,7 @@ jobs:
         if: steps.paths.outputs.run == 'true'
         env:
           CONFORMANCE_OUT: conformance-results
+          CONFORMANCE_COMPOSE_OVERRIDE: ${{ runner.temp }}/conformance-images.yaml
         run: scripts/conformance/run.sh
       - name: Upload the exports and the logs of the suite
         if: always() && steps.paths.outputs.run == 'true'
