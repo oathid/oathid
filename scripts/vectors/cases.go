@@ -1,5 +1,11 @@
 package main
 
+import (
+	"slices"
+
+	"github.com/oathid/oathid/internal/flow"
+)
+
 // The cases of the contract test vectors. The program computes the expected
 // values of each case, validates them against flow.yaml, and compares them with the
 // literal values here.
@@ -158,7 +164,7 @@ type requestCase struct {
 // of the flow.
 func flowParams(flowType string) map[string]any {
 	p := map[string]any{"flow_type": flowType, "flow_id": reqFlowID, "flow_token": reqFlowToken}
-	if flowType == "settings" || flowType == "step_up" {
+	if slices.Contains(flow.SessionFlowTypes(), flowType) {
 		p["access_token"] = reqAccessToken
 	}
 	return p

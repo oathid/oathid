@@ -110,6 +110,11 @@ func TestSessionFlowsNeedTheSession(t *testing.T) {
 			if res.status != http.StatusOK || res.body["state"] == "active" {
 				t.Fatalf("submit with the session: %d %s", res.status, res.raw)
 			}
+			// After the end of the flow, the flow token alone reads the result.
+			res = b.do("GET", "/v1/flows/"+flowID, nil, b.headers())
+			if res.status != http.StatusOK || res.body["state"] == "active" || res.body["step"] != nil {
+				t.Fatalf("read of the ended flow: %d %s", res.status, res.raw)
+			}
 		})
 	}
 

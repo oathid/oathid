@@ -104,15 +104,16 @@ paths:
         Returns the flow. The request sends the flow cookie (browser mode) or the
         flow token (native mode).
 
-        Session flows: a `settings` or `step_up` flow belongs to the session that
-        started it. Each request of such a flow must also send that session. In
+        Session flows: a `settings` or `step_up` flow belongs to the session that started
+        it. Each request of an active flow of such a type must also send that session. In
         browser mode, it sends the session cookie. In native mode, it sends the bearer
-        access token of a first-party client, together with the flow token. A flow
-        token alone never reads, changes or cancels such a flow. Without an active
-        session, the response is `401` with the problem `unauthenticated`. With a
-        different session, also a session of the same identity, the response is
-        `403` with the problem `forbidden`. One operation serves all flow types, thus
-        this rule applies to the flow type, not to the operation.
+        access token of a first-party client, together with the flow token. A flow token
+        alone never reads, changes or cancels an active flow of such a type. After the end
+        of the flow, the flow token alone reads the result. Without an active session, the
+        response is `401` with the problem `unauthenticated`. With a different session,
+        also a session of the same identity, the response is `403` with the problem
+        `forbidden`. One operation serves all flow types, thus this rule applies to the
+        flow type, not to the operation.
       security:
         - flowCookie: []
         - flowToken: []
@@ -150,15 +151,16 @@ paths:
         Cancels the flow. The request sends the flow cookie and the CSRF header
         (browser mode) or the flow token (native mode).
 
-        Session flows: a `settings` or `step_up` flow belongs to the session that
-        started it. Each request of such a flow must also send that session. In
+        Session flows: a `settings` or `step_up` flow belongs to the session that started
+        it. Each request of an active flow of such a type must also send that session. In
         browser mode, it sends the session cookie. In native mode, it sends the bearer
-        access token of a first-party client, together with the flow token. A flow
-        token alone never reads, changes or cancels such a flow. Without an active
-        session, the response is `401` with the problem `unauthenticated`. With a
-        different session, also a session of the same identity, the response is
-        `403` with the problem `forbidden`. One operation serves all flow types, thus
-        this rule applies to the flow type, not to the operation.
+        access token of a first-party client, together with the flow token. A flow token
+        alone never reads, changes or cancels an active flow of such a type. After the end
+        of the flow, the flow token alone reads the result. Without an active session, the
+        response is `401` with the problem `unauthenticated`. With a different session,
+        also a session of the same identity, the response is `403` with the problem
+        `forbidden`. One operation serves all flow types, thus this rule applies to the
+        flow type, not to the operation.
       security:
         - flowCookie: []
         - flowToken: []
@@ -206,15 +208,16 @@ paths:
         code stays. A code to a new address (the change of the email address) always
         uses the shared counters.
 
-        Session flows: a `settings` or `step_up` flow belongs to the session that
-        started it. Each request of such a flow must also send that session. In
+        Session flows: a `settings` or `step_up` flow belongs to the session that started
+        it. Each request of an active flow of such a type must also send that session. In
         browser mode, it sends the session cookie. In native mode, it sends the bearer
-        access token of a first-party client, together with the flow token. A flow
-        token alone never reads, changes or cancels such a flow. Without an active
-        session, the response is `401` with the problem `unauthenticated`. With a
-        different session, also a session of the same identity, the response is
-        `403` with the problem `forbidden`. One operation serves all flow types, thus
-        this rule applies to the flow type, not to the operation.
+        access token of a first-party client, together with the flow token. A flow token
+        alone never reads, changes or cancels an active flow of such a type. After the end
+        of the flow, the flow token alone reads the result. Without an active session, the
+        response is `401` with the problem `unauthenticated`. With a different session,
+        also a session of the same identity, the response is `403` with the problem
+        `forbidden`. One operation serves all flow types, thus this rule applies to the
+        flow type, not to the operation.
       security:
         - flowCookie: []
         - flowToken: []
