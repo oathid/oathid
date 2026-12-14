@@ -20,12 +20,18 @@
 #   CONFORMANCE_KEEP: 1 keeps the stack after the run. Use it to examine the
 #     results in the UI of the suite at https://localhost:8443.
 #   CONFORMANCE_ONLY: a pattern. The script runs only the matching modules.
+#   CONFORMANCE_COMPOSE_OVERRIDE: the path (without spaces) of a compose file
+#     that the script adds to compose.yaml. The CI job gives the file of
+#     scripts/conformance/images.sh: the image IDs of the cached images.
 set -eu
 set -f # The plan names have brackets: no file name expansion.
 cd "$(git rev-parse --show-toplevel)"
 
 out=${CONFORMANCE_OUT:-conformance-results}
 compose="docker compose -f scripts/conformance/compose.yaml"
+if [ -n "${CONFORMANCE_COMPOSE_OVERRIDE:-}" ]; then
+	compose="$compose -f $CONFORMANCE_COMPOSE_OVERRIDE"
+fi
 plans='oidcc-basic-certification-test-plan[server_metadata=discovery][client_registration=static_client] oidcc-config-certification-test-plan'
 
 work=$(mktemp -d)
