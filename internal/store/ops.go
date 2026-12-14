@@ -390,8 +390,9 @@ var (
 	cleanupBatchSize = 1000
 	// cleanupBatchPause is the pause between two batches.
 	cleanupBatchPause = 50 * time.Millisecond
-	// cleanupBatchTimeout is the deadline of one batch. Some conditions have no
-	// index, thus the search of a batch can read all rows of the tenant.
+	// cleanupBatchTimeout is the deadline of one batch. Migration 0008 adds an
+	// index for each condition. Without it, the search of a batch can read all rows
+	// of the tenant.
 	cleanupBatchTimeout = 30 * time.Second
 	// cleanupMaxBatches is the maximum number of batches for one table in one run.
 	// The deleted rows stay in the table until the vacuum, and each batch reads them
@@ -466,7 +467,11 @@ func (q *Q) deleteBatches(ctx context.Context, c cleanupStmt, args ...any) error
 	sql := fmt.Sprintf(`WITH batch AS (SELECT ctid FROM %[1]s WHERE %[2]s LIMIT $%[3]d),
 		deleted AS (DELETE FROM %[1]s WHERE ctid = ANY(ARRAY(SELECT ctid FROM batch)) RETURNING 1)
 		SELECT (SELECT count(*) FROM batch), (SELECT count(*) FROM deleted)`, c.table, c.where, len(args)+1)
-	args = append(args, size)
+	// Each batch gets a plan for its parameter values (an unnamed statement). After
+	// five runs of a prepared statement, PostgreSQL can use a generic plan. The
+	// generic plan does not know that few rows are expired. Thus it reads the table
+	// from the start, and does not use the index of the condition.
+	args = append([]any{pgx.QueryExecModeCacheDescribe}, append(args, size)...)
 	for i := 0; i < cleanupMaxBatches; i++ {
 		if i > 0 {
 			t := time.NewTimer(cleanupBatchPause)
