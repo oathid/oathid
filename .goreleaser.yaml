@@ -68,7 +68,8 @@ dockers_v2:
 # Cosign (Apache-2.0) signs with a key only. Keyless signatures are not used
 # (record 0012): the public transparency log would show the names of the
 # private repository. --tlog-upload=false keeps the signatures out of that
-# log, and permits offline verification:
+# log. Thus a site can examine them offline with the public key
+# deploy/cosign.pub (the release asset cosign.pub):
 #   cosign verify-blob --key cosign.pub --insecure-ignore-tlog=true \
 #     --signature checksums.txt.sig checksums.txt
 # Each signature (<file>.sig) is attached to the release. A key signature

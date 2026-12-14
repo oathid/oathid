@@ -12,13 +12,16 @@
 #      CHANGELOG.md as its text.
 #   4. Signs the image (by digest), each archive and the checksums with
 #      Cosign, only if the secrets COSIGN_PRIVATE_KEY and COSIGN_PASSWORD
-#      exist. Keyless signatures are not used. If only one of the two secrets
-#      exists, or if the key and cosign.pub do not agree, the workflow stops
-#      before the tag. After GoReleaser, the workflow examines the signatures
-#      with the public key. Then it attaches the public key cosign.pub of the
-#      repository to the release, if the file exists. Read
-#      docs/how-to/release-signing-setup.md.
+#      exist. Keyless signatures are not used. The step "Signing mode" stops
+#      the job if only one of the two secrets exists, or if deploy/cosign.pub
+#      exists without the secrets. It runs before the tag, also when there is
+#      no release. If the private key and deploy/cosign.pub do not agree, the
+#      job stops before the tag.
 #   5. Marks each 0.x release as a prerelease.
+#   6. Attaches deploy/cosign.pub to a signed release as cosign.pub. Then it
+#      downloads the published files. It examines their signatures and the
+#      signature of the published image with that public key, without the
+#      transparency log. Read docs/how-to/release-signing-setup.md.
 
 name: Release
 
@@ -47,7 +50,9 @@ jobs:
           fetch-depth: 0
           # The job pushes the release tag with GITHUB_TOKEN.
           persist-credentials: true
-      # Before the tag: a half configuration stops the release.
+      # Before the tag: a half configuration stops the release. When the
+      # repository has the public key deploy/cosign.pub, a release without
+      # signatures is not permitted.
       - name: Signing mode
         id: sign
         run: |
@@ -57,6 +62,10 @@ jobs:
               echo "skip=" >> "$GITHUB_OUTPUT"
               ;;
             false:false)
+              if [ -f deploy/cosign.pub ]; then
+                echo "::error::The repository has deploy/cosign.pub, but COSIGN_PRIVATE_KEY and COSIGN_PASSWORD are not set. A release must have signatures. Read docs/how-to/release-signing-setup.md."
+                exit 1
+              fi
               echo "::warning::COSIGN_PRIVATE_KEY and COSIGN_PASSWORD are not set. The release is not signed."
               echo "signed=false" >> "$GITHUB_OUTPUT"
               echo "skip=--skip=sign" >> "$GITHUB_OUTPUT"
@@ -84,7 +93,8 @@ jobs:
         if: steps.version.outputs.version != '' && steps.sign.outputs.signed == 'true'
         run: go install github.com/sigstore/cosign/v2/cmd/cosign@v2.6.6
       # Before the tag: the password must open the private key, and the file
-      # cosign.pub (if it exists) must be the public key of the private key.
+      # deploy/cosign.pub (if it exists) must be the public key of the private
+      # key.
       - name: Examine the signing key
         id: key
         if: steps.version.outputs.version != '' && steps.sign.outputs.signed == 'true'
@@ -97,20 +107,23 @@ jobs:
             echo "::error::Cosign cannot open COSIGN_PRIVATE_KEY with COSIGN_PASSWORD. Read docs/how-to/release-signing-setup.md."
             exit 1
           fi
-          if [ -f cosign.pub ]; then
-            # Compare the keys, not the text of the files.
-            der() { openssl pkey -pubin -in "$1" -outform DER | sha256sum; }
-            want=$(der "$derived")
-            got=$(der cosign.pub || true)
-            if [ "$got" != "$want" ]; then
-              echo "::error::cosign.pub is not the public key of COSIGN_PRIVATE_KEY. Read docs/how-to/release-signing-setup.md."
+          if [ -f deploy/cosign.pub ]; then
+            # Compare the keys (DER), not the text of the files. No pipes: the
+            # default shell of a step has no pipefail.
+            if ! openssl pkey -pubin -in "$derived" -outform DER -out "$RUNNER_TEMP/derived.der" ||
+              [ ! -s "$RUNNER_TEMP/derived.der" ]; then
+              echo "::error::openssl cannot read the public key of COSIGN_PRIVATE_KEY."
               exit 1
             fi
-            echo "path=cosign.pub" >> "$GITHUB_OUTPUT"
+            if ! openssl pkey -pubin -in deploy/cosign.pub -outform DER -out "$RUNNER_TEMP/repository.der" ||
+              ! cmp -s "$RUNNER_TEMP/derived.der" "$RUNNER_TEMP/repository.der"; then
+              echo "::error::deploy/cosign.pub is not the public key of COSIGN_PRIVATE_KEY. Read docs/how-to/release-signing-setup.md."
+              exit 1
+            fi
           else
-            echo "::warning::The repository has no cosign.pub. The release has no public key. Read docs/how-to/release-signing-setup.md."
-            echo "path=$derived" >> "$GITHUB_OUTPUT"
+            echo "::warning::The repository has no deploy/cosign.pub. The release has no public key. Read docs/how-to/release-signing-setup.md."
           fi
+          echo "path=$derived" >> "$GITHUB_OUTPUT"
       - name: Release the changelog, tag and push (record 0022)
         if: steps.version.outputs.version != ''
         env:
@@ -148,27 +161,55 @@ jobs:
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
           # The release footer (.goreleaser.yaml) tells if the release is signed.
           OATHID_RELEASE_SIGNED: ${{ steps.sign.outputs.signed }}
-      # The release proves its signatures with the public key and without the
-      # transparency log, as in docs/how-to/verify-signatures.md.
-      - name: Examine the signatures with the public key
-        if: steps.version.outputs.version != '' && steps.sign.outputs.signed == 'true'
-        env:
-          PUBLIC_KEY: ${{ steps.key.outputs.path }}
-        run: scripts/release/verify-signatures.sh "$PUBLIC_KEY" dist
-      - name: Attach the public key to the release
-        if: steps.version.outputs.version != '' && steps.sign.outputs.signed == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          if [ -f cosign.pub ]; then
-            gh release upload "$VERSION" cosign.pub --repo "$GITHUB_REPOSITORY"
-          else
-            echo "No cosign.pub in the repository. The release has no public key file."
-          fi
+      # Directly after GoReleaser: if a subsequent step stops the job, a 0.x
+      # release must stay a prerelease.
       - name: Mark a 0.x release as a prerelease
         if: steps.version.outputs.version != '' && startsWith(steps.version.outputs.version, 'v0.')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: gh release edit "$VERSION" --prerelease --repo "$GITHUB_REPOSITORY"
+      - name: Attach the public key to the release
+        id: attach
+        if: steps.version.outputs.version != '' && steps.sign.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ -f deploy/cosign.pub ]; then
+            gh release upload "$VERSION" deploy/cosign.pub --repo "$GITHUB_REPOSITORY"
+          else
+            echo "No deploy/cosign.pub in the repository. The release has no public key file."
+          fi
+      # The release proves its signatures. The step downloads the published
+      # files and examines them with the published public key and without the
+      # transparency log, as docs/how-to/verify-signatures.md tells. It
+      # examines the image by the digest that GoReleaser pushed
+      # (dist/artifacts.json).
+      - name: Examine the signatures of the published release
+        id: examine
+        if: steps.version.outputs.version != '' && steps.sign.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          DERIVED_KEY: ${{ steps.key.outputs.path }}
+        run: |
+          release="$RUNNER_TEMP/release"
+          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$release" \
+            --pattern 'checksums.txt*' --pattern '*.tar.gz' --pattern '*.tar.gz.sig' \
+            --pattern '*.sbom.json' --pattern cosign.pub
+          cp dist/artifacts.json "$release/"
+          key="$DERIVED_KEY"
+          if [ -f deploy/cosign.pub ]; then
+            key="$release/cosign.pub"
+          fi
+          scripts/release/verify-signatures.sh "$key" "$release"
+      # A release that does not pass its own check must not stay public.
+      - name: Make the release a draft if it does not pass its check
+        if: failure() && (steps.attach.outcome == 'failure' || steps.examine.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release edit "$VERSION" --draft=true --repo "$GITHUB_REPOSITORY"
+          echo "::error::The release $VERSION did not pass its signature check. It is a draft again. Read docs/how-to/release-signing-setup.md."
