@@ -9,6 +9,72 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-14
+
+### Added
+
+- `GET /v1/devices` lists the known devices of the current identity, and
+  `DELETE /v1/devices/{device_id}` revokes one of them (with the header
+  `X-OathID-CSRF` in browser mode). The audit event of a revocation is
+  `device.revoked`. An identity has at most 50 active devices: a new device revokes
+  the device with the oldest last use.
+- The data export of an identity has the list `devices`. The deletion of an identity
+  removes its devices and the counters of its devices.
+- The metric `oathid_device_cookie_checks_total` counts the device cookies that the
+  flows examine, by `result` (`valid`, `invalid`, `revoked`, `expired`, `mismatch`).
+- The flow type `recovery` gives a person access to the account again, in browser mode
+  and in native mode. The person gets a code to a verified email address, or uses a
+  recovery code. After an email code, a person with a second factor must also use the
+  second factor or a recovery code. After the recovery, OathID sends a notice to the
+  verified address, and the flow offers a new passkey.
+- In the `recovery` flow, the rule of the email codes applies to incorrect recovery
+  codes. The risk engine blocks the source and adds a delay for the identifier, with
+  the cause code `recovery_code_guessing`. It never blocks the identifier.
+- The Admin API accepts the flow definition of the type `recovery`. The default methods
+  are `email_code` and `recovery_code`.
+
+### Changed
+
+- `DELETE /v1/session` with the session cookie (a browser sign-out) must send the
+  header `X-OathID-CSRF` with the `csrf_token` of `GET /v1/session`. Without the header,
+  the response is `403` with the problem `csrf_invalid`, and the session stays active.
+  A request with a bearer token does not send the header. A custom UI must read
+  `csrf_token` from `GET /v1/session` and send it with the sign-out. `@oathid/flow`
+  0.8.0 and the account UI 0.8.0 do this.
+
+### Fixed
+
+- The periodic cleanup of the worker did not run: each run stopped with a database
+  error. The cleanup removes these items again:
+  - the expired flows, authorization requests, refresh tokens and client assertions
+  - the risk signals after one day
+  - the outbox entries after 7 days, when they are delivered or stopped
+  - the stored idempotent responses after 24 hours.
+
+### Security
+
+- During an attack on an email address, its owner keeps email codes on a known device.
+  After each sign-in in a browser, OathID sets the device cookie
+  `__Host-oathid_device` (`oathid_device` with an `http` issuer) for 365 days. A
+  browser with a valid device cookie of the identity of the address uses the counters
+  of the device for these rules:
+  - the wait between codes
+  - the delay after incorrect codes
+  - the `identifier_velocity` count.
+- The block of a source after incorrect codes does not stop a known device. The codes
+  and the incorrect codes of the device do not count for the shared budget of the
+  address. They also do not count for the source. The limit of 5 tries for each code
+  stays.
+- A device has a budget of the same size as an address: at most 19 codes and 95
+  guesses in 24 hours. Each new sign-in in the same browser gives the device a new
+  secret, thus a stolen copy of the previous cookie stops. A forged, unknown,
+  expired, revoked or foreign device cookie gets the shared budget. A code to a new
+  address (the change of the email address) always uses the shared budget. The
+  unlock of the Admin API also removes the counters of the devices of the identity.
+- A different site cannot sign a person out through `DELETE /v1/session` with a
+  cross-site request. The endpoint refuses a browser request without the CSRF token
+  of the session.
+
 ## [0.7.0] - 2026-12-14
 
 ### Added
@@ -353,7 +419,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/oathid/oathid/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/oathid/oathid/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/oathid/oathid/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/oathid/oathid/compare/v0.4.0...v0.5.0
