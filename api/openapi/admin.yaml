@@ -1487,8 +1487,12 @@ components:
           additionalProperties: true
         id_token_signed_response_alg:
           type: string
-          enum: [RS256]
+          enum: [RS256, ES256]
           default: RS256
+          description: |
+            The algorithm of the ID tokens and of the access tokens of the client.
+            OathID signs them with the current tenant key of this algorithm. RS256
+            uses an RSA key. ES256 uses an EC key on the curve P-256.
         theme_id:
           type: [string, 'null']
     ClientCreate:
@@ -1915,7 +1919,7 @@ components:
           type: string
         alg:
           type: string
-          enum: [RS256]
+          enum: [RS256, ES256]
         state:
           type: string
           enum: [next, current, previous, retired]

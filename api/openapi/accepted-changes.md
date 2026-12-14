@@ -45,3 +45,8 @@ go run github.com/oasdiff/oasdiff@v1.43.0 breaking --format singleline <base> <n
 - POST /v1/flows/{flow_id}/submit added `#/components/schemas/ImageNode` to the `step/anyOf[#/components/schemas/Step]/nodes/items` response property `oneOf` list for the response status `400`
 - POST /v1/flows/{flow_id}/submit added `#/components/schemas/SignedOutResult` to the `result/anyOf[#/components/schemas/Result]` response property `oneOf` list for the response status `200`
 - POST /v1/flows/{flow_id}/submit added `#/components/schemas/SignedOutResult` to the `result/anyOf[#/components/schemas/Result]` response property `oneOf` list for the response status `400`
+
+## Preview 2: ES256 for each client
+
+- GET /tenants/{tenant_id}/keys added the new `ES256` enum value to the `data/items/alg` response property for the response status `200`
+- POST /tenants/{tenant_id}/keys/rotate added the new `ES256` enum value to the `data/items/alg` response property for the response status `200`
