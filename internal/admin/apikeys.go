@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -18,6 +19,9 @@ import (
 // installTenant is the tenant ID of the audit events of install-wide resources,
 // for example API keys. These events have no tenant.
 const installTenant = ""
+
+// maxTenantIDParam is the maximum length of the query parameter tenant_id.
+const maxTenantIDParam = 200
 
 // ---- Audit events
 
@@ -63,7 +67,29 @@ func timeParam(r *http.Request, name string, e *fieldErrs) *time.Time {
 	return &t
 }
 
+// listAuditEvents lists the audit events of the tenant of the path.
 func (a *API) listAuditEvents(w http.ResponseWriter, r *http.Request) {
+	a.writeAuditEvents(w, r, tenantFrom(r.Context()).ID)
+}
+
+// listInstallAuditEvents lists the audit events without a tenant, for example the
+// events of API keys. The query parameter tenant_id selects the events of one tenant
+// in their place. For a deleted tenant, only the event tenant.deleted stays. Only the
+// owner role can use this endpoint.
+func (a *API) listInstallAuditEvents(w http.ResponseWriter, r *http.Request) {
+	tid := r.URL.Query().Get("tenant_id")
+	if len(tid) > maxTenantIDParam {
+		fail(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/tenant_id", Code: "too_long",
+			Detail: "the query parameter tenant_id is too long"}))
+		return
+	}
+	a.writeAuditEvents(w, r, tid)
+}
+
+// writeAuditEvents writes a page of the audit events of one tenant ID, with the
+// filters of the query. The tenant ID installTenant selects the events without a
+// tenant.
+func (a *API) writeAuditEvents(w http.ResponseWriter, r *http.Request, tenantID string) {
 	p, err := page(r)
 	if err != nil {
 		fail(w, r, err)
@@ -78,7 +104,7 @@ func (a *API) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	es, next, err := a.d.Store.Q().ListAuditEvents(r.Context(), tenantFrom(r.Context()).ID, f, p)
+	es, next, err := a.d.Store.Q().ListAuditEvents(r.Context(), tenantID, f, p)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -187,8 +213,7 @@ func (a *API) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		if err := q.CreateAPIKey(ctx, k); err != nil {
 			return err
 		}
-		return audit.Write(ctx, q, installTenant, audit.Entry{Action: "api_key.created", TargetType: "api_key", TargetID: k.ID,
-			Details: map[string]any{"role": k.Role, "tenant_ids": nz(k.TenantIDs)}})
+		return writeKeyEvent(ctx, q, k, "api_key.created", k.TenantIDs)
 	})
 	if err != nil {
 		fail(w, r, err)
@@ -217,11 +242,47 @@ func (a *API) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
 		if err := q.RevokeAPIKey(ctx, kid, time.Now().UTC()); err != nil {
 			return err
 		}
-		return audit.Write(ctx, q, installTenant, audit.Entry{Action: "api_key.revoked", TargetType: "api_key", TargetID: kid})
+		// A deleted tenant stays in the tenants of the key, but it gets no event after
+		// its deletion.
+		var tenants []string
+		for _, tid := range k.TenantIDs {
+			if _, err := q.GetTenant(ctx, tid); errors.Is(err, store.ErrNotFound) {
+				continue
+			} else if err != nil {
+				return err
+			}
+			tenants = append(tenants, tid)
+		}
+		return writeKeyEvent(ctx, q, k, "api_key.revoked", tenants)
 	})
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeKeyEvent writes the audit events of an action on the API key k. The event
+// without a tenant goes to the record of the install. Each tenant in tenants gets a
+// copy of the event, thus the staff of the tenant can find the keys that can use
+// the tenant. tenants must contain only tenants of the key that exist. A copy does
+// not show the other tenants of the key.
+func writeKeyEvent(ctx context.Context, q *store.Q, k *store.APIKey, action string, tenants []string) error {
+	e := audit.Entry{Action: action, TargetType: "api_key", TargetID: k.ID,
+		Details: map[string]any{"role": k.Role, "tenant_ids": nz(k.TenantIDs)}}
+	if err := audit.Write(ctx, q, installTenant, e); err != nil {
+		return err
+	}
+	e.Details = map[string]any{"role": k.Role}
+	seen := map[string]bool{installTenant: true}
+	for _, tid := range tenants {
+		if seen[tid] {
+			continue
+		}
+		seen[tid] = true
+		if err := audit.Write(ctx, q, tid, e); err != nil {
+			return err
+		}
+	}
+	return nil
 }

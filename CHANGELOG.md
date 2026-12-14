@@ -19,12 +19,24 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
   `X-OathID-CSRF` with `DELETE /v1/session` and `DELETE /v1/sessions/{session_id}`.
   `DELETE /v1/sessions/{session_id}` refuses a request without it. `DELETE /v1/session`
   refuses an incorrect value, but accepts a request without the header.
+- The Admin API endpoint `GET /admin/v1/audit-events` lists the audit events that have
+  no tenant, for example the creation and the revocation of API keys. Only the role
+  `owner` can use it. It has the same filters as the audit events of a tenant. The
+  filter `tenant_id` selects the events of one tenant. For a deleted tenant, only the
+  event `tenant.deleted` stays.
 
 ### Changed
 
 - The Compose stack runs the two UI images of `oathid/sdk-node` in place of the service
   `proxy`. `account-ui` on port 8000 has the account app and the public API paths.
   `admin-ui` on port 8001 has the admin app and the Admin API.
+
+### Fixed
+
+- The audit events `api_key.created` and `api_key.revoked` of an API key with tenants
+  are also in the audit events of each of these tenants. Thus the staff of a
+  tenant can find the keys that can use the tenant. This applies to the events after
+  the update to this version.
 
 ## [0.1.0] - 2026-12-13
 
