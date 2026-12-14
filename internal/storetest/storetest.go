@@ -1,6 +1,10 @@
 // Package storetest gives integration tests a new, migrated PostgreSQL database.
 // Set OATHID_TEST_DATABASE_URL to a PostgreSQL 17 server. If it is not set, or if
 // the tests run with -short, the integration tests skip.
+//
+// If OATHID_TEST_REQUIRE_COLLATIONS is set, a test stops with an error, and does not
+// skip, when the server cannot make a database with a linguistic collation. CI sets
+// it.
 package storetest
 
 import (
@@ -36,7 +40,7 @@ func URL(t testing.TB) string {
 // cleanup of the test removes the database.
 func New(t testing.TB) *store.Store {
 	t.Helper()
-	return NewWithCollation(t, "")
+	return NewWith(t, Options{})
 }
 
 // The collations of NewWithCollation.
@@ -52,6 +56,27 @@ const (
 // cannot make the collation, or if the collation sorts like "C", the test skips.
 func NewWithCollation(t testing.TB, collation string) *store.Store {
 	t.Helper()
+	return NewWith(t, Options{Collation: collation})
+}
+
+// Options change the database of NewWith.
+type Options struct {
+	// Collation is the default collation of the database: CollationICU,
+	// CollationGlibc or "" (the default of the server).
+	Collation string
+	// MigrateTo is the number of the last migration to apply, for example "0002"
+	// for the schema of a previous release. If it is empty, NewWith applies all
+	// migrations.
+	MigrateTo string
+}
+
+// NewWith makes a new database with the values of o, applies the migrations and
+// returns the store. The cleanup of the test removes the database. If the server
+// cannot make the collation, or if the collation sorts in the same order as "C", the
+// test skips (or stops with an error, if OATHID_TEST_REQUIRE_COLLATIONS is set).
+func NewWith(t testing.TB, o Options) *store.Store {
+	t.Helper()
+	collation := o.Collation
 	base := URL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -70,7 +95,7 @@ func NewWithCollation(t testing.TB, collation string) *store.Store {
 	if _, err := admin.Exec(ctx, create); err != nil {
 		admin.Close(ctx)
 		if collation != "" {
-			t.Skipf("the server cannot make a database with the collation %s: %v", collation, err)
+			skipCollation(t, "the server cannot make a database with the collation %s: %v", collation, err)
 		}
 		t.Fatalf("create the test database: %v", err)
 	}
@@ -84,7 +109,7 @@ func NewWithCollation(t testing.TB, collation string) *store.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Migrate(ctx); err != nil {
+	if _, err := s.MigrateTo(ctx, o.MigrateTo); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	t.Cleanup(func() {
@@ -103,10 +128,20 @@ func NewWithCollation(t testing.TB, collation string) *store.Store {
 		// anything (for example glibc locales on musl).
 		var linguistic bool
 		if err := s.Pool().QueryRow(ctx, `SELECT 'a' < 'B'`).Scan(&linguistic); err != nil || !linguistic {
-			t.Skipf("the collation %s of the server sorts like C", collation)
+			skipCollation(t, "the collation %s of the server sorts like C", collation)
 		}
 	}
 	return s
+}
+
+// skipCollation skips the test. If OATHID_TEST_REQUIRE_COLLATIONS is set, it stops
+// the test with an error. Then a server without the collation does not hide a fault.
+func skipCollation(t testing.TB, format string, args ...any) {
+	t.Helper()
+	if os.Getenv("OATHID_TEST_REQUIRE_COLLATIONS") != "" {
+		t.Fatalf(format+" (OATHID_TEST_REQUIRE_COLLATIONS is set)", args...)
+	}
+	t.Skipf(format, args...)
 }
 
 // MasterKey returns a fixed master key for tests.
