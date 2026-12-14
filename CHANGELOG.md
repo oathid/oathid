@@ -9,6 +9,17 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-14
+
+### Added
+
+- Native apps can use the passkeys of a tenant. A first-party client has the new
+  fields `ios_app_ids` and `android_apps` in the Admin API. The server serves
+  `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json` with
+  the apps of the first-party clients of the tenant. The WebAuthn check accepts the
+  origin `android:apk-key-hash:` of each Android app, together with the web origins.
+  The guide `docs/how-to/native-app-passkeys.md` gives the steps.
+
 ## [0.10.0] - 2026-12-14
 
 ### Added
@@ -497,7 +508,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/oathid/oathid/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/oathid/oathid/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/oathid/oathid/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/oathid/oathid/compare/v0.9.0...v0.9.1
