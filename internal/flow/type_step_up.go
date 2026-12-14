@@ -52,8 +52,9 @@ func (e *Engine) StartStepUpFlow(w http.ResponseWriter, r *http.Request, t *stor
 	rt := returnTo
 	d := &flowData{
 		Authorize: true, Locale: localeOf(r, t, i18n.Hints{UILocales: uiLocalesOf(returnTo)}),
-		SessionID: s.ID, IdentityID: ident.ID, Identifier: emailOf(ident),
+		SessionID: s.ID, IdentityID: ident.ID,
 	}
+	d.setIdentifier(identifierOf(ident))
 	d.setACRValues(acrOf(returnTo))
 	f, _, err := e.create(w, r, t, c, typeStepUp, modeBrowser, &rt, d)
 	if err != nil {
@@ -123,7 +124,7 @@ func (e *Engine) CanStepUp(ctx context.Context, t *store.Tenant, s *store.Sessio
 	if m.ident.State != "active" {
 		return false, nil
 	}
-	d.Identifier = emailOf(m.ident)
+	d.setIdentifier(identifierOf(m.ident))
 	offer, _, err := o.offerFor(m)
 	if err != nil {
 		return false, err

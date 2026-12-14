@@ -37,6 +37,7 @@ const (
 	sampleIdentityID = "idn_01KCQ0Z4G8V6M3T9R2B7N5W1XE"
 	sampleClientID   = "cli_sample"
 	sampleEmail      = "ada@example.com"
+	samplePhone      = "+442079460000"
 	sampleFlowToken  = "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
 	sampleCSRFToken  = "c2FtcGxlLWNzcmYtdG9rZW4tMDAx"
 	sampleSessionID  = "ses_01KCQ0Z4G8V6M3T9R2B7N5W1XF"
@@ -288,6 +289,18 @@ func ContractSamples() ([]ContractSample, error) {
 		d.settings.password = true
 	}
 	codeResult := map[string]any{"type": "authorization_code", "code": "Y29kZS1zYW1wbGUtMDAx", "state": "af0ifjsldkj"}
+	withSMS := func(d *flowData) {
+		d.Def.Methods = []string{methodPasskey, methodEmailCode, methodSMSCode}
+		d.PasskeyGetOptions = opts.get
+	}
+	smsOnly := func(d *flowData) {
+		d.Def.Methods = []string{methodSMSCode}
+		d.IdentityID = ""
+	}
+	smsCode := func(d *flowData) {
+		d.Def.Methods = []string{methodPasskey, methodEmailCode, methodSMSCode}
+		d.setIdentifier(identity.TypePhone, samplePhone)
+	}
 
 	specs := []sampleSpec{
 		// sign_in
@@ -433,6 +446,17 @@ func ContractSamples() ([]ContractSample, error) {
 		{id: "settings.native.settings.password_saved", desc: "The settings step after a new password: the success message.",
 			typ: typeSettings, mode: modeNative, step: stepSettings, data: settingsWithPassword,
 			fb: &feedback{step: []message{msgPasswordSaved}}},
+
+		// SMS codes
+		{id: "sign_in.native.identifier.sms", desc: "The identifier step of a tenant with email codes and SMS codes: the input accepts an email address or a phone number, with a hint, and the SMS button follows the email button.",
+			typ: typeSignIn, mode: modeNative, step: stepIdentifier, start: true, data: withSMS},
+		{id: "sign_in.native.identifier.phone_country", desc: "A phone number of a region that is not in the tenant setting sms_countries: status 400 with the message on the node identifier.",
+			typ: typeSignIn, mode: modeNative, step: stepIdentifier, data: withSMS, status: http.StatusBadRequest,
+			fb: &feedback{nodes: map[string][]message{"identifier": {msgPhoneCountry}}}},
+		{id: "sign_in.native.code.sms", desc: "The code step of an SMS code: the masked phone number in the context of the text node, with the country code and the last two digits only.",
+			typ: typeSignIn, mode: modeNative, step: stepCode, data: smsCode},
+		{id: "registration.native.identifier.sms", desc: "The start response of a registration with SMS codes only: an input of the type tel with the hint, and the SMS button.",
+			typ: typeRegistration, mode: modeNative, step: stepIdentifier, start: true, data: smsOnly},
 	}
 	out := make([]ContractSample, 0, len(specs))
 	for _, s := range specs {

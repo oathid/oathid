@@ -77,6 +77,7 @@ func handleRecoveryIdentifier(o *op, values map[string]json.RawMessage) error {
 		return invalidValue("method")
 	}
 	raw, _ := str(values, "identifier")
+	o.method = method
 	if method == methodEmailCode {
 		// The identifier step of the sign-in sends the code. The flow type lets it
 		// send the code only to a verified address of an active identity.

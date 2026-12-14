@@ -208,17 +208,28 @@ func (q *Q) TenantsWithPendingOutbox(ctx context.Context, now time.Time) ([]stri
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// MarkOutboxDelivered marks an entry as delivered.
-func (q *Q) MarkOutboxDelivered(ctx context.Context, tenantID, id string, at time.Time) error {
-	return one(q.db.Exec(ctx, `UPDATE outbox SET delivered_at = $3, attempts = attempts + 1 WHERE tenant_id = $1 AND id = $2`,
-		tenantID, id, at))
+// MarkOutboxDelivered marks an entry as delivered. It removes the members remove from
+// the payload, in the same statement.
+func (q *Q) MarkOutboxDelivered(ctx context.Context, tenantID, id string, at time.Time, remove ...string) error {
+	return one(q.db.Exec(ctx, `UPDATE outbox SET delivered_at = $3, attempts = attempts + 1, payload = payload - $4::text[]
+		WHERE tenant_id = $1 AND id = $2`, tenantID, id, at, nonNil(remove)))
 }
 
 // MarkOutboxRetry records a failed attempt and the time of the next attempt. If
-// failed is true, the entry gets no more attempts.
-func (q *Q) MarkOutboxRetry(ctx context.Context, tenantID, id, lastError string, next time.Time, failed bool) error {
+// failed is true, the entry gets no more attempts, and the statement also removes the
+// members remove from the payload.
+func (q *Q) MarkOutboxRetry(ctx context.Context, tenantID, id, lastError string, next time.Time, failed bool, remove ...string) error {
 	return one(q.db.Exec(ctx, `UPDATE outbox SET attempts = attempts + 1, last_error = $3, next_attempt_at = $4,
-		failed_at = CASE WHEN $5 THEN now() ELSE NULL END WHERE tenant_id = $1 AND id = $2`, tenantID, id, lastError, next, failed))
+		failed_at = CASE WHEN $5 THEN now() ELSE NULL END, payload = CASE WHEN $5 THEN payload - $6::text[] ELSE payload END
+		WHERE tenant_id = $1 AND id = $2`, tenantID, id, lastError, next, failed, nonNil(remove)))
+}
+
+// nonNil returns v, or an empty slice for nil. A nil slice is NULL in SQL.
+func nonNil(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
 }
 
 // ---- API keys

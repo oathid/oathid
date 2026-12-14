@@ -18,6 +18,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/oathid/oathid/ext/email"
+	"github.com/oathid/oathid/ext/sms"
 	"github.com/oathid/oathid/internal/connectors"
 	"github.com/oathid/oathid/internal/hooks"
 	"github.com/oathid/oathid/internal/keys"
@@ -47,7 +48,8 @@ type WorkerConfig struct {
 }
 
 // Worker delivers the outbox entries. It delivers each email through the email
-// module of the tenant of the entry (the slot email.sender).
+// module of the tenant of the entry (the slot email.sender), and each SMS through
+// the SMS module of the tenant (the slot sms.provider).
 type Worker struct {
 	cfg        WorkerConfig
 	connectors *connectors.Set
@@ -106,10 +108,10 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 			if err != nil {
 				return err
 			}
-			// The module settings of the tenant, read for the first email.
+			// The module settings of the tenant, read for the first email or SMS.
 			var mods *moduleSettings
 			for _, e := range entries {
-				if e.Kind == store.OutboxEmail && mods == nil {
+				if (e.Kind == store.OutboxEmail || e.Kind == store.OutboxSMS) && mods == nil {
 					ms, err := q.GetTenantModuleSettings(ctx, tid)
 					if errors.Is(err, store.ErrNotFound) {
 						err = nil
@@ -136,9 +138,10 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 
 const tracerName = "github.com/oathid/oathid/internal/events"
 
-// moduleSettings are the module settings of the tenant of an email, or the error of
-// their read. An error stops only the emails of that tenant: they get a failed
-// attempt, and the worker continues with the other entries and tenants.
+// moduleSettings are the module settings of the tenant of an email or an SMS, or the
+// error of their read. An error stops only the emails and the SMS entries of that
+// tenant: they get a failed attempt, and the worker continues with the other
+// entries and tenants.
 type moduleSettings struct {
 	store.ModuleSettings
 	err error
@@ -146,7 +149,8 @@ type moduleSettings struct {
 
 // attempt delivers one entry in an outbox.deliver span and records the result. It
 // returns an error only if the store cannot record the result. mods are the module
-// settings of the tenant of an email.
+// settings of the tenant of an email or an SMS. An SMS entry that gets no more
+// attempts loses its personal data (store.OutboxSMSPersonal).
 func (w *Worker) attempt(ctx context.Context, q *store.Q, e *store.OutboxEntry, mods *moduleSettings) error {
 	ctx, span := otel.Tracer(tracerName).Start(ctx, "outbox.deliver",
 		trace.WithSpanKind(trace.SpanKindConsumer),
@@ -158,7 +162,7 @@ func (w *Worker) attempt(ctx context.Context, q *store.Q, e *store.OutboxEntry, 
 	defer span.End()
 	derr := w.deliver(ctx, q, e, mods)
 	if derr == nil {
-		if err := q.MarkOutboxDelivered(ctx, e.TenantID, e.ID, time.Now().UTC()); err != nil {
+		if err := q.MarkOutboxDelivered(ctx, e.TenantID, e.ID, time.Now().UTC(), personal(e)...); err != nil {
 			span.SetStatus(codes.Error, "record the delivery")
 			return err
 		}
@@ -171,7 +175,18 @@ func (w *Worker) attempt(ctx context.Context, q *store.Q, e *store.OutboxEntry, 
 	failed := attempts >= MaxAttempts
 	next := time.Now().UTC().Add(backoff(attempts))
 	slog.WarnContext(ctx, "outbox delivery failed", "tenant", e.TenantID, "entry", e.ID, "kind", e.Kind, "attempt", attempts, "err", derr)
-	return q.MarkOutboxRetry(ctx, e.TenantID, e.ID, truncate(derr.Error(), 500), next, failed)
+	return q.MarkOutboxRetry(ctx, e.TenantID, e.ID, truncate(derr.Error(), 500), next, failed, personal(e)...)
+}
+
+// personal returns the members of the payload that the worker removes when the entry
+// gets no more attempts: for an SMS, the phone number, the text, the code and the
+// identity. The outbox keeps the entry for 7 days without them (data minimization).
+// Thus the erasure of an identity removes only the pending SMS entries.
+func personal(e *store.OutboxEntry) []string {
+	if e.Kind != store.OutboxSMS {
+		return nil
+	}
+	return store.OutboxSMSPersonal
 }
 
 // emailModule returns the module ID of the slot email.sender of a tenant.
@@ -214,6 +229,8 @@ func (w *Worker) deliver(ctx context.Context, q *store.Q, e *store.OutboxEntry, 
 		return w.deliverWebhook(ctx, q, e)
 	case store.OutboxEmail:
 		return w.deliverEmail(ctx, e, mods)
+	case store.OutboxSMS:
+		return w.deliverSMS(ctx, e, mods)
 	default:
 		return fmt.Errorf("unknown outbox kind %q", e.Kind)
 	}
@@ -240,6 +257,41 @@ func (w *Worker) deliverEmail(ctx context.Context, e *store.OutboxEntry, mods *m
 	}
 	return sender.Send(connectors.WithCode(ctx, m.Code), email.Message{
 		TenantID: e.TenantID, Config: cfg, From: m.From, To: m.To, Subject: m.Subject, Text: m.Text, HTML: m.HTML, Kind: m.Kind,
+	})
+}
+
+// errNoSMSModule tells that the tenant of an SMS has no module for the slot
+// sms.provider.
+var errNoSMSModule = errors.New("the tenant has no module for the slot " + module.SlotSMSProvider)
+
+// deliverSMS sends the SMS through the SMS module of the tenant. The slot
+// sms.provider has no built-in module: only in the dev role, a tenant without a
+// module uses sms.console. The error of a module contains no personal data
+// (sms.Sender), thus the worker can log it.
+func (w *Worker) deliverSMS(ctx context.Context, e *store.OutboxEntry, mods *moduleSettings) error {
+	if mods != nil && mods.err != nil {
+		return fmt.Errorf("read the module settings of the tenant: %w", mods.err)
+	}
+	var m SMS
+	if err := json.Unmarshal(e.Payload, &m); err != nil {
+		return err
+	}
+	var selected map[string]string
+	var cfg json.RawMessage
+	if mods != nil {
+		selected, cfg = mods.Modules, mods.Config[module.SlotSMSProvider]
+	}
+	id := connectors.SMSProvider(selected, w.connectors.Config().Dev)
+	if id == "" {
+		return errNoSMSModule
+	}
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("oathid.module", id))
+	sender, err := w.connectors.SMS(id)
+	if err != nil {
+		return err
+	}
+	return sender.Send(connectors.WithCode(ctx, m.Code), sms.Message{
+		TenantID: e.TenantID, Config: cfg, To: m.To, Text: m.Text, Kind: m.Kind,
 	})
 }
 

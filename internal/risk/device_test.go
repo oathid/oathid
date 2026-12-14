@@ -216,3 +216,44 @@ func TestUnlockRemovesDeviceCounters(t *testing.T) {
 		t.Fatalf("decision after the unlock %+v", d)
 	}
 }
+
+// TestSMSCodeGuessingRule makes sure that the rule of the email codes applies to the
+// SMS codes (record 0027, issue #33), with the cause code sms_code_guessing: the
+// block of the source and the delay for the phone number. A known device of the
+// identity uses its own counters, as for an email code.
+func TestSMSCodeGuessingRule(t *testing.T) {
+	s, tn := setup(t)
+	e := risk.New(s)
+	const ip, phone = "203.0.113.9", "+442079460000"
+	in := risk.Input{IP: ip, Identifier: phone, FlowID: "flw_x", CodeCause: risk.CauseSMSCodeGuessing}
+	for i := 0; i < 2; i++ {
+		if until := codeFailure(t, s, e, tn, in); until != nil {
+			t.Fatalf("failure %d: block until %v", i+1, until)
+		}
+	}
+	submit := in
+	submit.CodeSubmit = true
+	if d := evaluate(t, e, tn, submit); d.Action != risk.Allow {
+		t.Fatalf("2 failures: %+v", d)
+	}
+	codeFailure(t, s, e, tn, in)
+	if d := evaluate(t, e, tn, submit); d.Action != risk.Delay || !slices.Equal(d.CauseCodes, []string{risk.CauseSMSCodeGuessing}) {
+		t.Fatalf("3 failures: %+v", d)
+	}
+	var until *time.Time
+	for i := 3; i < 10; i++ {
+		until = codeFailure(t, s, e, tn, in)
+	}
+	if until == nil {
+		t.Fatal("10 failures from one source: no block")
+	}
+	if d := evaluate(t, e, tn, submit); d.Action != risk.Block || !slices.Contains(d.CauseCodes, risk.CauseSMSCodeGuessing) ||
+		slices.Contains(d.CauseCodes, risk.CauseCodeGuessing) {
+		t.Fatalf("blocked source: %+v", d)
+	}
+	dev := submit
+	dev.DeviceID = "dvc_owner"
+	if d := evaluate(t, e, tn, dev); d.Action != risk.Allow {
+		t.Fatalf("known device: %+v", d)
+	}
+}

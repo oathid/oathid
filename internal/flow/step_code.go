@@ -55,7 +55,7 @@ func buildCode(f *store.Flow, d *flowData, s *step) {
 	s.Nodes = append(s.Nodes,
 		node{Type: "text", Name: "code_sent", Text: &message{
 			Key: "info.code_sent", Text: "We sent a code to {address}.", Type: "info",
-			Context: map[string]any{"address": identity.MaskEmail(d.codeAddress())},
+			Context: map[string]any{"address": d.maskedCodeAddress()},
 		}},
 		inputNode("code", "code", true, label{Key: "field.code", Text: "Code"}, map[string]string{
 			"autocomplete": "one-time-code", "inputmode": "numeric", "maxlength": "6", "pattern": "[0-9]{6}",
@@ -66,6 +66,16 @@ func buildCode(f *store.Flow, d *flowData, s *step) {
 	if flowKinds[f.Type].cancel != nil {
 		s.Nodes = append(s.Nodes, buttonNode("action", "cancel", lblCancel))
 	}
+}
+
+// maskedCodeAddress returns the address of the code step for the person: an email
+// address with most of the local part hidden, or a phone number with the country
+// code and the last two digits only.
+func (d *flowData) maskedCodeAddress() string {
+	if d.phone() && !d.EmailChange.pending() {
+		return identity.MaskPhone(d.codeAddress())
+	}
+	return identity.MaskEmail(d.codeAddress())
 }
 
 // The limits of the code step.
@@ -86,10 +96,11 @@ func sixDigits() (string, error) {
 }
 
 // issueCode makes a new code and keeps its hash. If send is true, it writes the
-// email to the outbox, in the locale of the flow. After a known address in the
-// registration flow of the sign-in form uniform, it writes the email account_exists
-// in place of the code. With the sign-in form uniform, a code that it does not send
-// writes a decoy entry, after the same render of the template (uniform.go).
+// email or the SMS to the outbox, in the locale of the flow. After a known address in
+// the registration flow of the sign-in form uniform, it writes the email
+// account_exists in place of the code. With the sign-in form uniform, a code that it
+// does not send writes a decoy entry, after the same render of the template
+// (uniform.go).
 func (o *op) issueCode(send bool) error {
 	code, err := sixDigits()
 	if err != nil {
@@ -102,6 +113,9 @@ func (o *op) issueCode(send bool) error {
 	o.d.CodeExpires, o.d.CodeSentAt = &exp, &sent
 	if !send && o.d.AccountExists == "" && !o.uniform() {
 		return nil
+	}
+	if o.d.phone() && !o.d.EmailChange.pending() {
+		return o.sendSMSCode(code, ttl, send)
 	}
 	from := o.t.Settings.EmailFrom
 	if from == "" {
@@ -137,10 +151,30 @@ func (o *op) issueCode(send bool) error {
 // renderEmail renders the email of a code. Tests replace it to count the renders.
 var renderEmail = i18n.Render
 
+// sendSMSCode writes the SMS with the code to the outbox, in the locale of the flow.
+// The worker sends it through the SMS module of the tenant. If send is false (the
+// sign-in form uniform), it writes a decoy entry after the same render of the
+// template. A phone number gets no SMS account_exists: a known number in the
+// registration flow of the form uniform also gets the decoy entry.
+func (o *op) sendSMSCode(code string, ttl time.Duration, send bool) error {
+	msg, err := i18n.Render(i18n.ChannelSMS, i18n.KindCode, o.d.Locale, i18n.CodeData{
+		Code: code, Minutes: int(math.Ceil(ttl.Minutes())),
+	})
+	if err != nil {
+		return err
+	}
+	if !send {
+		return events.SendDecoy(o.ctx, o.q, o.t.ID, o.now)
+	}
+	return events.SendSMS(o.ctx, o.q, o.t.ID, events.SMS{
+		To: o.d.codeAddress(), Text: msg.Text, Code: code, Kind: i18n.KindCode, IdentityID: o.d.IdentityID,
+	})
+}
+
 // resend makes a new code, at most maxResends times and after resendInterval.
 func (o *op) resend() error {
 	// A block of the source can start after the risk engine evaluated this submit.
-	if until, err := o.e.d.Risk.SourceBlocked(o.ctx, o.q, o.t, o.riskInput()); err != nil || until != nil {
+	if until, err := o.e.d.Risk.SourceBlocked(o.ctx, o.q, o.t, o.codeRiskInput()); err != nil || until != nil {
 		if until != nil {
 			o.problem = o.rateLimited(until)
 		}
@@ -196,11 +230,11 @@ func (o *op) code(v string) error {
 		o.fb.node("code", msgCodeExpired)
 		return nil
 	}
-	// The email code ignores a lock of the identity: the risk engine delays the
-	// guesses for an identifier and blocks their source, but it does not lock the
-	// identifier (record 0023). A block of the source can start after the risk engine
-	// evaluated this submit, thus the step examines the block again.
-	if until, err := o.e.d.Risk.SourceBlocked(o.ctx, o.q, o.t, o.riskInput()); err != nil || until != nil {
+	// The email code and the SMS code ignore a lock of the identity: the risk engine
+	// delays the guesses for an identifier and blocks their source, but it does not
+	// lock the identifier (record 0023). A block of the source can start after the
+	// risk engine evaluated this submit, thus the step examines the block again.
+	if until, err := o.e.d.Risk.SourceBlocked(o.ctx, o.q, o.t, o.codeRiskInput()); err != nil || until != nil {
 		if until != nil {
 			o.problem = o.rateLimited(until)
 		}
@@ -213,7 +247,7 @@ func (o *op) code(v string) error {
 		o.dirty = true
 		// The code failures count for each identifier, known or unknown, and for
 		// each source.
-		until, err := o.e.d.Risk.CodeFailure(o.ctx, o.q, o.t, o.riskInput())
+		until, err := o.e.d.Risk.CodeFailure(o.ctx, o.q, o.t, o.codeRiskInput())
 		if err != nil {
 			return err
 		}
@@ -248,9 +282,10 @@ func (o *op) code(v string) error {
 		if err != nil {
 			return err
 		}
-		err = o.q.SetIdentifierVerified(o.ctx, o.t.ID, ident.ID, "email", o.d.Identifier, o.now)
+		// The code proves the identifier: the email address or the phone number.
+		err = o.q.SetIdentifierVerified(o.ctx, o.t.ID, ident.ID, o.d.identifierType(), o.d.Identifier, o.now)
 		if errors.Is(err, store.ErrNotFound) {
-			// The address left the identity after the code went to it: the code is
+			// The identifier left the identity after the code went to it: the code is
 			// not a proof for that identity.
 			o.status = http.StatusBadRequest
 			o.fb.node("code", msgCodeInvalid)
@@ -260,7 +295,7 @@ func (o *op) code(v string) error {
 			return err
 		}
 		o.consumeCode()
-		o.addFactor(methodEmailCode, []string{"otp"}, false)
+		o.addCodeFactor()
 		if o.f.Type == typeVerification {
 			return o.complete()
 		}
@@ -279,6 +314,16 @@ func (o *op) code(v string) error {
 		o.fb.node("code", msgCodeInvalid)
 		return nil
 	}
+}
+
+// addCodeFactor records the factor of a correct code: email_code with the AMR value
+// otp, or sms_code with the AMR value sms (record 0032, item 16).
+func (o *op) addCodeFactor() {
+	if o.d.phone() {
+		o.addFactor(methodSMSCode, []string{"sms"}, false)
+		return
+	}
+	o.addFactor(methodEmailCode, []string{"otp"}, false)
 }
 
 func (o *op) consumeCode() {

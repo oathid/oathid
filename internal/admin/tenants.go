@@ -19,6 +19,7 @@ import (
 	"github.com/oathid/oathid/internal/connectors"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/i18n"
+	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/modconfig"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/tenant"
@@ -52,6 +53,8 @@ type settingsDoc struct {
 	ModuleConfig map[string]json.RawMessage `json:"module_config,omitempty"`
 	// SignInForm is combined (the default) or uniform (issue #41).
 	SignInForm string `json:"sign_in_form,omitempty"`
+	// SMSCountries are the regions that can get an SMS (ISO 3166-1 alpha-2).
+	SMSCountries []string `json:"sms_countries,omitempty"`
 	// stored holds the stored modules of the tenant for an update. The validation
 	// does not examine a module that does not change: thus a tenant whose module is
 	// not in the binary stays editable.
@@ -106,6 +109,7 @@ func settingsDocOf(s store.TenantSettings) settingsDoc {
 		PasswordMinLength:             intPtr(s.PasswordMinLength),
 		ModuleConfig:                  s.ModuleConfig,
 		SignInForm:                    s.SignInForm,
+		SMSCountries:                  s.SMSCountries,
 	}
 }
 
@@ -126,6 +130,7 @@ func (d settingsDoc) store() store.TenantSettings {
 		PasswordMinLength:             intOr0(d.PasswordMinLength),
 		ModuleConfig:                  d.ModuleConfig,
 		SignInForm:                    d.SignInForm,
+		SMSCountries:                  d.SMSCountries,
 	}
 }
 
@@ -160,6 +165,7 @@ func (d *settingsDoc) validate(e *fieldErrs) {
 		e.add("/settings/sign_in_form", "invalid_enum", "the value must be combined or uniform")
 	}
 	d.validateLocales(e)
+	d.validateSMSCountries(e)
 	d.validateModuleConfig(e, d.validateModules(e))
 	for i, o := range d.WebAuthn.Origins {
 		if !isOrigin(o) {
@@ -356,6 +362,39 @@ func (d *settingsDoc) validateLocales(e *fieldErrs) {
 	}
 }
 
+// smsCountryRe is the form of an ISO 3166-1 alpha-2 code.
+var smsCountryRe = regexp.MustCompile(`^[A-Z]{2}$`)
+
+// validateSMSCountries does a check of the setting sms_countries: each value is an
+// ISO 3166-1 alpha-2 code of a region of the phone metadata. It removes the
+// duplicate values.
+func (d *settingsDoc) validateSMSCountries(e *fieldErrs) {
+	if len(d.SMSCountries) > maxSMSCountries {
+		e.add("/settings/sms_countries", "too_long", "the maximum is "+itoa(maxSMSCountries)+" regions")
+		return
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(d.SMSCountries))
+	for i, c := range d.SMSCountries {
+		switch {
+		case !smsCountryRe.MatchString(c):
+			e.add("/settings/sms_countries/"+itoa(i), "invalid", "use an ISO 3166-1 alpha-2 code in uppercase, for example GB")
+		case !identity.KnownRegion(c):
+			e.add("/settings/sms_countries/"+itoa(i), "invalid", "the phone metadata has no region "+c)
+		case !seen[c]:
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	if len(out) == 0 {
+		out = nil
+	}
+	d.SMSCountries = out
+}
+
+// maxSMSCountries is the maximum number of values of the setting sms_countries.
+const maxSMSCountries = 300
+
 func validWebhookSecret(s string) bool {
 	if !strings.HasPrefix(s, "whsec_") {
 		return false
@@ -458,6 +497,7 @@ type settingsOut struct {
 	PasswordMinLength             int                        `json:"password_min_length"`
 	ModuleConfig                  map[string]json.RawMessage `json:"module_config"`
 	SignInForm                    string                     `json:"sign_in_form"`
+	SMSCountries                  []string                   `json:"sms_countries"`
 }
 
 type tenantOut struct {
@@ -542,6 +582,7 @@ func tenantView(t *store.Tenant) tenantOut {
 			PasswordMinLength: s.MinPasswordLength(),
 			ModuleConfig:      moduleConfigView(s.ModuleConfig),
 			SignInForm:        signInFormView(s.SignInForm),
+			SMSCountries:      nz(s.SMSCountries),
 		},
 		CreatedAt: utc(t.CreatedAt), UpdatedAt: utc(t.UpdatedAt),
 	}
@@ -648,6 +689,21 @@ func (a *API) updateTenant(w http.ResponseWriter, r *http.Request) {
 		d.Settings.update, d.Settings.dev = true, a.d.Dev
 		if err := d.validate(false); err != nil {
 			return err
+		}
+		// While a flow definition has the method sms_code, the tenant must have at
+		// least one SMS region (record 0032, item 44).
+		if len(d.Settings.SMSCountries) == 0 {
+			if err := q.LockKey(ctx, smsLockKey(tid)); err != nil {
+				return err
+			}
+			uses, err := smsFlowTypes(ctx, q, tid)
+			if err != nil {
+				return err
+			}
+			if len(uses) > 0 {
+				return httpx.Invalid(httpx.FieldError{Pointer: "/settings/sms_countries", Code: "required",
+					Detail: "the flow definitions " + strings.Join(uses, ", ") + " have the method sms_code: give at least one region"})
+			}
 		}
 		// The keys of the tenant stay in the key driver that made them. A change of
 		// the driver must have a transition of the keys, which OathID does not have.

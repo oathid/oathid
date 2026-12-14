@@ -39,6 +39,9 @@ const (
 	// source.
 	CausePasswordGuessing = "password_guessing"
 	CausePasswordSpraying = "password_spraying"
+	// CauseSMSCodeGuessing is incorrect SMS codes. The rule of the email codes
+	// applies to them (record 0027), with the same signals.
+	CauseSMSCodeGuessing = "sms_code_guessing"
 )
 
 // The operations.
@@ -131,8 +134,8 @@ type Input struct {
 	NewAddressCode bool
 	// CodeCause is the cause code of the code_guessing rule for the submit. The
 	// default is code_guessing. A recovery code before a first factor (the recovery
-	// flow) gives recovery_code_guessing. The rule of the email codes applies to it,
-	// with the same signals.
+	// flow) gives recovery_code_guessing, and an SMS code gives sms_code_guessing.
+	// The rule of the email codes applies to them, with the same signals.
 	CodeCause string
 	// DeviceID is the known device of the submit (issue #142): a valid device cookie
 	// of the identity of the code address. The submit then uses the counters of the
@@ -141,7 +144,8 @@ type Input struct {
 	//     identifier or the source.
 	//   - The counters of the identifier and the block of the source do not apply.
 	// The limit of tries for each code stays. A code to a new address and a recovery
-	// code never use the counters of a device.
+	// code never use the counters of a device. An SMS code uses them, as an email
+	// code.
 	DeviceID string
 	// PasswordSubmit tells that the submit sends a password for the identifier. The
 	// password rules apply to it (PasswordFailure).
@@ -157,10 +161,10 @@ func codeCause(in Input) string {
 }
 
 // device returns the device whose counters the submit uses, or an empty string. The
-// counters of a device apply only to the email codes for a current address of the
-// identity.
+// counters of a device apply only to the email codes and the SMS codes for a current
+// address of the identity.
 func (in Input) device() string {
-	if in.NewAddressCode || in.CodeKey != "" || in.CodeCause != "" {
+	if in.NewAddressCode || in.CodeKey != "" || (in.CodeCause != "" && in.CodeCause != CauseSMSCodeGuessing) {
 		return ""
 	}
 	return in.DeviceID

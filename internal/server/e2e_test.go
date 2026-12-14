@@ -156,6 +156,14 @@ func pkce() (verifier, challenge string) {
 // token response.
 func (e *e2e) signIn(email string) map[string]any {
 	e.t.Helper()
+	return e.signInWith(email, "email_code")
+}
+
+// signInWith runs the authorization code flow with the identifier and the code
+// method (email_code or sms_code), and returns the token response. e.code gives the
+// code.
+func (e *e2e) signInWith(identifier, method string) map[string]any {
+	e.t.Helper()
 	verifier, challenge := pkce()
 	q := url.Values{
 		"client_id": {tenant.DevClientID}, "redirect_uri": {tenant.DevSampleRedirct}, "response_type": {"code"},
@@ -182,7 +190,7 @@ func (e *e2e) signIn(email string) map[string]any {
 		st := e.jsonDo("POST", e.pub.URL+"/v1/flows/"+flowID+"/submit", map[string]any{"step": step, "values": values}, map[string]string{"X-OathID-CSRF": csrf["X-OathID-CSRF"]}, &out)
 		return st, out
 	}
-	st, f := submit("identifier", map[string]any{"identifier": email, "method": "email_code"})
+	st, f := submit("identifier", map[string]any{"identifier": identifier, "method": method})
 	if st != 200 || f.Step == nil || f.Step.Name != "code" {
 		e.t.Fatalf("identifier: status %d flow %+v", st, f)
 	}

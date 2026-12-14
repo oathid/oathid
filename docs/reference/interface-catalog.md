@@ -130,6 +130,10 @@ number in the E.164 format), `Text` and `Kind`.
   `sms.console`. `sms.console` writes each message to the standard output. Outside the
   dev role, the Admin API refuses `sms.console`, and the module does not start.
   `sms.console` has no module configuration.
+- The outbox worker calls `Send` for each SMS of the tenant, for example the SMS codes
+  (see [Sign in with SMS codes](../how-to/sms-codes.md)). If `Send` returns an error,
+  the worker tries again after a wait. Outside the dev role, the worker cannot send
+  the SMS of a tenant without a module.
 
 ### social.Provider/v1
 

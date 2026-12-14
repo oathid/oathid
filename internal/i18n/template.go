@@ -11,7 +11,8 @@ import (
 	"text/template"
 )
 
-// The channels of a message. Release 0.1 has templates only for email.
+// The channels of a message. An email template defines a subject and a text. An SMS
+// template defines only a text.
 const (
 	ChannelEmail = "email"
 	ChannelSMS   = "sms"
@@ -19,7 +20,8 @@ const (
 
 // The kinds of message.
 const (
-	// KindCode is the message with a one-time code. Its data is CodeData.
+	// KindCode is the message with a one-time code, for the channels email and sms.
+	// Its data is CodeData.
 	KindCode = "code"
 	// KindEmailChanged is the notice to the old address after a change of the email
 	// address. Its data is EmailChangedData.

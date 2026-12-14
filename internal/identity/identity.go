@@ -145,7 +145,8 @@ func collect(ve *jsonschema.ValidationError, out *[]httpx.FieldError) {
 }
 
 // Identifiers returns the normalized identifiers in the traits, from the properties
-// of the schema with "x-oathid": {"identifier": "email"}.
+// of the schema with "x-oathid": {"identifier": "email"} or "x-oathid":
+// {"identifier": "phone"}. A phone number has the E.164 format (NormalizePhone).
 func Identifiers(s *store.IdentitySchema, traits json.RawMessage) ([]store.Identifier, error) {
 	var doc schemaDoc
 	if err := json.Unmarshal(s.Schema, &doc); err != nil {
@@ -168,18 +169,26 @@ func Identifiers(s *store.IdentitySchema, traits json.RawMessage) ([]store.Ident
 			continue
 		}
 		switch prop.Ext.Identifier {
-		case "email":
+		case TypeEmail:
 			v, err := NormalizeEmail(raw)
 			if err != nil {
 				return nil, httpx.Invalid(httpx.FieldError{Pointer: "/traits/" + name, Code: "invalid_email"})
 			}
-			out = append(out, store.Identifier{Type: "email", Value: v})
+			out = append(out, store.Identifier{Type: TypeEmail, Value: v})
+		case TypePhone:
+			v, err := NormalizePhone(raw)
+			if err != nil {
+				return nil, httpx.Invalid(httpx.FieldError{Pointer: "/traits/" + name, Code: "invalid_phone",
+					Detail: "use the E.164 format: + and 7 to 15 digits, for example +442079460000"})
+			}
+			out = append(out, store.Identifier{Type: TypePhone, Value: v})
 		}
 	}
 	return out, nil
 }
 
-// NormalizeTraits writes the normalized identifier values back into the traits.
+// NormalizeTraits writes the normalized identifier values back into the traits: the
+// email addresses in lowercase and the phone numbers in the E.164 format.
 func NormalizeTraits(s *store.IdentitySchema, traits json.RawMessage) (json.RawMessage, error) {
 	var doc schemaDoc
 	if err := json.Unmarshal(s.Schema, &doc); err != nil {
@@ -190,11 +199,20 @@ func NormalizeTraits(s *store.IdentitySchema, traits json.RawMessage) (json.RawM
 		return nil, httpx.Invalid(httpx.FieldError{Pointer: "/traits", Code: "invalid_json"})
 	}
 	for name, prop := range doc.Properties {
-		if prop.Ext == nil || prop.Ext.Identifier != "email" {
+		if prop.Ext == nil {
 			continue
 		}
-		if raw, ok := values[name].(string); ok {
+		raw, ok := values[name].(string)
+		if !ok {
+			continue
+		}
+		switch prop.Ext.Identifier {
+		case TypeEmail:
 			if v, err := NormalizeEmail(raw); err == nil {
+				values[name] = v
+			}
+		case TypePhone:
+			if v, err := NormalizePhone(raw); err == nil {
 				values[name] = v
 			}
 		}

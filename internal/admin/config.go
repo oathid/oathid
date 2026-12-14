@@ -1,11 +1,13 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -220,10 +222,10 @@ func (a *API) putFlowDefinition(w http.ResponseWriter, r *http.Request) {
 			e.add("/methods/"+itoa(i), "invalid_enum", "the value must be passkey, security_key, totp or recovery_code")
 		case ft == "recovery" && m != "email_code" && m != "recovery_code":
 			e.add("/methods/"+itoa(i), "invalid_enum", "the value must be email_code or recovery_code")
-		case ft != "settings" && ft != "recovery" && m != "passkey" && m != "email_code" && m != "password":
-			e.add("/methods/"+itoa(i), "invalid_enum", "the value must be passkey, email_code or password")
-		case ft == "verification" && m != "email_code":
-			e.add("/methods/"+itoa(i), "not_permitted", "the verification flow permits only email_code")
+		case ft != "settings" && ft != "recovery" && m != "passkey" && m != "email_code" && m != "password" && m != "sms_code":
+			e.add("/methods/"+itoa(i), "invalid_enum", "the value must be passkey, email_code, password or sms_code")
+		case ft == "verification" && m != "email_code" && m != "sms_code":
+			e.add("/methods/"+itoa(i), "not_permitted", "the verification flow permits only email_code and sms_code")
 		case seen[m]:
 			e.add("/methods/"+itoa(i), "duplicate", "")
 		}
@@ -264,6 +266,11 @@ func (a *API) putFlowDefinition(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
+		if slices.Contains(doc.Methods, "sms_code") {
+			if err := checkSMSMethod(ctx, q, t.ID, doc.SchemaID); err != nil {
+				return err
+			}
+		}
 		cur.Definition = doc
 		if err := q.PutFlowDefinition(ctx, cur, cur.Version); err != nil {
 			return err
@@ -276,6 +283,64 @@ func (a *API) putFlowDefinition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeTagged(w, http.StatusOK, d.Version, flowDefView(d, t))
+}
+
+// smsLockKey is the key of the lock of the SMS configuration of a tenant: the
+// setting sms_countries and the method sms_code of the flow definitions. A change
+// of one of them takes the lock, thus two changes cannot together give the method
+// sms_code without a region.
+func smsLockKey(tenantID string) string { return "sms_config:" + tenantID }
+
+// smsFlowTypes returns the flow types of the tenant whose definition has the method
+// sms_code.
+func smsFlowTypes(ctx context.Context, q *store.Q, tenantID string) ([]string, error) {
+	var out []string
+	for _, ft := range []string{"sign_in", "registration", "verification"} {
+		d, err := q.GetFlowDefinition(ctx, tenantID, ft)
+		if err != nil {
+			return nil, err
+		}
+		if slices.Contains(d.Definition.Methods, "sms_code") {
+			out = append(out, ft)
+		}
+	}
+	return out, nil
+}
+
+// checkSMSMethod does the checks of the method sms_code in a flow definition:
+//
+//   - The tenant setting sms_countries has at least one region (record 0032, item
+//     7a). Else no phone number can get an SMS.
+//   - The identity schema of the flow has a trait that is a phone identifier
+//     ("x-oathid": {"identifier": "phone"}). Else no identity can have a phone
+//     number, and each registration with a phone number fails.
+//
+// Call it in a transaction: it takes the lock of the SMS configuration of the
+// tenant.
+func checkSMSMethod(ctx context.Context, q *store.Q, tenantID, schemaID string) error {
+	if err := q.LockKey(ctx, smsLockKey(tenantID)); err != nil {
+		return err
+	}
+	t, err := q.GetTenant(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if len(t.Settings.SMSCountries) == 0 {
+		return httpx.Invalid(httpx.FieldError{Pointer: "/methods", Code: "not_permitted",
+			Detail: "the method sms_code needs at least one region in the tenant setting sms_countries"})
+	}
+	if schemaID == "" {
+		schemaID = store.DefaultSchemaID
+	}
+	sch, err := q.GetSchema(ctx, tenantID, schemaID)
+	if err != nil {
+		return err
+	}
+	if trait, err := identity.IdentifierTrait(sch, identity.TypePhone); err != nil || trait == "" {
+		return httpx.Invalid(httpx.FieldError{Pointer: "/methods", Code: "not_permitted",
+			Detail: "the method sms_code needs an identity schema with a phone trait: \"x-oathid\": {\"identifier\": \"phone\"}"})
+	}
+	return nil
 }
 
 // ---- Themes

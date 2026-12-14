@@ -95,25 +95,6 @@ func str(m map[string]json.RawMessage, name, ptr string) (string, *lineError) {
 	return s, nil
 }
 
-// phoneSeparators are the characters that a phone number can have between its
-// digits (record 0032, item 2).
-var phoneSeparators = strings.NewReplacer(" ", "", "-", "", ".", "", "(", "", ")", "")
-
-// normalizePhone returns the phone number in the E.164 format: "+" and 7 to 15
-// digits. It removes spaces, hyphens, dots and parentheses first.
-func normalizePhone(v string) (string, bool) {
-	v = phoneSeparators.Replace(strings.TrimSpace(v))
-	if len(v) < 8 || len(v) > 16 || v[0] != '+' {
-		return "", false
-	}
-	for _, c := range v[1:] {
-		if c < '0' || c > '9' {
-			return "", false
-		}
-	}
-	return v, true
-}
-
 // parseLine does the syntax check of a line (the schema IdentityImportLine). It does
 // not use the store.
 func parseLine(data []byte) (*parsedLine, *lineError) {
@@ -179,7 +160,10 @@ func parseLine(data []byte) (*parsedLine, *lineError) {
 				return nil, fieldErr(CodeInvalidEmail, ptr+"/value")
 			}
 		case "phone":
-			if value, ok = normalizePhone(value); !ok {
+			// The normalization of the flow and of the Admin API (record 0032, item 2).
+			var err error
+			value, err = identity.NormalizePhone(value)
+			if ok = err == nil; !ok {
 				return nil, fieldErr(CodeInvalidPhone, ptr+"/value")
 			}
 		default:

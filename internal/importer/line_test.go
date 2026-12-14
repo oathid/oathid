@@ -104,22 +104,6 @@ func TestParseLineErrors(t *testing.T) {
 	}
 }
 
-func TestNormalizePhone(t *testing.T) {
-	for in, want := range map[string]string{
-		"+44 20 7946 0000": "+442079460000", "+1 (555) 010-9999": "+15550109999", "+33.1.23.45.67.89": "+33123456789",
-		"+1234567": "+1234567", "+123456789012345": "+123456789012345",
-	} {
-		if got, ok := normalizePhone(in); !ok || got != want {
-			t.Errorf("normalizePhone(%q) = %q %v, want %q", in, got, ok, want)
-		}
-	}
-	for _, in := range []string{"", "+", "+123456", "+1234567890123456", "0044 20 7946 0000", "+44 20 7946 000O", "+44/20", "++4420794600"} {
-		if got, ok := normalizePhone(in); ok {
-			t.Errorf("normalizePhone(%q) = %q, want an error", in, got)
-		}
-	}
-}
-
 // TestSchemaError makes sure that the pointer of a schema error does not depend on
 // the sequence of the errors of the validator. The pointer has only names of
 // properties of the schema.

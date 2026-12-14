@@ -70,6 +70,11 @@ var planUses = []planUse{
 		indexes: []string{"risk_signals_key_idx", "risk_signals_value_idx"}},
 	{sql: `DELETE FROM outbox WHERE tenant_id = $1 AND kind = 'email'`,
 		indexes: []string{"outbox_recipient_idx", "outbox_identity_idx"}},
+	// Only a pending SMS entry has personal data (store.OutboxSMSPersonal). The
+	// statement reads the pending entries of the tenant: the worker delivers each
+	// entry in seconds, thus they are few.
+	{sql: `DELETE FROM outbox WHERE tenant_id = $1 AND kind = 'sms'`, indexes: []string{"outbox_pending_idx"},
+		tenantRange: true},
 	{sql: `UPDATE audit_events SET ip_address = NULL`,
 		indexes: []string{"audit_events_actor_idx", "audit_events_target_idx", "audit_events_identity_idx"}},
 	// Cleanup: the batches of each table.
