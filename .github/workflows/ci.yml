@@ -62,7 +62,10 @@ jobs:
     needs: commits
     runs-on: ubuntu-24.04
     # The integration tests of the store use this database. Without
-    # OATHID_TEST_DATABASE_URL, they skip.
+    # OATHID_TEST_DATABASE_URL, they skip. The image is the image of the
+    # deployment (Debian, glibc), not alpine: its default collation is
+    # en_US.utf8. OATHID_TEST_REQUIRE_COLLATIONS makes the collation tests stop
+    # with an error if the server cannot make a glibc or an ICU database.
     services:
       postgres:
         image: postgres:17
@@ -79,6 +82,7 @@ jobs:
           --health-retries 30
     env:
       OATHID_TEST_DATABASE_URL: postgres://oathid:oathid-test-only@localhost:5432/oathid_test?sslmode=disable
+      OATHID_TEST_REQUIRE_COLLATIONS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
