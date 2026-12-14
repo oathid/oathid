@@ -19,10 +19,12 @@
 #       - The range changes a released section of CHANGELOG.md.
 #       - "## [Unreleased]" is missing, or it has a line that is not a
 #         subsection heading of Keep a Changelog or a list item.
-#       The range starts at the merge base of <base> and <head>. If the range
-#       has a release commit, it starts at the newest release commit: that
-#       commit moved the fragments and the entries of the commits before it to
-#       a released section. A release commit has the subject
+#       The check compares <base> with the result of the merge of <head> into
+#       <base>, thus with the state that main gets from the merge. The commits
+#       of the range are the commits of <head> that <base> does not have. If
+#       the range has a release commit, the check starts at the newest release
+#       commit: that commit moved the fragments and the entries of the commits
+#       before it to a released section. A release commit has the subject
 #       "docs(changelog): release x.y.z" and the author of the release
 #       workflow (RELEASE_AUTHOR). A commit of a person with that subject is
 #       not a release commit.
@@ -142,28 +144,41 @@ check() {
     base=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$head" 2>/dev/null ||
       git rev-list --max-parents=0 "$head" | tail -n 1)
   fi
-  # The range starts at the merge base. Thus a commit on main that the head
-  # does not have is not a change of the range.
   merge_base=$(git merge-base "$base" "$head") || die "$base and $head have no merge base"
-  # A release commit in the range moved the fragments and the entries of the
-  # commits before it to a released section. Thus the range starts at the
-  # newest release commit, if there is one.
-  from=$(git log --topo-order --format='%H %ae %s' "$merge_base..$head" |
+  # The check compares two states: "before" and "after". "after" is the
+  # result of the merge of <head> into <base> (git merge-tree), thus the
+  # state that main gets from the merge. A merge without a conflict can put a
+  # line of <head> in a section that a release commit on <base> released.
+  # The check finds that line in "after". "before" is <base>.
+  # A release commit in <head> that <base> does not have moved the fragments
+  # and the entries of the commits before it to a released section. Thus
+  # "before" is the newest such release commit, if there is one.
+  newest_release=$(git log --topo-order --format='%H %ae %s' "$merge_base..$head" |
     awk -v author="$release_author" '
       $2 == author && $3 == "docs(changelog):" && $4 == "release" && $5 ~ /^[0-9]+\.[0-9]+\.[0-9]+/ && NF == 5 { print $1; exit }
     ')
-  [ -n "$from" ] || from=$merge_base
+  start=${newest_release:-$base}
+  before=$start
+  if merged=$(git merge-tree --write-tree "$base" "$head" 2>/dev/null); then
+    after=$(printf '%s\n' "$merged" | head -n 1)
+  else
+    # A conflict, or a git without merge-tree --write-tree (before 2.38):
+    # compare <head> with the merge base.
+    echo "changelog: warning: no merge of $head into $base without a conflict. The check examines $head only." >&2
+    after=$head
+    before=${newest_release:-$merge_base}
+  fi
   errors=0
 
   # 1. Each file in the fragment directory is README.md or a correct fragment.
-  fragments=$(git ls-tree -r --full-name --name-only "$head" -- "$dir/")
+  fragments=$(git ls-tree -r --full-name --name-only "$after" -- "$dir/")
   if [ -n "$fragments" ]; then
     while IFS= read -r path; do
       [ "$path" != "$dir/README.md" ] || continue
       if ! valid_fragment_name "${path#"$dir/"}"; then
         echo "changelog: $path has an incorrect name. Use $dir/<section>-<slug>.md, for example $dir/added-totp-second-factor.md." >&2
         errors=$((errors + 1))
-      elif ! git show "$head:$path" | valid_fragment_text; then
+      elif ! git show "$after:$path" | valid_fragment_text; then
         echo "changelog: $path must have list items only. Start each line with \"- \" or with two spaces, with no empty line between two lines." >&2
         errors=$((errors + 1))
       fi
@@ -173,18 +188,19 @@ EOF
   fi
 
   # 2. The range does not change a released section.
-  if [ "$(changelog_at "$from" | released_part)" != "$(changelog_at "$head" | released_part)" ]; then
+  if [ "$(changelog_at "$before" | released_part)" != "$(changelog_at "$after" | released_part)" ]; then
     echo "changelog: the range changes a released section of $file. Only the release workflow changes these sections." >&2
+    echo "changelog: if a release occurred after the start of the branch, move the entry to a fragment in $dir/." >&2
     errors=$((errors + 1))
   fi
 
   # 3. "## [Unreleased]" exists and has only entries.
-  if git cat-file -e "$head:$file" 2>/dev/null && ! changelog_at "$head" | valid_unreleased; then
+  if git cat-file -e "$after:$file" 2>/dev/null && ! changelog_at "$after" | valid_unreleased; then
     errors=$((errors + 1))
   fi
 
   # 4. A feat, fix, perf or breaking commit needs a fragment.
-  relevant=$(relevant_commits "$from" "$head")
+  relevant=$(relevant_commits "$start" "$head")
   if [ -z "$relevant" ]; then
     echo "changelog: no feat, fix, perf or breaking commit in the range. No fragment is necessary."
   else
@@ -193,17 +209,17 @@ EOF
       case "$path" in "$dir"/*) ;; *) continue ;; esac
       if valid_fragment_name "${path#"$dir/"}"; then added=$((added + 1)); fi
     done <<EOF
-$(git diff --no-renames --diff-filter=A --name-only "$from" "$head" -- "$dir/")
+$(git diff --no-renames --diff-filter=A --name-only "$before" "$after" -- "$dir/")
 EOF
     # TRANSITION (record 0026): until 2026-12-31, an entry under
     # "## [Unreleased]" of CHANGELOG.md also passes.
-    old=0
-    if [ "$(changelog_at "$from" | unreleased_entries)" != "$(changelog_at "$head" | unreleased_entries)" ]; then
-      old=$(changelog_at "$head" | unreleased_entries | grep -c '^- ' || true)
+    entries=0
+    if [ "$(changelog_at "$before" | unreleased_entries)" != "$(changelog_at "$after" | unreleased_entries)" ]; then
+      entries=$(changelog_at "$after" | unreleased_entries | grep -c '^- ' || true)
     fi
     if [ "$added" -gt 0 ]; then
       echo "changelog: the range adds $added fragments in $dir/."
-    elif [ "$old" -gt 0 ]; then
+    elif [ "$entries" -gt 0 ]; then
       echo "changelog: warning: the range has entries under \"## [Unreleased]\" of $file. This form is accepted until 2026-12-31. Use a fragment in $dir/." >&2
     else
       echo "changelog: these commits must have a fragment in $dir/:" >&2

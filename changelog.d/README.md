@@ -42,3 +42,6 @@ push or the build if one of these conditions occurs:
 - A `feat`, `fix` or `perf` commit, or a breaking change, has no fragment.
 - A fragment has an incorrect name or text.
 - The change edits a released section of `CHANGELOG.md`.
+
+The check examines the result of the merge of the branch into `main`. Thus it also finds
+a line that a merge puts in a released section, for example after a release.
