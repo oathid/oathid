@@ -291,7 +291,7 @@ func TestRecoveryFlowWithRecoveryCode(t *testing.T) {
 		name, nodes := stepOf(t, res)
 		in := nodeByName(nodes, "input", "recovery_code")
 		if name != stepRecoveryCode || in == nil || in["label"].(map[string]any)["key"] != "field.recovery_code" ||
-			buttonKey(nodes, "action", "submit") != "button.continue" || buttonKey(nodes, "action", "back") != "button.back" {
+			buttonKey(nodes, "action", "submit") != "button.continue" || buttonKey(nodes, "action", "back") != "button.use_other_method" {
 			t.Fatalf("recovery_code step: %s", res.raw)
 		}
 	}
