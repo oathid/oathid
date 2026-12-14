@@ -1,5 +1,11 @@
 package main
 
+import (
+	"slices"
+
+	"github.com/oathid/oathid/internal/flow"
+)
+
 // The cases of the contract test vectors. The program computes the expected
 // values of each case, validates them against flow.yaml, and compares them with the
 // literal values here.
@@ -153,8 +159,15 @@ type requestCase struct {
 	credential, credentialValue string
 }
 
-func flowParams() map[string]any {
-	return map[string]any{"flow_id": reqFlowID, "flow_token": reqFlowToken}
+// flowParams returns the parameters of a request of an active flow of the type. A
+// request of a settings or step_up flow also sends the access token of the session
+// of the flow.
+func flowParams(flowType string) map[string]any {
+	p := map[string]any{"flow_type": flowType, "flow_id": reqFlowID, "flow_token": reqFlowToken}
+	if slices.Contains(flow.SessionFlowTypes(), flowType) {
+		p["access_token"] = reqAccessToken
+	}
+	return p
 }
 
 func submit(step string, values map[string]any) map[string]any {
@@ -188,30 +201,36 @@ var requestCases = []requestCase{
 			"type": "step_up", "client_id": "cli_sample", "access_token": reqAccessToken, "code_verifier": rfc7636Verifier,
 			"scope": "openid offline_access", "state": "c3RhdGUtc3RlcC11cA", "nonce": "bm9uY2Utc3RlcC11cA", "acr_values": "urn:oathid:aal2",
 		}},
-	{id: "get.flow", desc: "A read of the flow with the flow token.", operation: "getFlow", params: flowParams()},
-	{id: "submit.identifier", desc: "The identifier and the method email_code.", operation: "submitFlow", params: flowParams(),
+	{id: "get.flow", desc: "A read of the flow with the flow token.", operation: "getFlow", params: flowParams("sign_in")},
+	{id: "submit.identifier", desc: "The identifier and the method email_code.", operation: "submitFlow", params: flowParams("sign_in"),
 		body: submit("identifier", map[string]any{"identifier": "ada@example.com", "method": "email_code"})},
 	{id: "submit.identifier.passkey", desc: "A passkey sign-in at the identifier step: the JSON form of the assertion.", operation: "submitFlow",
-		params: flowParams(), body: submit("identifier", map[string]any{}), credential: "credential.assertion", credentialValue: "passkey"},
-	{id: "submit.code", desc: "The email code with the button action = submit.", operation: "submitFlow", params: flowParams(),
+		params: flowParams("sign_in"), body: submit("identifier", map[string]any{}), credential: "credential.assertion", credentialValue: "passkey"},
+	{id: "submit.code", desc: "The email code with the button action = submit.", operation: "submitFlow", params: flowParams("sign_in"),
 		body: submit("code", map[string]any{"code": "123456", "action": "submit"})},
-	{id: "submit.code.resend", desc: "A request for a new code.", operation: "submitFlow", params: flowParams(),
+	{id: "submit.code.resend", desc: "A request for a new code.", operation: "submitFlow", params: flowParams("sign_in"),
 		body: submit("code", map[string]any{"action": "resend"})},
 	{id: "submit.passkey_enroll", desc: "A new passkey: the JSON form of the new credential.", operation: "submitFlow",
-		params: flowParams(), body: submit("passkey_enroll", map[string]any{}), credential: "credential.registration", credentialValue: "passkey"},
-	{id: "submit.passkey_enroll.skip", desc: "No new passkey.", operation: "submitFlow", params: flowParams(),
+		params: flowParams("sign_in"), body: submit("passkey_enroll", map[string]any{}), credential: "credential.registration", credentialValue: "passkey"},
+	{id: "submit.passkey_enroll.skip", desc: "No new passkey.", operation: "submitFlow", params: flowParams("sign_in"),
 		body: submit("passkey_enroll", map[string]any{"action": "skip"})},
-	{id: "submit.second_factor.totp", desc: "A TOTP code as the second factor.", operation: "submitFlow", params: flowParams(),
+	{id: "submit.second_factor.totp", desc: "A TOTP code as the second factor.", operation: "submitFlow", params: flowParams("sign_in"),
 		body: submit("second_factor", map[string]any{"method": "totp", "totp_code": "123456"})},
-	{id: "submit.recovery_code", desc: "A recovery code.", operation: "submitFlow", params: flowParams(),
+	{id: "submit.recovery_code", desc: "A recovery code.", operation: "submitFlow", params: flowParams("sign_in"),
 		body: submit("recovery_code", map[string]any{"recovery_code": "4F7K-2M9Q", "action": "submit"})},
-	{id: "submit.settings.save_profile", desc: "A change of the profile: the button and the traits inputs.", operation: "submitFlow", params: flowParams(),
+	{id: "submit.settings.save_profile", desc: "A change of the profile: the button and the traits inputs.", operation: "submitFlow", params: flowParams("settings"),
 		body: submit("settings", map[string]any{"action": "save_profile", "traits.name": "Ada King"})},
-	{id: "submit.settings.remove_credential", desc: "The removal of a credential: the button value is the credential ID.", operation: "submitFlow", params: flowParams(),
+	{id: "submit.settings.remove_credential", desc: "The removal of a credential: the button value is the credential ID.", operation: "submitFlow", params: flowParams("settings"),
 		body: submit("settings", map[string]any{"remove_credential": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH"})},
-	{id: "submit.delete_account", desc: "The account deletion: the checkbox confirm as the JSON value true.", operation: "submitFlow", params: flowParams(),
+	{id: "submit.delete_account", desc: "The account deletion: the checkbox confirm as the JSON value true.", operation: "submitFlow", params: flowParams("settings"),
 		body: submit("delete_account", map[string]any{"action": "delete", "confirm": true})},
-	{id: "cancel.flow", desc: "The cancel of the flow.", operation: "cancelFlow", params: flowParams()},
+	{id: "cancel.flow", desc: "The cancel of the flow.", operation: "cancelFlow", params: flowParams("sign_in")},
+	{id: "submit.step_up.totp", desc: "A TOTP code at the step_up step, with the access token of the session of the flow.", operation: "submitFlow",
+		params: flowParams("step_up"), body: submit("step_up", map[string]any{"method": "totp", "totp_code": "123456"})},
+	{id: "get.flow.settings", desc: "A read of a settings flow: the flow token and the access token of the session of the flow.",
+		operation: "getFlow", params: flowParams("settings")},
+	{id: "cancel.flow.step_up", desc: "The cancel of a step-up flow: the flow token and the access token of the session of the flow.",
+		operation: "cancelFlow", params: flowParams("step_up")},
 	{id: "session.get", desc: "A read of the session with the access token.", operation: "getSession", params: map[string]any{"access_token": reqAccessToken}},
 	{id: "session.delete", desc: "A sign-out with the access token. Native mode sends no CSRF header.", operation: "deleteSession",
 		params: map[string]any{"access_token": reqAccessToken}},

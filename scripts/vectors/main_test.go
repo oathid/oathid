@@ -119,10 +119,20 @@ func TestRequestGuards(t *testing.T) {
 	s := loadTestSpec(t)
 	for _, c := range []requestCase{
 		{id: "no client", operation: "startFlow", params: map[string]any{"type": "sign_in", "code_verifier": rfc7636Verifier}},
-		{id: "no values", operation: "submitFlow", params: flowParams(), body: map[string]any{"step": "code"}},
-		{id: "body of a read", operation: "getFlow", params: flowParams(), body: map[string]any{}},
-		{id: "unknown", operation: "nothing", params: flowParams()},
+		{id: "no values", operation: "submitFlow", params: flowParams("sign_in"), body: map[string]any{"step": "code"}},
+		{id: "body of a read", operation: "getFlow", params: flowParams("sign_in"), body: map[string]any{}},
+		{id: "unknown", operation: "nothing", params: flowParams("sign_in")},
 		{id: "short verifier", operation: "startFlow", params: map[string]any{"type": "sign_in", "client_id": "cli_sample", "code_verifier": "abc"}},
+		// The session rule: a settings or step_up flow sends the access token of its
+		// session, and another flow type does not.
+		{id: "settings without the session", operation: "submitFlow", params: map[string]any{"flow_type": "settings", "flow_id": reqFlowID,
+			"flow_token": reqFlowToken}, body: submit("settings", map[string]any{"action": "done"})},
+		{id: "step_up read without the session", operation: "getFlow", params: map[string]any{"flow_type": "step_up", "flow_id": reqFlowID,
+			"flow_token": reqFlowToken}},
+		{id: "sign_in with a token", operation: "cancelFlow", params: map[string]any{"flow_type": "sign_in", "flow_id": reqFlowID,
+			"flow_token": reqFlowToken, "access_token": reqAccessToken}},
+		{id: "no flow type", operation: "getFlow", params: map[string]any{"flow_id": reqFlowID, "flow_token": reqFlowToken}},
+		{id: "no flow token", operation: "getFlow", params: map[string]any{"flow_type": "settings", "flow_id": reqFlowID, "access_token": reqAccessToken}},
 	} {
 		if _, _, err := requestsFrom(s, []requestCase{c}); err == nil {
 			t.Errorf("%s: the case passed", c.id)

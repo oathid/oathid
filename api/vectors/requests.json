@@ -270,7 +270,8 @@
       "operation": "getFlow",
       "params": {
         "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+        "flow_type": "sign_in"
       },
       "request": {
         "method": "GET",
@@ -301,7 +302,8 @@
       "operation": "submitFlow",
       "params": {
         "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+        "flow_type": "sign_in"
       },
       "request": {
         "method": "POST",
@@ -340,7 +342,8 @@
       "operation": "submitFlow",
       "params": {
         "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+        "flow_type": "sign_in"
       },
       "request": {
         "method": "POST",
@@ -390,7 +393,8 @@
       "operation": "submitFlow",
       "params": {
         "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+        "flow_type": "sign_in"
       },
       "request": {
         "method": "POST",
@@ -429,7 +433,8 @@
       "operation": "submitFlow",
       "params": {
         "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+        "flow_type": "sign_in"
       },
       "request": {
         "method": "POST",
@@ -467,7 +472,8 @@
       "operation": "submitFlow",
       "params": {
         "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+        "flow_type": "sign_in"
       },
       "request": {
         "method": "POST",
@@ -519,7 +525,8 @@
       "operation": "submitFlow",
       "params": {
         "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+        "flow_type": "sign_in"
       },
       "request": {
         "method": "POST",
@@ -557,7 +564,8 @@
       "operation": "submitFlow",
       "params": {
         "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+        "flow_type": "sign_in"
       },
       "request": {
         "method": "POST",
@@ -596,7 +604,8 @@
       "operation": "submitFlow",
       "params": {
         "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+        "flow_type": "sign_in"
       },
       "request": {
         "method": "POST",
@@ -634,8 +643,10 @@
       "description": "A change of the profile: the button and the traits inputs.",
       "operation": "submitFlow",
       "params": {
+        "access_token": "c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA",
         "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+        "flow_type": "settings"
       },
       "request": {
         "method": "POST",
@@ -643,6 +654,9 @@
         "headers": {
           "Accept": {
             "value": "application/json"
+          },
+          "Authorization": {
+            "value": "Bearer c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA"
           },
           "Content-Type": {
             "value": "application/json"
@@ -655,7 +669,6 @@
           }
         },
         "absent_headers": [
-          "Authorization",
           "Cookie",
           "X-OathID-CSRF"
         ],
@@ -673,8 +686,10 @@
       "description": "The removal of a credential: the button value is the credential ID.",
       "operation": "submitFlow",
       "params": {
+        "access_token": "c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA",
         "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+        "flow_type": "settings"
       },
       "request": {
         "method": "POST",
@@ -682,6 +697,9 @@
         "headers": {
           "Accept": {
             "value": "application/json"
+          },
+          "Authorization": {
+            "value": "Bearer c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA"
           },
           "Content-Type": {
             "value": "application/json"
@@ -694,7 +712,6 @@
           }
         },
         "absent_headers": [
-          "Authorization",
           "Cookie",
           "X-OathID-CSRF"
         ],
@@ -711,8 +728,10 @@
       "description": "The account deletion: the checkbox confirm as the JSON value true.",
       "operation": "submitFlow",
       "params": {
+        "access_token": "c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA",
         "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+        "flow_type": "settings"
       },
       "request": {
         "method": "POST",
@@ -720,6 +739,9 @@
         "headers": {
           "Accept": {
             "value": "application/json"
+          },
+          "Authorization": {
+            "value": "Bearer c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA"
           },
           "Content-Type": {
             "value": "application/json"
@@ -732,7 +754,6 @@
           }
         },
         "absent_headers": [
-          "Authorization",
           "Cookie",
           "X-OathID-CSRF"
         ],
@@ -751,7 +772,8 @@
       "operation": "cancelFlow",
       "params": {
         "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+        "flow_type": "sign_in"
       },
       "request": {
         "method": "DELETE",
@@ -769,6 +791,119 @@
         },
         "absent_headers": [
           "Authorization",
+          "Content-Type",
+          "Cookie",
+          "X-OathID-CSRF"
+        ],
+        "body": null
+      }
+    },
+    {
+      "id": "submit.step_up.totp",
+      "description": "A TOTP code at the step_up step, with the access token of the session of the flow.",
+      "operation": "submitFlow",
+      "params": {
+        "access_token": "c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA",
+        "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+        "flow_type": "step_up"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/submit",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Authorization": {
+            "value": "Bearer c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA"
+          },
+          "Content-Type": {
+            "value": "application/json"
+          },
+          "X-OathID-Flow-Token": {
+            "value": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Cookie",
+          "X-OathID-CSRF"
+        ],
+        "body": {
+          "step": "step_up",
+          "values": {
+            "method": "totp",
+            "totp_code": "123456"
+          }
+        }
+      }
+    },
+    {
+      "id": "get.flow.settings",
+      "description": "A read of a settings flow: the flow token and the access token of the session of the flow.",
+      "operation": "getFlow",
+      "params": {
+        "access_token": "c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA",
+        "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+        "flow_type": "settings"
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Authorization": {
+            "value": "Bearer c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA"
+          },
+          "X-OathID-Flow-Token": {
+            "value": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
+          "Content-Type",
+          "Cookie",
+          "X-OathID-CSRF"
+        ],
+        "body": null
+      }
+    },
+    {
+      "id": "cancel.flow.step_up",
+      "description": "The cancel of a step-up flow: the flow token and the access token of the session of the flow.",
+      "operation": "cancelFlow",
+      "params": {
+        "access_token": "c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA",
+        "flow_id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+        "flow_type": "step_up"
+      },
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+        "headers": {
+          "Accept": {
+            "value": "application/json"
+          },
+          "Authorization": {
+            "value": "Bearer c2FtcGxlLWFjY2Vzcy10b2tlbi0wMDAwMDAwMDAwMDA"
+          },
+          "X-OathID-Flow-Token": {
+            "value": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA"
+          },
+          "traceparent": {
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+          }
+        },
+        "absent_headers": [
           "Content-Type",
           "Cookie",
           "X-OathID-CSRF"
