@@ -27,6 +27,8 @@ type softAuthenticator struct {
 	count      uint32
 	// noUV makes assertions without user verification.
 	noUV bool
+	// transports are the transports of a new credential. The default is internal.
+	transports []string
 }
 
 var b64 = base64.RawURLEncoding
@@ -99,7 +101,7 @@ func (a *softAuthenticator) create(t *testing.T, opts map[string]any) map[string
 		"response": map[string]any{
 			"clientDataJSON":    b64.EncodeToString(a.clientData("webauthn.create", opts["challenge"].(string))),
 			"attestationObject": b64.EncodeToString(att),
-			"transports":        []string{"internal"},
+			"transports":        a.transportList(),
 		},
 		"clientExtensionResults": map[string]any{},
 	}
@@ -180,8 +182,8 @@ func TestPasskeyEnrollAndSignIn(t *testing.T) {
 		t.Fatalf("credentials: %v %v", creds, err)
 	}
 
-	// A lock after code guesses stops email codes for the identity, but not the
-	// passkey sign-in.
+	// A lock of the identity that an earlier release set stops neither the email codes nor
+	// the passkey sign-in (record 0023).
 	until := time.Now().Add(15 * time.Minute)
 	if err := h.s.Q().LockIdentity(context.Background(), h.ten.ID, identityID, until, "code_guessing"); err != nil {
 		t.Fatal(err)
@@ -189,7 +191,7 @@ func TestPasskeyEnrollAndSignIn(t *testing.T) {
 	b3 := h.browser()
 	res = b3.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
 	expectStatus(t, b3.submit(res.body["id"].(string), "identifier", map[string]any{"identifier": "grace@example.com", "method": "email_code"}),
-		http.StatusTooManyRequests, "email_code_locked")
+		http.StatusOK, "")
 
 	// Sign-in with the passkey in a new browser.
 	b2 := h.browser()
@@ -232,4 +234,11 @@ func TestPasskeyEnrollAndSignIn(t *testing.T) {
 	if creds[0].LastUsedAt == nil {
 		t.Fatal("last_used_at is not set")
 	}
+}
+
+func (a *softAuthenticator) transportList() []string {
+	if len(a.transports) == 0 {
+		return []string{"internal"}
+	}
+	return a.transports
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/oathid/oathid/internal/audit"
+	"github.com/oathid/oathid/internal/device"
 	"github.com/oathid/oathid/internal/events"
 	"github.com/oathid/oathid/internal/session"
 )
@@ -30,6 +31,14 @@ type authState struct {
 	// TargetACR is the ACR value that the flow must get, for example from the
 	// acr_values parameter. An empty value means no requirement.
 	TargetACR string `json:"target_acr,omitempty"`
+	// ACRValues are the requested ACR values that OathID knows, in the sequence of
+	// preference. The target is the first value that the person can get
+	// (resolveTarget).
+	ACRValues []string `json:"acr_values,omitempty"`
+	// MinACR is the lowest target: the ACR value of the session of a step_up flow.
+	MinACR string `json:"min_acr,omitempty"`
+	// Resolved tells that resolveTarget set the target. The target then stays.
+	Resolved bool `json:"resolved,omitempty"`
 }
 
 // add records a completed factor.
@@ -133,6 +142,13 @@ func (o *op) authenticate(identityID string) error {
 	o.sess = s
 	if o.f.Mode == modeBrowser {
 		o.token = token
+		// Each sign-in in browser mode gives the browser a device cookie of the
+		// identity (issue #142).
+		dev, value, err := device.Issue(o.ctx, o.q, o.r, o.t, identityID, o.now)
+		if err != nil {
+			return err
+		}
+		o.deviceCookie, o.deviceExpires = value, dev.ExpiresAt
 	}
 	o.dirty = true
 	return nil
@@ -176,6 +192,11 @@ func defaultResult(o *op) (any, error) {
 // complete sets the result of the flow and writes the audit event and the
 // oathid.flow.completed event.
 func (o *op) complete() error {
+	// A flow of the authorize endpoint for a client without the first-party flag
+	// shows the consent step before it completes.
+	if asked, err := o.askConsent(); asked || err != nil {
+		return err
+	}
 	f, d := o.f, o.d
 	resultOf := defaultResult
 	if k, ok := flowKinds[f.Type]; ok && k.result != nil {
@@ -192,6 +213,7 @@ func (o *op) complete() error {
 	f.Result = b
 	f.State, f.Step = stateCompleted, nil
 	d.CodeHash, d.PasskeyGet, d.PasskeyCreate, d.Pending, d.TOTPEnroll = nil, nil, nil, nil, nil
+	d.SecurityKeyCreate = nil
 	o.dirty = true
 	if err := audit.Write(o.ctx, o.q, o.t.ID, audit.Entry{
 		Action: "flow.completed", TargetType: "flow", TargetID: f.ID,

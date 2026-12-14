@@ -1,0 +1,4 @@
+{{/* The email with the one-time code of the recovery flow. The data is i18n.CodeData. */}}
+{{/* Machine translation. A native speaker must review this text before release 1.0. */}}
+{{define "subject"}}Récupérez votre compte OathID{{end}}
+{{define "text"}}Votre code est {{.Code}}. Utilisez-le pour récupérer votre compte OathID. Il expire dans {{.Minutes}} {{if eq .Minutes 1}}minute{{else}}minutes{{end}}. Si vous n'avez pas demandé ce code, ignorez cet e-mail.{{end}}

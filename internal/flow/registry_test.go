@@ -13,13 +13,13 @@ func TestRegistry(t *testing.T) {
 			t.Errorf("step %q is not registered", name)
 		}
 	}
-	for _, name := range []string{typeSignIn, typeRegistration, typeVerification, typeSettings, typeLogout} {
+	for _, name := range []string{typeSignIn, typeRegistration, typeVerification, typeSettings, typeStepUp, typeRecovery, typeLogout} {
 		if _, ok := flowKinds[name]; !ok {
 			t.Errorf("flow type %q is not registered", name)
 		}
 	}
 	// The list has only the types that POST /v1/flows accepts.
-	if got := flowKindList(); got != "registration, settings, sign_in or verification" {
+	if got := flowKindList(); got != "recovery, registration, settings, sign_in, step_up or verification" {
 		t.Errorf("flowKindList = %q", got)
 	}
 	if k := flowKinds[typeLogout]; !k.internal || k.firstStep != stepLogout {

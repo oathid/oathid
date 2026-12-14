@@ -2,7 +2,9 @@
 package config
 
 import (
+	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -22,6 +24,12 @@ type Config struct {
 	AdminAddr     string
 	DevAdminKey   string
 	LogLevel      string
+	// TrustedProxies is the comma-separated list of the CIDR prefixes of the
+	// proxies that can set X-Forwarded-For. Empty: OathID ignores X-Forwarded-For.
+	TrustedProxies string
+
+	// RateLimits are the rate limits of the listeners.
+	RateLimits RateLimits
 
 	// Role is all, api or worker.
 	Role string
@@ -32,18 +40,61 @@ type Config struct {
 	Dev bool
 }
 
-// FromEnv reads the environment.
-func FromEnv() Config {
-	return Config{
-		DatabaseURL:   env("OATHID_DATABASE_URL", "postgres://oathid:oathid@localhost:5432/oathid?sslmode=disable"),
-		SMTPURL:       env("OATHID_SMTP_URL", ""),
-		MasterKeyFile: env("OATHID_MASTER_KEY_FILE", ""),
-		PublicAddr:    env("OATHID_PUBLIC_ADDR", ":8080"),
-		AdminAddr:     env("OATHID_ADMIN_ADDR", ":8081"),
-		DevAdminKey:   env("OATHID_DEV_ADMIN_KEY", ""),
-		LogLevel:      env("OATHID_LOG_LEVEL", "info"),
-		Role:          RoleAll,
+// RateLimits are the rate limits of the process. Each quota is a number of
+// requests in one window. The values do not change at runtime, and the risk engine
+// does not use them. A quota of 0 turns that limit off. The zero value has no limits.
+type RateLimits struct {
+	// Flow is the quota of the Flow API (/v1), for each tenant and client address.
+	Flow int
+	// OAuth is the quota of the authorize, token, userinfo, revocation and end
+	// session endpoints, for each tenant and client address.
+	OAuth int
+	// Admin is the quota of the Admin API, for each API key.
+	Admin int
+	// Window is the window of all quotas, in seconds.
+	Window int
+}
+
+// The default rate limits.
+const (
+	DefaultRateLimitFlow   = 300
+	DefaultRateLimitOAuth  = 600
+	DefaultRateLimitAdmin  = 1200
+	DefaultRateLimitWindow = 60
+	// maxRateLimitWindow is the longest window: one day.
+	maxRateLimitWindow = 86400
+)
+
+// FromEnv reads the environment. It returns an error if a value is not valid.
+func FromEnv() (Config, error) {
+	cfg := Config{
+		DatabaseURL:    env("OATHID_DATABASE_URL", "postgres://oathid:oathid@localhost:5432/oathid?sslmode=disable"),
+		SMTPURL:        env("OATHID_SMTP_URL", ""),
+		MasterKeyFile:  env("OATHID_MASTER_KEY_FILE", ""),
+		PublicAddr:     env("OATHID_PUBLIC_ADDR", ":8080"),
+		AdminAddr:      env("OATHID_ADMIN_ADDR", ":8081"),
+		DevAdminKey:    env("OATHID_DEV_ADMIN_KEY", ""),
+		LogLevel:       env("OATHID_LOG_LEVEL", "info"),
+		TrustedProxies: env("OATHID_TRUSTED_PROXIES", ""),
+		Role:           RoleAll,
 	}
+	var err error
+	rl := &cfg.RateLimits
+	for _, v := range []struct {
+		name        string
+		def, lo, hi int
+		dst         *int
+	}{
+		{"OATHID_RATE_LIMIT_FLOW", DefaultRateLimitFlow, 0, 0, &rl.Flow},
+		{"OATHID_RATE_LIMIT_OAUTH", DefaultRateLimitOAuth, 0, 0, &rl.OAuth},
+		{"OATHID_RATE_LIMIT_ADMIN", DefaultRateLimitAdmin, 0, 0, &rl.Admin},
+		{"OATHID_RATE_LIMIT_WINDOW", DefaultRateLimitWindow, 1, maxRateLimitWindow, &rl.Window},
+	} {
+		if *v.dst, err = envInt(v.name, v.def, v.lo, v.hi); err != nil {
+			return Config{}, err
+		}
+	}
+	return cfg, nil
 }
 
 func env(name, def string) string {
@@ -51,6 +102,22 @@ func env(name, def string) string {
 		return v
 	}
 	return def
+}
+
+// envInt reads an integer from lo to hi. A hi of 0 means no maximum.
+func envInt(name string, def, lo, hi int) (int, error) {
+	raw := env(name, "")
+	if raw == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < lo || (hi > 0 && n > hi) {
+		if hi > 0 {
+			return 0, fmt.Errorf("%s: %q is not an integer from %d to %d", name, raw, lo, hi)
+		}
+		return 0, fmt.Errorf("%s: %q is not an integer of %d or more", name, raw, lo)
+	}
+	return n, nil
 }
 
 // RunsAPI tells if the process serves the listeners.

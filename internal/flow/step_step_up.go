@@ -6,7 +6,7 @@ import "github.com/oathid/oathid/internal/store"
 // before a change, for example a change of a credential in the settings flow. The
 // flow type gives the rule (flowKind.satisfied), the continuation
 // (flowKind.authenticated) and the cancel action (flowKind.cancel). The step_up
-// flow type can use the same step.
+// flow type uses the same step.
 func init() {
 	registerStep(stepStepUp, stepDef{handle: handleChoice, build: buildStepUp})
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 
+	"github.com/oathid/oathid/internal/device"
 	"github.com/oathid/oathid/internal/session"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/tenant"
@@ -190,15 +191,27 @@ func TestEndSessionWithHint(t *testing.T) {
 	e := newEnv(t)
 	_, sess, cookie := e.signIn("di@example.com", "Di")
 	idToken := e.codeTokens(cookie, "openid")["id_token"].(string)
-	resp := e.endSession(http.MethodGet, url.Values{
+	// A known device: the sign-out keeps its cookie.
+	req, _ := http.NewRequest(http.MethodGet, e.srv.URL+"/oauth2/end_session?"+url.Values{
 		"id_token_hint": {idToken}, "post_logout_redirect_uri": {spaPostLogout}, "state": {"bye"}, "client_id": {spaClient},
-	}, cookie)
+	}.Encode(), nil)
+	req.AddCookie(&http.Cookie{Name: session.CookieBase, Value: cookie})
+	req.AddCookie(&http.Cookie{Name: device.CookieBase, Value: "dev_x.secret"})
+	resp, err := e.http.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != spaPostLogout+"?state=bye" {
 		t.Fatalf("end_session: %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	if !clearsCookie(resp) {
 		t.Fatal("the session cookie is not cleared")
+	}
+	for _, c := range resp.Cookies() {
+		if c.Name == device.CookieBase {
+			t.Fatalf("the sign-out changed the device cookie: %v", c)
+		}
 	}
 	got, _ := e.s.Q().GetSession(e.ctx, e.ten.ID, sess.ID)
 	if got.RevokedAt == nil || *got.RevokeCause != session.CauseSignOut {

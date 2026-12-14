@@ -415,13 +415,13 @@ func TestClients(t *testing.T) {
 	}
 	h.expect(h.do("POST", base+"/cli_spa/rotate-secret", h.owner, nil), 409, "conflict")
 	h.expect(h.do("POST", base, h.owner, map[string]any{"id": "cli_spa", "name": "SPA", "token_endpoint_auth_method": "none", "first_party": true}), 409, "conflict")
-	// Release 0.1 has no consent screen: a client with the authorization_code grant
-	// must be first-party. A machine client with client_credentials only need not be.
+	// A client without the first-party flag can have the authorization_code grant:
+	// it gets the codes of a person after the consent of the person.
 	r = h.do("POST", base, h.owner, map[string]any{"name": "Third party", "token_endpoint_auth_method": "none",
 		"redirect_uris": []string{"https://other.example.com/cb"}})
-	h.expect(r, 400, "validation_failed")
-	if !strings.Contains(string(r.body), `"pointer":"/first_party","code":"consent_not_supported"`) {
-		t.Fatalf("errors %s", r.body)
+	h.expect(r, 201, "")
+	if tp := r.m(t); tp["first_party"] != false || tp["consent_policy_version"] != "1" {
+		t.Fatalf("third-party client %s", r.body)
 	}
 	h.expect(h.do("POST", base, h.owner, map[string]any{"name": "Machine", "token_endpoint_auth_method": "client_secret_basic",
 		"grant_types": []string{"client_credentials"}}), 201, "")
@@ -712,6 +712,11 @@ func TestConfiguration(t *testing.T) {
 	if r.header.Get("ETag") != `"v0"` || r.m(t)["delay_ms"].(float64) != 1500 {
 		t.Fatalf("risk policy %s %v", r.body, r.header)
 	}
+	// The optional fields of code_guessing show their defaults.
+	if cg := r.m(t)["code_guessing"].(map[string]any); cg["max_failures"] != float64(10) || cg["free_codes"] != float64(3) ||
+		cg["max_code_wait_seconds"] != float64(7200) {
+		t.Fatalf("code_guessing %v", cg)
+	}
 	policy := map[string]any{
 		"ip_velocity":         map[string]any{"window_seconds": 1, "delay_threshold": 1000000, "block_threshold": 1000000},
 		"identifier_velocity": map[string]any{"window_seconds": 1, "delay_threshold": 1000000, "block_threshold": 1000000},
@@ -736,6 +741,21 @@ func TestConfiguration(t *testing.T) {
 		if !strings.Contains(string(r.body), `"`+ptr+`"`) {
 			t.Fatalf("no error for %s: %s", ptr, r.body)
 		}
+	}
+	// free_codes and max_code_wait_seconds: optional, from 0 to their maximum.
+	policy["code_guessing"] = map[string]any{"max_failures": 10, "lock_seconds": 900, "free_codes": -1, "max_code_wait_seconds": 86401}
+	r = h.do("PUT", base+"/risk-policy", h.owner, policy, "If-Match", `"v1"`)
+	h.expect(r, 400, "validation_failed")
+	for _, ptr := range []string{"/code_guessing/free_codes", "/code_guessing/max_code_wait_seconds"} {
+		if !strings.Contains(string(r.body), `"`+ptr+`"`) {
+			t.Fatalf("no error for %s: %s", ptr, r.body)
+		}
+	}
+	policy["code_guessing"] = map[string]any{"max_failures": 10, "lock_seconds": 900, "free_codes": 0, "max_code_wait_seconds": 0}
+	r = h.do("PUT", base+"/risk-policy", h.owner, policy, "If-Match", `"v1"`)
+	h.expect(r, 200, "")
+	if cg := r.m(t)["code_guessing"].(map[string]any); cg["free_codes"] != float64(0) || cg["max_code_wait_seconds"] != float64(0) {
+		t.Fatalf("code_guessing %v", cg)
 	}
 
 	// Flow definitions.

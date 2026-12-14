@@ -21,16 +21,19 @@ var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,62}$`)
 // settingsDoc is the write form of the tenant settings. A nil value means the
 // default.
 type settingsDoc struct {
-	AccessTokenTTLSeconds  *int               `json:"access_token_ttl_seconds,omitempty"`
-	RefreshTokenTTLSeconds *int               `json:"refresh_token_ttl_seconds,omitempty"`
-	SessionTTLSeconds      *int               `json:"session_ttl_seconds,omitempty"`
-	FlowTTLSeconds         *int               `json:"flow_ttl_seconds,omitempty"`
-	CodeTTLSeconds         *int               `json:"code_ttl_seconds,omitempty"`
-	EmailFrom              string             `json:"email_from,omitempty"`
-	DefaultLocale          string             `json:"default_locale,omitempty"`
-	Locales                []string           `json:"locales,omitempty"`
-	WebAuthn               store.WebAuthnConf `json:"webauthn"`
-	Hooks                  store.HookSettings `json:"hooks"`
+	AccessTokenTTLSeconds  *int `json:"access_token_ttl_seconds,omitempty"`
+	RefreshTokenTTLSeconds *int `json:"refresh_token_ttl_seconds,omitempty"`
+	SessionTTLSeconds      *int `json:"session_ttl_seconds,omitempty"`
+	FlowTTLSeconds         *int `json:"flow_ttl_seconds,omitempty"`
+	CodeTTLSeconds         *int `json:"code_ttl_seconds,omitempty"`
+	// ReauthenticationMaxAgeSeconds is the maximum age of the last authentication
+	// of a session for a change of a credential (record 0023).
+	ReauthenticationMaxAgeSeconds *int               `json:"reauthentication_max_age_seconds,omitempty"`
+	EmailFrom                     string             `json:"email_from,omitempty"`
+	DefaultLocale                 string             `json:"default_locale,omitempty"`
+	Locales                       []string           `json:"locales,omitempty"`
+	WebAuthn                      store.WebAuthnConf `json:"webauthn"`
+	Hooks                         store.HookSettings `json:"hooks"`
 }
 
 // maxLocales is the maximum number of locales of a tenant.
@@ -52,31 +55,33 @@ func intOr0(v *int) int {
 
 func settingsDocOf(s store.TenantSettings) settingsDoc {
 	return settingsDoc{
-		AccessTokenTTLSeconds:  intPtr(s.AccessTokenTTLSeconds),
-		RefreshTokenTTLSeconds: intPtr(s.RefreshTokenTTLSeconds),
-		SessionTTLSeconds:      intPtr(s.SessionTTLSeconds),
-		FlowTTLSeconds:         intPtr(s.FlowTTLSeconds),
-		CodeTTLSeconds:         intPtr(s.CodeTTLSeconds),
-		EmailFrom:              s.EmailFrom,
-		DefaultLocale:          s.DefaultLocale,
-		Locales:                s.Locales,
-		WebAuthn:               s.WebAuthn,
-		Hooks:                  s.Hooks,
+		AccessTokenTTLSeconds:         intPtr(s.AccessTokenTTLSeconds),
+		RefreshTokenTTLSeconds:        intPtr(s.RefreshTokenTTLSeconds),
+		SessionTTLSeconds:             intPtr(s.SessionTTLSeconds),
+		FlowTTLSeconds:                intPtr(s.FlowTTLSeconds),
+		CodeTTLSeconds:                intPtr(s.CodeTTLSeconds),
+		ReauthenticationMaxAgeSeconds: intPtr(s.ReauthenticationMaxAgeSeconds),
+		EmailFrom:                     s.EmailFrom,
+		DefaultLocale:                 s.DefaultLocale,
+		Locales:                       s.Locales,
+		WebAuthn:                      s.WebAuthn,
+		Hooks:                         s.Hooks,
 	}
 }
 
 func (d settingsDoc) store() store.TenantSettings {
 	return store.TenantSettings{
-		AccessTokenTTLSeconds:  intOr0(d.AccessTokenTTLSeconds),
-		RefreshTokenTTLSeconds: intOr0(d.RefreshTokenTTLSeconds),
-		SessionTTLSeconds:      intOr0(d.SessionTTLSeconds),
-		FlowTTLSeconds:         intOr0(d.FlowTTLSeconds),
-		CodeTTLSeconds:         intOr0(d.CodeTTLSeconds),
-		EmailFrom:              d.EmailFrom,
-		DefaultLocale:          d.DefaultLocale,
-		Locales:                d.Locales,
-		WebAuthn:               d.WebAuthn,
-		Hooks:                  d.Hooks,
+		AccessTokenTTLSeconds:         intOr0(d.AccessTokenTTLSeconds),
+		RefreshTokenTTLSeconds:        intOr0(d.RefreshTokenTTLSeconds),
+		SessionTTLSeconds:             intOr0(d.SessionTTLSeconds),
+		FlowTTLSeconds:                intOr0(d.FlowTTLSeconds),
+		CodeTTLSeconds:                intOr0(d.CodeTTLSeconds),
+		ReauthenticationMaxAgeSeconds: intOr0(d.ReauthenticationMaxAgeSeconds),
+		EmailFrom:                     d.EmailFrom,
+		DefaultLocale:                 d.DefaultLocale,
+		Locales:                       d.Locales,
+		WebAuthn:                      d.WebAuthn,
+		Hooks:                         d.Hooks,
 	}
 }
 
@@ -97,6 +102,9 @@ func (d *settingsDoc) validate(e *fieldErrs) {
 		if f.v != nil && *f.v < f.min {
 			e.add("/settings/"+f.name, "out_of_range", "the minimum is "+itoa(f.min))
 		}
+	}
+	if v := d.ReauthenticationMaxAgeSeconds; v != nil && (*v < 60 || *v > 86400) {
+		e.add("/settings/reauthentication_max_age_seconds", "out_of_range", "the value must be from 60 to 86400")
 	}
 	if len(d.EmailFrom) > 320 {
 		e.add("/settings/email_from", "too_long", "")
@@ -279,16 +287,17 @@ type hooksOut struct {
 }
 
 type settingsOut struct {
-	AccessTokenTTLSeconds  int                `json:"access_token_ttl_seconds"`
-	RefreshTokenTTLSeconds int                `json:"refresh_token_ttl_seconds"`
-	SessionTTLSeconds      int                `json:"session_ttl_seconds"`
-	FlowTTLSeconds         int                `json:"flow_ttl_seconds"`
-	CodeTTLSeconds         int                `json:"code_ttl_seconds"`
-	EmailFrom              string             `json:"email_from,omitempty"`
-	DefaultLocale          string             `json:"default_locale"`
-	Locales                []string           `json:"locales"`
-	WebAuthn               store.WebAuthnConf `json:"webauthn"`
-	Hooks                  hooksOut           `json:"hooks"`
+	AccessTokenTTLSeconds         int                `json:"access_token_ttl_seconds"`
+	RefreshTokenTTLSeconds        int                `json:"refresh_token_ttl_seconds"`
+	SessionTTLSeconds             int                `json:"session_ttl_seconds"`
+	FlowTTLSeconds                int                `json:"flow_ttl_seconds"`
+	CodeTTLSeconds                int                `json:"code_ttl_seconds"`
+	ReauthenticationMaxAgeSeconds int                `json:"reauthentication_max_age_seconds"`
+	EmailFrom                     string             `json:"email_from,omitempty"`
+	DefaultLocale                 string             `json:"default_locale"`
+	Locales                       []string           `json:"locales"`
+	WebAuthn                      store.WebAuthnConf `json:"webauthn"`
+	Hooks                         hooksOut           `json:"hooks"`
 }
 
 type tenantOut struct {
@@ -325,15 +334,16 @@ func tenantView(t *store.Tenant) tenantOut {
 	return tenantOut{
 		ID: t.ID, Slug: t.Slug, Name: t.Name, Domain: t.Domain, Issuer: t.Issuer, UIURL: t.UIURL,
 		Settings: settingsOut{
-			AccessTokenTTLSeconds:  secs(s.AccessTokenTTL()),
-			RefreshTokenTTLSeconds: secs(s.RefreshTokenTTL()),
-			SessionTTLSeconds:      secs(s.SessionTTL()),
-			FlowTTLSeconds:         secs(s.FlowTTL()),
-			CodeTTLSeconds:         secs(s.CodeTTL()),
-			EmailFrom:              s.EmailFrom,
-			DefaultLocale:          i18n.DefaultFor(s.DefaultLocale),
-			Locales:                i18n.Supported(s.Locales),
-			WebAuthn:               s.WebAuthn,
+			AccessTokenTTLSeconds:         secs(s.AccessTokenTTL()),
+			RefreshTokenTTLSeconds:        secs(s.RefreshTokenTTL()),
+			SessionTTLSeconds:             secs(s.SessionTTL()),
+			FlowTTLSeconds:                secs(s.FlowTTL()),
+			CodeTTLSeconds:                secs(s.CodeTTL()),
+			ReauthenticationMaxAgeSeconds: secs(s.ReauthenticationMaxAge()),
+			EmailFrom:                     s.EmailFrom,
+			DefaultLocale:                 i18n.DefaultFor(s.DefaultLocale),
+			Locales:                       i18n.Supported(s.Locales),
+			WebAuthn:                      s.WebAuthn,
 			Hooks: hooksOut{
 				BeforeRegistration: hookView(s.Hooks.BeforeRegistration),
 				AfterRegistration:  hookView(s.Hooks.AfterRegistration),

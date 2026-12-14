@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -63,11 +65,35 @@ type App struct {
 	OIDC     *oidc.Provider
 	Admin    *admin.API
 	Worker   *events.Worker
+	// FlowLimit is the rate limit of the Flow API. Nil means no limit.
+	FlowLimit *httpx.RateLimiter
 	// Build is the build information of the oathid_build_info metric.
 	Build telemetry.BuildInfo
 	// metrics has the collectors that read the store.
 	metrics *prometheus.Registry
+	// trusted are the proxies that can set X-Forwarded-For.
+	trusted []netip.Prefix
+	// forwardedIgnored is true after the first request with X-Forwarded-For from a
+	// loopback, private or link-local peer that is not a trusted proxy.
+	forwardedIgnored atomic.Bool
 }
+
+// ignoredForwarded returns the callback of httpx.ClientAddress for a listener: it
+// counts the request and sets the warning of the readiness endpoint.
+func (a *App) ignoredForwarded(listener string) func() {
+	return func() {
+		telemetry.ForwardedIgnored(listener)
+		a.forwardedIgnored.Store(true)
+	}
+}
+
+// The names of the rate limit policies in the RateLimit and RateLimit-Policy
+// fields.
+const (
+	PolicyFlow  = "flow"
+	PolicyOAuth = "oauth"
+	PolicyAdmin = "admin"
+)
 
 // BuildInfo identifies the binary: the values of main.version, main.commit and
 // main.date.
@@ -79,7 +105,13 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	if cfg.SeedDev || cfg.Dev {
 		fallback = tenant.DevSlug
 	}
-	a := &App{Cfg: cfg, Store: s, Keys: km, Build: BuildInfo{Version: "dev", Commit: "none", Date: "unknown"}}
+	trusted, err := httpx.ParseTrustedProxies(cfg.TrustedProxies)
+	if err != nil {
+		return nil, fmt.Errorf("OATHID_TRUSTED_PROXIES: %w", err)
+	}
+	a := &App{Cfg: cfg, Store: s, Keys: km, Build: BuildInfo{Version: "dev", Commit: "none", Date: "unknown"}, trusted: trusted}
+	rl := cfg.RateLimits
+	a.FlowLimit = httpx.NewRateLimiter(PolicyFlow, rl.Flow, rl.Window)
 	a.metrics = telemetry.NewRegistry(s, func() telemetry.BuildInfo { return a.Build })
 	a.Tenants = tenant.NewResolver(s, fallback)
 	a.Sessions = session.New(s)
@@ -90,6 +122,7 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	})
 	p, err := oidc.New(oidc.Deps{
 		Store: s, Tenants: a.Tenants, Sessions: a.Sessions, Keys: km, Risk: a.Risk, Hooks: a.Hooks, Flows: a.Flows,
+		RateLimit: httpx.NewRateLimiter(PolicyOAuth, rl.OAuth, rl.Window),
 	})
 	if err != nil {
 		return nil, err
@@ -98,6 +131,7 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	a.Flows.SetCodeIssuer(p)
 	a.Admin = admin.New(admin.Deps{
 		Store: s, Keys: km, Tenants: a.Tenants, Sessions: a.Sessions, Risk: a.Risk,
+		RateLimit: httpx.NewRateLimiter(PolicyAdmin, rl.Admin, rl.Window),
 	})
 	a.Worker = events.NewWorker(events.WorkerConfig{
 		Store: s, MasterKey: km.MasterKey(), SMTPURL: cfg.SMTPURL, Console: consoleEmail(cfg),
@@ -116,11 +150,18 @@ func (a *App) publicRouter() chi.Router {
 	// The tenant and CORS middlewares run at the root, thus a CORS preflight request
 	// gets its answer also for a path that has no OPTIONS route. Trace runs before
 	// Recover, thus the problem of a panic has the trace ID.
-	r.Use(httpx.Trace, httpx.Recover, metricsMiddleware("public"), a.tenantUnlessHealth, a.Tenants.CORS)
+	r.Use(httpx.ClientAddress(a.trusted, a.ignoredForwarded("public")), httpx.Trace, httpx.Recover, metricsMiddleware("public"), a.tenantUnlessHealth, a.Tenants.CORS)
 	r.NotFound(httpx.NotFound)
 	r.MethodNotAllowed(httpx.MethodNotAllowed)
 	a.healthRoutes(r)
-	r.Route("/v1", func(r chi.Router) { a.Flows.Routes(r) })
+	r.Route("/v1", func(r chi.Router) {
+		// In a group, the limit applies after the routing, thus the metrics of a
+		// refused request have the route of the request.
+		r.Group(func(r chi.Router) {
+			r.Use(a.FlowLimit.Middleware(tenant.RateKey, nil))
+			a.Flows.Routes(r)
+		})
+	})
 	a.OIDC.Routes(r)
 	return r
 }
@@ -142,7 +183,7 @@ func (a *App) AdminHandler() http.Handler { return a.adminRouter() }
 
 func (a *App) adminRouter() chi.Router {
 	r := chi.NewRouter()
-	r.Use(httpx.Trace, httpx.Recover, metricsMiddleware("admin"))
+	r.Use(httpx.ClientAddress(a.trusted, a.ignoredForwarded("admin")), httpx.Trace, httpx.Recover, metricsMiddleware("admin"))
 	r.NotFound(httpx.NotFound)
 	r.MethodNotAllowed(httpx.MethodNotAllowed)
 	a.healthRoutes(r)
@@ -171,6 +212,11 @@ func withPrefixStrip(next http.Handler, res *tenant.Resolver) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// WarningForwardedIgnored is the warning of the readiness endpoint after a request
+// with X-Forwarded-For from a loopback, private or link-local peer that is not in
+// OATHID_TRUSTED_PROXIES.
+const WarningForwardedIgnored = "x_forwarded_for_ignored"
 
 func (a *App) healthRoutes(r chi.Router) {
 	r.Get("/health/live", func(w http.ResponseWriter, r *http.Request) {
@@ -202,6 +248,10 @@ func (a *App) healthRoutes(r chi.Router) {
 		body := map[string]any{"status": "ok", "checks": checks}
 		if status != http.StatusOK {
 			body["status"] = "unavailable"
+		}
+		// A warning does not change the status.
+		if a.forwardedIgnored.Load() {
+			body["warnings"] = []string{WarningForwardedIgnored}
 		}
 		httpx.WriteJSON(w, status, body)
 	})

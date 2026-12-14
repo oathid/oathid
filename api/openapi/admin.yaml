@@ -69,6 +69,11 @@ paths:
       responses:
         '200':
           description: A page of tenants.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -94,6 +99,10 @@ paths:
         '201':
           description: The tenant.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -117,6 +126,10 @@ paths:
         '200':
           description: The tenant.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -147,6 +160,10 @@ paths:
         '200':
           description: The changed tenant.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -165,6 +182,11 @@ paths:
       responses:
         '204':
           description: The tenant is deleted.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -182,6 +204,11 @@ paths:
       responses:
         '200':
           description: A page of clients.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -207,6 +234,10 @@ paths:
         '201':
           description: The client.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -229,6 +260,10 @@ paths:
         '200':
           description: The client.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -258,6 +293,10 @@ paths:
         '200':
           description: The changed client.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -275,6 +314,11 @@ paths:
       responses:
         '204':
           description: The client is deleted.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -293,6 +337,11 @@ paths:
       responses:
         '200':
           description: The client with the new secret.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -320,6 +369,11 @@ paths:
       responses:
         '200':
           description: A page of identities.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -344,6 +398,10 @@ paths:
         '201':
           description: The identity.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -352,6 +410,11 @@ paths:
                 $ref: '#/components/schemas/Identity'
         '409':
           description: Problem `identifier_taken`.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/problem+json:
               schema:
@@ -372,6 +435,10 @@ paths:
         '200':
           description: The identity.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -402,6 +469,10 @@ paths:
         '200':
           description: The changed identity.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -420,6 +491,11 @@ paths:
       responses:
         '204':
           description: The identity is deleted.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -435,6 +511,11 @@ paths:
       responses:
         '200':
           description: The credentials. Secrets and public keys are not in the response.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -460,6 +541,11 @@ paths:
       responses:
         '204':
           description: The credential is deleted.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -485,6 +571,11 @@ paths:
       responses:
         '200':
           description: A page of sessions.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -501,6 +592,41 @@ paths:
       responses:
         '204':
           description: The sessions are revoked.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/identities/{identity_id}/export:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/IdentityId'
+    get:
+      tags: [identities]
+      operationId: exportIdentity
+      summary: Export all data of an identity
+      description: |
+        Returns all data of the identity as a JSON file, with the same document as
+        `GET /v1/session/export` of the Flow API: the traits, the identifiers, the
+        credentials without secrets, the sessions, the consents and the audit events.
+        OathID writes the audit event `identity.exported` with the API key as the actor.
+        Roles: `owner`, `tenant_admin` and `support_agent`.
+      responses:
+        '200':
+          description: The data of the identity.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              example: attachment; filename="oathid-export.json"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityExport'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -518,10 +644,41 @@ paths:
       responses:
         '200':
           description: The identity, without a lock.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Identity'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/identities/{identity_id}/reset-mfa:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/IdentityId'
+    post:
+      tags: [identities]
+      operationId: resetMFA
+      summary: Remove the second factors of an identity
+      description: |
+        Removes the authenticator apps (TOTP), the security keys and the recovery codes
+        of the identity. The passkeys stay, because they are first factors. OathID
+        writes the audit event `identity.mfa_reset` and the event
+        `oathid.credential.removed` for each credential. Roles: `owner`,
+        `tenant_admin` and `support_agent`.
+      responses:
+        '204':
+          description: The second factors are removed.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -539,6 +696,11 @@ paths:
       responses:
         '200':
           description: A page of schemas.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -563,6 +725,11 @@ paths:
       responses:
         '201':
           description: The schema.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -587,6 +754,11 @@ paths:
       responses:
         '200':
           description: The schema.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -603,7 +775,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [sign_in, registration, verification]
+          enum: [sign_in, registration, verification, recovery, settings]
     get:
       tags: [flow-definitions]
       operationId: getFlowDefinition
@@ -612,6 +784,10 @@ paths:
         '200':
           description: The flow definition.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -638,6 +814,10 @@ paths:
         '200':
           description: The changed flow definition.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -661,6 +841,11 @@ paths:
       responses:
         '200':
           description: A page of themes.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -685,6 +870,10 @@ paths:
         '201':
           description: The theme.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -712,6 +901,10 @@ paths:
         '200':
           description: The theme.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -741,6 +934,10 @@ paths:
         '200':
           description: The changed theme.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -758,6 +955,11 @@ paths:
       responses:
         '204':
           description: The theme is deleted.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -773,6 +975,10 @@ paths:
         '200':
           description: The risk policy.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -799,6 +1005,10 @@ paths:
         '200':
           description: The changed risk policy.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -819,6 +1029,11 @@ paths:
       responses:
         '200':
           description: The signing keys. Private keys are not in the response.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -843,6 +1058,11 @@ paths:
       responses:
         '200':
           description: The signing keys after the rotation.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -864,6 +1084,11 @@ paths:
       responses:
         '200':
           description: A page of webhooks.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -889,6 +1114,10 @@ paths:
         '201':
           description: The webhook with its secret.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -911,6 +1140,10 @@ paths:
         '200':
           description: The webhook.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -940,6 +1173,10 @@ paths:
         '200':
           description: The changed webhook.
           headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
             ETag:
               $ref: '#/components/headers/ETag'
           content:
@@ -957,6 +1194,11 @@ paths:
       responses:
         '204':
           description: The webhook is deleted.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -975,6 +1217,11 @@ paths:
       responses:
         '202':
           description: The test event is in the outbox.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -1007,6 +1254,11 @@ paths:
       responses:
         '200':
           description: A page of audit events.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -1045,6 +1297,11 @@ paths:
       responses:
         '200':
           description: A page of audit events.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -1065,6 +1322,11 @@ paths:
       responses:
         '200':
           description: A page of API keys. The secret part is not in the response.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -1089,6 +1351,11 @@ paths:
       responses:
         '201':
           description: The API key with its secret.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
           content:
             application/json:
               schema:
@@ -1113,6 +1380,11 @@ paths:
       responses:
         '204':
           description: The API key is revoked.
+          headers:
+            RateLimit:
+              $ref: '#/components/headers/RateLimit'
+            RateLimit-Policy:
+              $ref: '#/components/headers/RateLimit-Policy'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -1128,6 +1400,36 @@ components:
       description: The version of the resource. Send it in `If-Match` with an update.
       schema:
         type: string
+    RateLimit-Policy:
+      description: |
+        The rate limit of the Admin API. The syntax is from the IETF draft
+        `draft-ietf-httpapi-ratelimit-headers-12`: the policy name `admin`, the quota
+        `q` (a number of requests) and the window `w` (in seconds).
+
+        The quota applies to each API key. A request without a valid API key (`401`)
+        does not have this header and does not use a quota. The operator sets the
+        quota and the window in the configuration of the process, and they do not
+        change at runtime.
+
+        Each api process has its own counters. Thus, with more than one api process,
+        the header gives the limit of the process that sent the response. If the
+        operator sets no limit, the responses do not have this header.
+      schema:
+        type: string
+      example: '"admin";q=1200;w=60'
+    RateLimit:
+      description: |
+        The rate limit of the API key at the time of the response. The syntax is
+        from the IETF draft `draft-ietf-httpapi-ratelimit-headers-12`: the policy name,
+        the available quota `a` (the number of requests that stay in the current
+        window) and the effective window `w` (the number of seconds to the end of the
+        current window). The header is on the same responses as `RateLimit-Policy`.
+
+        A request over the quota gets `429` with the problem `rate_limited`, the
+        `Retry-After` header and `a=0`.
+      schema:
+        type: string
+      example: '"admin";a=1199;w=60'
   parameters:
     TenantId:
       name: tenant_id
@@ -1228,8 +1530,17 @@ components:
       description: |
         An error. The codes include `unauthenticated` (401), `forbidden` (403),
         `not_found` (404), `identifier_taken` (409), `precondition_failed` (412),
-        `precondition_required` (428), `validation_failed` (400) and
-        `idempotency_key_reused` (422).
+        `precondition_required` (428), `validation_failed` (400),
+        `idempotency_key_reused` (422) and `rate_limited` (429, with `Retry-After`).
+      headers:
+        RateLimit:
+          $ref: '#/components/headers/RateLimit'
+        RateLimit-Policy:
+          $ref: '#/components/headers/RateLimit-Policy'
+        Retry-After:
+          description: Only with `rate_limited`. The number of seconds to wait before the next request.
+          schema:
+            type: integer
       content:
         application/problem+json:
           schema:
@@ -1320,6 +1631,15 @@ components:
           type: integer
           minimum: 60
           default: 600
+        reauthentication_max_age_seconds:
+          type: integer
+          minimum: 60
+          maximum: 86400
+          default: 900
+          description: |
+            The maximum age of the last authentication of a session for a change of a
+            credential in the `settings` flow. If the session is older, the flow asks
+            for an authentication first.
         email_from:
           type: string
           default: OathID <no-reply@localhost>
@@ -1473,9 +1793,11 @@ components:
           type: boolean
           default: false
           description: |
-            Only a first-party client can start native flows. Release 0.1 has no
-            consent screen: the authorize endpoint gives codes to each client of the
-            tenant without a consent step.
+            Only a first-party client can start native flows and use the session
+            endpoints with an access token. A client without this flag gets the codes
+            and the tokens of a person only after the consent of the person: the
+            sign-in flow then has the step `consent`. The person can revoke the
+            consent in the `settings` flow.
         redirect_uris:
           type: array
           items:
@@ -1518,6 +1840,19 @@ components:
             uses an RSA key. ES256 uses an EC key on the curve P-256.
         theme_id:
           type: [string, 'null']
+        consent_policy_version:
+          type: string
+          maxLength: 64
+          default: '1'
+          description: |
+            The version of the consent policy text of the client. A consent of a person
+            applies to one version. After a change of the version, the next
+            authorization request of the client shows the consent step again. The
+            tokens of the previous consent stay valid until the person accepts the new
+            version. Then a token is valid only if the new consent contains its
+            scopes. A refresh can ask for fewer scopes. An empty value or `null` in a
+            merge patch sets the default.
+          example: '2026-12'
     ClientCreate:
       allOf:
         - $ref: '#/components/schemas/ClientFields'
@@ -1672,7 +2007,7 @@ components:
           example: crd_01JF6V
         type:
           type: string
-          enum: [passkey]
+          enum: [passkey, security_key, totp, recovery_codes]
         name:
           type: [string, 'null']
         aaguid:
@@ -1733,6 +2068,221 @@ components:
         created_at:
           type: string
           format: date-time
+    IdentityExport:
+      type: object
+      description: |
+        All data of one identity, without secrets: no token hashes, no TOTP secret, no
+        hashes of recovery codes and no key material of passkeys. An audit event has
+        `ip_address` only if the identity is its actor.
+      required: [exported_at, identity, identifiers, credentials, sessions, devices, consents, audit_events]
+      properties:
+        exported_at:
+          type: string
+          format: date-time
+        identity:
+          type: object
+          required: [id, schema_id, state, traits, created_at, updated_at]
+          properties:
+            id:
+              type: string
+              example: idn_01JF6T
+            schema_id:
+              type: string
+            state:
+              type: string
+              example: active
+            traits:
+              type: object
+              additionalProperties: true
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+        identifiers:
+          type: array
+          items:
+            type: object
+            required: [type, value, verified, verified_at, created_at]
+            properties:
+              type:
+                type: string
+                example: email
+              value:
+                type: string
+              verified:
+                type: boolean
+              verified_at:
+                type: [string, 'null']
+                format: date-time
+              created_at:
+                type: string
+                format: date-time
+        credentials:
+          type: array
+          items:
+            type: object
+            required: [id, type, name, transports, created_at, last_used_at]
+            properties:
+              id:
+                type: string
+              type:
+                type: string
+                example: passkey
+                description: '`passkey`, `security_key`, `totp` or `recovery_codes`. Other values can occur in a subsequent release.'
+              name:
+                type: [string, 'null']
+              transports:
+                type: array
+                items:
+                  type: string
+              created_at:
+                type: string
+                format: date-time
+              last_used_at:
+                type: [string, 'null']
+                format: date-time
+        sessions:
+          type: array
+          description: All sessions of the identity, also the revoked and the expired sessions that the database keeps.
+          items:
+            type: object
+            required: [id, created_at, authenticated_at, expires_at, revoked_at, revoke_cause, amr, acr, methods, device]
+            properties:
+              id:
+                type: string
+              created_at:
+                type: string
+                format: date-time
+              authenticated_at:
+                type: string
+                format: date-time
+              expires_at:
+                type: string
+                format: date-time
+              revoked_at:
+                type: [string, 'null']
+                format: date-time
+              revoke_cause:
+                type: [string, 'null']
+              amr:
+                type: array
+                items:
+                  type: string
+              acr:
+                type: string
+              methods:
+                type: array
+                items:
+                  type: string
+              device:
+                type: object
+                required: [user_agent, ip_address]
+                properties:
+                  user_agent:
+                    type: [string, 'null']
+                  ip_address:
+                    type: [string, 'null']
+        devices:
+          type: array
+          description: |
+            All known devices of the identity (browsers with a device cookie of the
+            identity), also the revoked and the expired devices that the database keeps.
+            The export never gives the device cookie.
+          items:
+            type: object
+            required: [id, created_at, last_used_at, expires_at, revoked_at, user_agent]
+            properties:
+              id:
+                type: string
+                example: dvc_01JF6V
+              created_at:
+                type: string
+                format: date-time
+              last_used_at:
+                type: string
+                format: date-time
+              expires_at:
+                type: string
+                format: date-time
+              revoked_at:
+                type: [string, 'null']
+                format: date-time
+              user_agent:
+                type: [string, 'null']
+        consents:
+          type: array
+          description: The consent records of the identity, also the revoked records.
+          items:
+            type: object
+            required: [client_id, client_name, purpose, policy_version, scopes, granted_at, updated_at, revoked_at]
+            properties:
+              client_id:
+                type: string
+              client_name:
+                type: string
+              purpose:
+                type: string
+              policy_version:
+                type: string
+              scopes:
+                type: array
+                items:
+                  type: string
+              granted_at:
+                type: string
+                format: date-time
+              updated_at:
+                type: string
+                format: date-time
+              revoked_at:
+                type: [string, 'null']
+                format: date-time
+        audit_events:
+          type: array
+          description: |
+            The audit events with the identity as the actor or the target, and the events of
+            its sessions and credentials, the oldest first.
+          items:
+            type: object
+            required: [id, time, action, actor, target, cause_codes, details, ip_address]
+            properties:
+              id:
+                type: string
+              time:
+                type: string
+                format: date-time
+              action:
+                type: string
+                example: session.created
+              actor:
+                type: object
+                required: [type, id]
+                properties:
+                  type:
+                    type: string
+                    example: identity
+                  id:
+                    type: [string, 'null']
+              target:
+                type: object
+                required: [type, id]
+                properties:
+                  type:
+                    type: string
+                    example: identity
+                  id:
+                    type: [string, 'null']
+              cause_codes:
+                type: array
+                items:
+                  type: string
+              details:
+                type: object
+                additionalProperties: true
+              ip_address:
+                type: [string, 'null']
     SessionList:
       type: object
       required: [data, next_cursor]
@@ -1785,10 +2335,14 @@ components:
           type: boolean
         methods:
           type: array
-          description: The sign-in methods of the flow, in the sequence of the UI.
+          description: |
+            The sign-in methods of the flow, in the sequence of the UI: `passkey` and
+            `email_code`. For the `settings` flow: the credentials that a person can
+            manage, `passkey`, `security_key`, `totp` and `recovery_code`. For the
+            `recovery` flow: the recovery methods, `email_code` and `recovery_code`.
           items:
             type: string
-            enum: [passkey, email_code]
+            enum: [passkey, email_code, security_key, totp, recovery_code]
         registration_enabled:
           type: boolean
           description: '`sign_in` only. If `true`, an unknown identifier starts a registration.'
@@ -1806,7 +2360,7 @@ components:
           properties:
             type:
               type: string
-              enum: [sign_in, registration, verification]
+              enum: [sign_in, registration, verification, recovery, settings]
             updated_at:
               type: string
               format: date-time
@@ -1917,7 +2471,14 @@ components:
             - $ref: '#/components/schemas/VelocityRule'
           default: { window_seconds: 300, delay_threshold: 30, block_threshold: 60 }
         identifier_velocity:
-          description: Flow submits for one identifier.
+          description: |
+            Flow submits for one identifier. This rule never blocks a submit that can
+            sign in, because anybody who knows the identifier could then stop the
+            sign-ins of its owner (record 0023). For these submits, the action is
+            `delay` from `delay_threshold`, and also from `block_threshold`. Only the
+            request of the `settings` flow that sends a code to a new email address gets
+            `block` from `block_threshold`. That block protects the owner of the address
+            against emails, and it stops no sign-in.
           allOf:
             - $ref: '#/components/schemas/VelocityRule'
           default: { window_seconds: 900, delay_threshold: 6, block_threshold: 12 }
@@ -1929,22 +2490,65 @@ components:
         code_guessing:
           type: object
           required: [max_failures, lock_seconds]
-          description: After `max_failures` incorrect codes for one identity, the risk engine locks the identity.
+          description: |
+            Incorrect email codes and new codes. The rule never locks an identifier
+            (record 0023).
+
+            - Each source: after `max_failures` incorrect codes from one IP address in
+              `lock_seconds`, the risk engine blocks the email codes of that IP address
+              for `lock_seconds` (at most one day). After 3 x `max_failures` incorrect
+              codes from one network (the /24 of an IPv4 address, the /64 of an IPv6
+              address), it blocks the email codes of that network. Then each code
+              submit and each resend of a code from that source gets `429`
+              `rate_limited` with the cause code `code_guessing`. The start of a flow,
+              the identifier step and the other methods stay possible. Other sources
+              stay possible for the same identifier.
+            - Each identifier, incorrect codes: after 3 incorrect codes for one
+              identifier in `lock_seconds`, each code submit for that identifier gets
+              the action `delay` with the cause code `code_guessing`. The delay is
+              `delay_ms`, and it doubles for each more incorrect code, to a maximum of
+              10 seconds.
+            - Each identifier, new codes: the first `free_codes` codes for one
+              identifier in 24 hours have no wait. Before code number `free_codes` + k
+              (k >= 1), at least 2^k minutes must pass after the previous code, to a
+              maximum of `max_code_wait_seconds`. During the wait, the request for a
+              code gets `400` with the message `error.code_wait` or
+              `error.resend_limit`, and OathID sends no email. When an identifier
+              passes `free_codes`, the risk engine records the action `delay` with the
+              cause code `code_send_velocity`. With the defaults, one identifier gets
+              at most 19 codes in 24 hours (3 free, then waits of 2, 4, 8, 16, 32, 64
+              and 120 minutes). Each code has 5 tries, thus a person can guess at most
+              95 times in 24 hours, from 1,000,000 possible codes.
           properties:
             max_failures:
               type: integer
               minimum: 1
-              default: 5
+              default: 10
             lock_seconds:
               type: integer
               minimum: 1
               default: 900
+            free_codes:
+              type: integer
+              minimum: 0
+              maximum: 1000000
+              default: 3
+              description: Optional. The codes for one identifier in 24 hours without a wait.
+            max_code_wait_seconds:
+              type: integer
+              minimum: 0
+              maximum: 86400
+              default: 7200
+              description: Optional. The maximum wait before a new code for one identifier. 0 gives no wait.
         delay_ms:
           type: integer
           minimum: 0
           maximum: 10000
           default: 1500
-          description: The time that the action `delay` adds to a response.
+          description: |
+            The time that the action `delay` adds to a response. For incorrect codes
+            for one identifier, the delay starts at this time and doubles (see
+            `code_guessing`).
         updated_at:
           type: string
           format: date-time

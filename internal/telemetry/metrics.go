@@ -6,6 +6,7 @@ package telemetry
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -27,10 +28,13 @@ const (
 var (
 	riskActions = []string{"delay", "block"}
 	riskCauses  = []string{
-		"ip_velocity", "identifier_velocity", "ip_identifiers", "code_guessing", "identity_locked", "refresh_token_reuse",
+		"ip_velocity", "identifier_velocity", "ip_identifiers", "code_guessing", "identity_locked", "refresh_token_reuse", "authorization_code_reuse",
+		"code_send_velocity",
 	}
 	tokenGrants = []string{"authorization_code", "refresh_token", "client_credentials"}
 	outboxKinds = []string{store.OutboxWebhook, store.OutboxEmail, store.OutboxHook}
+	// deviceResults are the results of a device cookie check.
+	deviceResults = []string{"valid", "invalid", "revoked", "expired", "mismatch"}
 )
 
 var (
@@ -54,6 +58,14 @@ var (
 		Name: "oathid_outbox_delivered_total",
 		Help: "The number of delivered outbox entries, by kind.",
 	}, []string{"kind"})
+	deviceChecks = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "oathid_device_cookie_checks_total",
+		Help: "The number of device cookies that a flow submit examined, by result (valid, invalid, revoked, expired, mismatch).",
+	}, []string{"result"})
+	forwardedIgnored = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "oathid_forwarded_header_ignored_total",
+		Help: "The number of requests with X-Forwarded-For from a loopback, private or link-local peer that is not in OATHID_TRUSTED_PROXIES, by listener.",
+	}, []string{"listener"})
 )
 
 func init() {
@@ -64,6 +76,12 @@ func init() {
 	}
 	for _, g := range tokenGrants {
 		tokensIssued.WithLabelValues(g)
+	}
+	for _, l := range []string{"public", "admin"} {
+		forwardedIgnored.WithLabelValues(l)
+	}
+	for _, r := range deviceResults {
+		deviceChecks.WithLabelValues(r)
 	}
 	for _, k := range outboxKinds {
 		outboxFailures.WithLabelValues(k)
@@ -92,6 +110,20 @@ func RiskDecision(action string, causes []string) {
 	for _, c := range causes {
 		riskDecisions.WithLabelValues(action, c).Inc()
 	}
+}
+
+// ForwardedIgnored counts one request whose X-Forwarded-For OathID ignored, because
+// the peer is a loopback, private or link-local address that is not a trusted proxy.
+// listener is "public" or "admin".
+func ForwardedIgnored(listener string) { forwardedIgnored.WithLabelValues(listener).Inc() }
+
+// DeviceCheck counts one device cookie that a flow submit examined. The result is
+// valid, invalid, revoked, expired or mismatch. The metric has no device ID.
+func DeviceCheck(result string) {
+	if !slices.Contains(deviceResults, result) {
+		result = "invalid"
+	}
+	deviceChecks.WithLabelValues(result).Inc()
 }
 
 // TokenIssued counts one successful token response of the grant type.

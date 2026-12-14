@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -90,24 +91,79 @@ func TestTraceparent(t *testing.T) {
 }
 
 func TestClientIP(t *testing.T) {
+	trusted, err := ParseTrustedProxies(" 172.18.0.0/16, 2001:db8:ff::/48 ,10.0.0.7")
+	if err != nil || len(trusted) != 3 || trusted[2].String() != "10.0.0.7/32" {
+		t.Fatalf("trusted %v %v", trusted, err)
+	}
+	// The UI proxies of the sdk-node test stack and of deploy/compose.yaml.
+	uiProxies, err := ParseTrustedProxies("172.30.57.10/32,172.30.57.11/32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	devProxies, err := ParseTrustedProxies("172.30.58.10/32,172.30.58.11/32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := func(trusted []netip.Prefix, peer, xff string) string {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = peer
+		if xff != "" {
+			r.Header.Set("X-Forwarded-For", xff)
+		}
+		var got string
+		ClientAddress(trusted, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = ClientIP(r) })).ServeHTTP(httptest.NewRecorder(), r)
+		return got
+	}
+	for _, c := range []struct {
+		name      string
+		trusted   []netip.Prefix
+		peer, xff string
+		want      string
+	}{
+		{"trusted peer", trusted, "172.18.0.5:5555", "203.0.113.9, 172.18.0.5", "203.0.113.9"},
+		// A client adds a false address on the left: the proxy appends the real one.
+		{"forged address on the left", trusted, "172.18.0.5:5555", "198.51.100.200, 203.0.113.9", "203.0.113.9"},
+		{"only trusted hops", trusted, "172.18.0.5:5555", "172.18.0.1", "172.18.0.1"},
+		{"trusted IPv6 peer", trusted, "[2001:db8:ff::2]:5555", "2001:db8:1:2::9", "2001:db8:1:2::9"},
+		{"trusted host", trusted, "10.0.0.7:5555", "203.0.113.9", "203.0.113.9"},
+		// A peer that is not in the list cannot set the client address, also on a
+		// private or loopback address.
+		{"public peer", trusted, "198.51.100.7:5555", "203.0.113.9", "198.51.100.7"},
+		{"private peer not in the list", trusted, "10.0.0.8:5555", "203.0.113.9", "10.0.0.8"},
+		{"empty list", nil, "127.0.0.1:5555", "203.0.113.9", "127.0.0.1"},
+		{"no X-Forwarded-For", trusted, "172.18.0.5:5555", "", "172.18.0.5"},
+		// The topology of the compose stacks: each UI proxy has a set address and
+		// replaces X-Forwarded-For with its peer. A private address that is not a
+		// trusted proxy is the client.
+		{"UI proxy", uiProxies, "172.30.57.10:5555", "172.30.57.1", "172.30.57.1"},
+		{"UI proxy, forged address", uiProxies, "172.30.57.10:5555", "203.0.113.9, 172.30.57.1", "172.30.57.1"},
+		{"UI proxy, only trusted hops", uiProxies, "172.30.57.10:5555", "172.30.57.11", "172.30.57.11"},
+		{"oathid compose stack", devProxies, "172.30.58.10:5555", "203.0.113.9, 172.30.58.1", "172.30.58.1"},
+		// An entry with a port is an address. An entry that is not an address stops
+		// the search: the entries on its left can come from the client.
+		{"entry with a port", trusted, "172.18.0.5:5555", "198.51.100.200, 203.0.113.9:51234", "203.0.113.9"},
+		{"IPv6 entry with a port", trusted, "172.18.0.5:5555", "198.51.100.200, [2001:db8:1::9]:443", "2001:db8:1::9"},
+		{"entry that is not an address", trusted, "172.18.0.5:5555", "198.51.100.200, unknown", "172.18.0.5"},
+		{"entry that is not an address after a trusted hop", trusted, "172.18.0.5:5555", "198.51.100.200, junk, 172.18.0.9", "172.18.0.9"},
+	} {
+		if got := ip(c.trusted, c.peer, c.xff); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+	}
+	// Without the middleware, ClientIP ignores X-Forwarded-For.
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	r.RemoteAddr = "172.18.0.5:5555"
-	r.Header.Set("X-Forwarded-For", "203.0.113.9, 172.18.0.5")
-	if got := ClientIP(r); got != "203.0.113.9" {
-		t.Fatalf("private peer: %s", got)
+	r.RemoteAddr = "127.0.0.1:5555"
+	r.Header.Set("X-Forwarded-For", "203.0.113.9")
+	if got := ClientIP(r); got != "127.0.0.1" {
+		t.Fatalf("without the middleware: %s", got)
 	}
-	// A client adds a false address on the left: the proxy appends the real one.
-	r.Header.Set("X-Forwarded-For", "198.51.100.200, 203.0.113.9")
-	if got := ClientIP(r); got != "203.0.113.9" {
-		t.Fatalf("spoofed X-Forwarded-For: %s", got)
+	for _, bad := range []string{"not-an-address", "10.0.0.0/33", "::ffff:10.0.0.0/8"} {
+		if _, err := ParseTrustedProxies(bad); err == nil {
+			t.Errorf("%q: no error", bad)
+		}
 	}
-	r.Header.Set("X-Forwarded-For", "172.18.0.1")
-	if got := ClientIP(r); got != "172.18.0.1" {
-		t.Fatalf("only private hops: %s", got)
-	}
-	r.RemoteAddr = "198.51.100.7:5555"
-	if got := ClientIP(r); got != "198.51.100.7" {
-		t.Fatalf("public peer must not trust X-Forwarded-For: %s", got)
+	if p, err := ParseTrustedProxies(""); err != nil || len(p) != 0 {
+		t.Fatalf("empty value: %v %v", p, err)
 	}
 }
 
@@ -124,5 +180,23 @@ func TestFieldErrorJSON(t *testing.T) {
 		`"pair":["color-muted","color-surface"],"ratio":3.2,"required":4.5}`
 	if err != nil || string(b) != want {
 		t.Fatalf("contrast field error %s %v", b, err)
+	}
+}
+
+func TestWriteProblemMaxAge(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/x", nil)
+	w := httptest.NewRecorder()
+	WriteProblem(w, r, &Error{Code: ErrReauthenticationRequired, MaxAge: 900})
+	var m map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != 403 || m["code"] != "reauthentication_required" || m["max_age"] != float64(900) {
+		t.Fatalf("status %d problem %v", w.Code, m)
+	}
+	w = httptest.NewRecorder()
+	WriteProblem(w, r, &Error{Code: ErrForbidden})
+	if strings.Contains(w.Body.String(), "max_age") {
+		t.Fatalf("a problem without MaxAge has the member max_age: %s", w.Body.String())
 	}
 }

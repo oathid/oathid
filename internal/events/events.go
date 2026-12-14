@@ -121,6 +121,11 @@ type Email struct {
 	Text    string `json:"text"`
 	// Code is the one-time code in the email. The console sender shows it in dev.
 	Code string `json:"code,omitempty"`
+	// Kind is the kind of message of the template, for example "code".
+	Kind string `json:"kind,omitempty"`
+	// IdentityID is the identity that the email is for, if it is known. The worker
+	// does not use it. The erasure of an identity finds its emails with it.
+	IdentityID string `json:"identity_id,omitempty"`
 }
 
 // SendEmail writes an email to the outbox. Call it in the transaction of the change.

@@ -3,6 +3,7 @@ package admin
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -120,7 +121,11 @@ func (a *API) getSchema(w http.ResponseWriter, r *http.Request) {
 
 // ---- Flow definitions
 
-var flowTypes = map[string]bool{"sign_in": true, "registration": true, "verification": true}
+var flowTypes = map[string]bool{"sign_in": true, "registration": true, "verification": true, "recovery": true, "settings": true}
+
+// settingsMethods are the methods of the settings flow: the credentials that a
+// person can manage.
+var settingsMethods = map[string]bool{"passkey": true, "security_key": true, "totp": true, "recovery_code": true}
 
 type flowDefOut struct {
 	Type                string    `json:"type"`
@@ -149,7 +154,7 @@ func flowDefView(d *store.FlowDefinition, t *store.Tenant) flowDefOut {
 func flowType(r *http.Request) (string, error) {
 	ft := chi.URLParam(r, "flow_type")
 	if !flowTypes[ft] {
-		return "", httpx.E(httpx.ErrNotFound, "the flow type must be sign_in, registration or verification")
+		return "", httpx.E(httpx.ErrNotFound, "the flow type must be sign_in, registration, verification, recovery or settings")
 	}
 	return ft, nil
 }
@@ -211,7 +216,11 @@ func (a *API) putFlowDefinition(w http.ResponseWriter, r *http.Request) {
 	seen := map[string]bool{}
 	for i, m := range body.Methods {
 		switch {
-		case m != "passkey" && m != "email_code":
+		case ft == "settings" && !settingsMethods[m]:
+			e.add("/methods/"+itoa(i), "invalid_enum", "the value must be passkey, security_key, totp or recovery_code")
+		case ft == "recovery" && m != "email_code" && m != "recovery_code":
+			e.add("/methods/"+itoa(i), "invalid_enum", "the value must be email_code or recovery_code")
+		case ft != "settings" && ft != "recovery" && m != "passkey" && m != "email_code":
 			e.add("/methods/"+itoa(i), "invalid_enum", "the value must be passkey or email_code")
 		case ft == "verification" && m != "email_code":
 			e.add("/methods/"+itoa(i), "not_permitted", "the verification flow permits only email_code")
@@ -523,7 +532,9 @@ func riskView(p *store.RiskPolicy, t *store.Tenant) riskOut {
 	if p.Version == 0 || updated.IsZero() {
 		updated = t.CreatedAt
 	}
-	return riskOut{RiskPolicyDoc: p.Policy, UpdatedAt: utc(updated)}
+	doc := p.Policy
+	doc.CodeGuessing = doc.CodeGuessing.WithDefaults()
+	return riskOut{RiskPolicyDoc: doc, UpdatedAt: utc(updated)}
 }
 
 func (a *API) getRiskPolicy(w http.ResponseWriter, r *http.Request) {
@@ -551,6 +562,18 @@ func minOne(e *fieldErrs, ptr string, v *int) int {
 		e.add(ptr, "out_of_range", "the minimum is 1")
 	}
 	return *v
+}
+
+// inRange returns an optional value that must be from 0 to maxValue. An absent value
+// gives def.
+func inRange(e *fieldErrs, ptr string, v *int, def, maxValue int) *int {
+	if v == nil {
+		return &def
+	}
+	if *v < 0 || *v > maxValue {
+		e.add(ptr, "out_of_range", fmt.Sprintf("the value must be from 0 to %d", maxValue))
+	}
+	return v
 }
 
 func (ri *ruleIn) rule(e *fieldErrs, ptr string) store.VelocityRule {
@@ -581,8 +604,10 @@ func (a *API) putRiskPolicy(w http.ResponseWriter, r *http.Request) {
 		IdentifierVelocity *ruleIn `json:"identifier_velocity"`
 		IPIdentifiers      *ruleIn `json:"ip_identifiers"`
 		CodeGuessing       *struct {
-			MaxFailures *int `json:"max_failures"`
-			LockSeconds *int `json:"lock_seconds"`
+			MaxFailures        *int `json:"max_failures"`
+			LockSeconds        *int `json:"lock_seconds"`
+			FreeCodes          *int `json:"free_codes"`
+			MaxCodeWaitSeconds *int `json:"max_code_wait_seconds"`
 		} `json:"code_guessing"`
 		DelayMS *int `json:"delay_ms"`
 	}
@@ -601,6 +626,9 @@ func (a *API) putRiskPolicy(w http.ResponseWriter, r *http.Request) {
 	} else {
 		doc.CodeGuessing.MaxFailures = minOne(&e, "/code_guessing/max_failures", body.CodeGuessing.MaxFailures)
 		doc.CodeGuessing.LockSeconds = minOne(&e, "/code_guessing/lock_seconds", body.CodeGuessing.LockSeconds)
+		// Optional: an absent value is the default.
+		doc.CodeGuessing.FreeCodes = inRange(&e, "/code_guessing/free_codes", body.CodeGuessing.FreeCodes, store.DefaultFreeCodes, 1000000)
+		doc.CodeGuessing.MaxCodeWaitSeconds = inRange(&e, "/code_guessing/max_code_wait_seconds", body.CodeGuessing.MaxCodeWaitSeconds, store.DefaultMaxCodeWaitSeconds, 86400)
 	}
 	switch {
 	case body.DelayMS == nil:

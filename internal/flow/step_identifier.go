@@ -106,36 +106,30 @@ func (o *op) identifier(raw, name string) error {
 	default:
 		return err
 	}
-	// A lock after code guesses applies to the identifier, for a known and an unknown
-	// identifier alike. Thus the response does not tell which accounts exist.
-	until, err := o.e.d.Risk.IdentifierLocked(o.ctx, o.q, o.t, email)
-	if err != nil {
+	// No lock stops the email codes of an identifier (record 0023). Thus the response
+	// is the same for a known and an unknown identifier. The wait between the codes
+	// of an identifier also applies to the two.
+	identityID := ""
+	if ident != nil {
+		identityID = ident.ID
+	}
+	if minutes, err := o.codeSendWait(email, identityID); err != nil || minutes > 0 {
+		if minutes > 0 {
+			o.status = http.StatusBadRequest
+			o.fb.step = append(o.fb.step, msgCodeWait(minutes))
+		}
 		return err
-	}
-	if ident != nil && ident.Locked(o.now) && (until == nil || ident.LockedUntil.After(*until)) {
-		until = ident.LockedUntil
-	}
-	if until != nil {
-		in := o.riskInput()
-		in.Identifier = email
-		if ident != nil {
-			in.IdentityID = ident.ID
-		}
-		if err := o.e.d.Risk.Locked(o.ctx, o.q, o.t, in); err != nil {
-			return err
-		}
-		o.problem = o.codeLocked(until)
-		return nil
 	}
 	o.d.Identifier = email
 	send := false
+	verifiedOnly := flowKinds[o.f.Type].verifiedOnly
 	switch {
-	case ident != nil && ident.State == "active":
+	case ident != nil && ident.State == "active" && (!verifiedOnly || idf.Verified):
 		o.d.IdentityID = ident.ID
 		send = true
 	case ident != nil:
 		o.d.NoCode = true
-	case o.f.Type != typeVerification && (o.d.Def.RegistrationEnabled || o.f.Type == typeRegistration):
+	case !verifiedOnly && o.f.Type != typeVerification && (o.d.Def.RegistrationEnabled || o.f.Type == typeRegistration):
 		o.d.Registration = true
 		o.d.Name = name
 		send = true
@@ -193,8 +187,7 @@ func (o *op) passkeyLogin(raw json.RawMessage) error {
 			lookupErr = err
 			return nil, errors.New("unknown identity")
 		}
-		// A lock after code guesses applies only to email codes, thus a person with
-		// a passkey is never locked out.
+		// No lock of the risk engine stops a passkey sign-in.
 		if i.State != "active" {
 			return nil, errors.New("the identity cannot sign in")
 		}

@@ -1,0 +1,3 @@
+{{/* The email with the one-time code of the recovery flow. The data is i18n.CodeData. */}}
+{{define "subject"}}Recover your OathID account{{end}}
+{{define "text"}}Your code is {{.Code}}. Use it to recover your OathID account. It expires in {{.Minutes}} {{if eq .Minutes 1}}minute{{else}}minutes{{end}}. If you did not ask for this code, ignore this email.{{end}}

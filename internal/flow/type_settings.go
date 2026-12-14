@@ -9,7 +9,6 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/oathid/oathid/internal/httpx"
-	"github.com/oathid/oathid/internal/session"
 	"github.com/oathid/oathid/internal/store"
 )
 
@@ -57,12 +56,31 @@ func (e *Engine) beginSettingsRegistration(t *store.Tenant, d *flowData, creds [
 		}
 		wcs = append(wcs, wc)
 	}
-	return e.beginRegistration(t, d, wcs)
+	// Each set of options has its own error: a failure of one does not hide the
+	// other.
+	var errs []error
+	if d.has(methodSecurityKey) {
+		if err := e.beginSecurityKeyRegistration(t, d, wcs); err != nil {
+			d.SecurityKeyCreate, d.SecurityKeyCreateOptions = nil, nil
+			errs = append(errs, err)
+		}
+	}
+	if d.has(methodPasskey) {
+		if err := e.beginRegistration(t, d, wcs); err != nil {
+			d.PasskeyCreate, d.PasskeyCreateOptions = nil, nil
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // settingsResult returns the result of a completed settings flow: a redirect to the
-// return_to value, in the two modes.
+// return_to value, in the two modes. After the deletion of the account, the result
+// is signed_out with the return_to value.
 func settingsResult(o *op) (any, error) {
+	if o.signedOut {
+		return map[string]any{"type": "signed_out", "redirect_to": o.f.ReturnTo}, nil
+	}
 	return map[string]any{"type": "redirect", "redirect_to": o.f.ReturnTo}, nil
 }
 
@@ -92,21 +110,7 @@ func settingsReauthenticated(o *op) error {
 	if s == nil || !s.Active(o.now) {
 		return httpx.E(httpx.ErrUnauthenticated, "")
 	}
-	methods := append([]string{}, s.Methods...)
-	for _, m := range o.d.Auth.methods() {
-		methods = appendNew(methods, m)
-	}
-	amr := append([]string{}, s.AMR...)
-	for _, v := range o.d.Auth.amr() {
-		amr = appendNew(amr, v)
-	}
-	// Only the factors of this authentication can raise the level: the earlier
-	// factors of the session can be old.
-	acr := o.d.Auth.acr()
-	if s.ACR == session.AAL2 {
-		acr = session.AAL2
-	}
-	if err := o.e.d.Sessions.Reauthenticate(o.ctx, o.q, o.t, s, amr, acr, methods); err != nil {
+	if err := o.reauthenticate(s, true); err != nil {
 		return err
 	}
 	o.d.Auth.Factors = nil
@@ -148,7 +152,6 @@ func (o *op) toSettings(msg *message) error {
 	o.d.PasskeyGet, o.d.PasskeyGetOptions, o.d.Offer, o.d.MFA = nil, nil, nil, false
 	if err := o.e.beginSettingsRegistration(o.t, o.d, creds); err != nil {
 		slog.WarnContext(o.ctx, "passkey options not available", "tenant", o.t.ID, "err", err)
-		o.d.PasskeyCreate, o.d.PasskeyCreateOptions = nil, nil
 	}
 	next := stepSettings
 	o.f.Step = &next

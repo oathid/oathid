@@ -180,12 +180,56 @@ jobs:
     needs: commits
     if: needs.commits.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
+    env:
+      # The test values of the build arguments VERSION, COMMIT and DATE.
+      IMAGE_VERSION: 0.0.0-ci
+      IMAGE_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build the image from the source
-        run: docker build -f deploy/oathid.Dockerfile -t oathid:ci .
+      - name: Build the image from the source, with a version, a commit and a date
+        run: |
+          IMAGE_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          echo "IMAGE_DATE=$IMAGE_DATE" >> "$GITHUB_ENV"
+          docker build -f deploy/oathid.Dockerfile -t oathid:ci \
+            --build-arg VERSION="$IMAGE_VERSION" \
+            --build-arg COMMIT="$IMAGE_COMMIT" \
+            --build-arg DATE="$IMAGE_DATE" .
+      - name: oathid version and the OCI labels show the build arguments
+        run: |
+          status=0
+          got=$(docker run --rm oathid:ci version)
+          want="oathid $IMAGE_VERSION (commit $IMAGE_COMMIT, built $IMAGE_DATE)"
+          if [ "$got" != "$want" ]; then
+            echo "::error::oathid version: got \"$got\", want \"$want\""
+            status=1
+          fi
+          for pair in "version=$IMAGE_VERSION" "revision=$IMAGE_COMMIT" "created=$IMAGE_DATE"; do
+            label=org.opencontainers.image.${pair%%=*}
+            got=$(docker inspect --format "{{ index .Config.Labels \"$label\" }}" oathid:ci)
+            if [ "$got" != "${pair#*=}" ]; then
+              echo "::error::label $label: got \"$got\", want \"${pair#*=}\""
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: A build without build arguments shows the version dev
+        run: |
+          docker build -f deploy/oathid.Dockerfile -t oathid:ci-default .
+          status=0
+          got=$(docker run --rm oathid:ci-default version)
+          want="oathid dev (commit none, built unknown)"
+          if [ "$got" != "$want" ]; then
+            echo "::error::oathid version: got \"$got\", want \"$want\""
+            status=1
+          fi
+          got=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' oathid:ci-default)
+          if [ "$got" != dev ]; then
+            echo "::error::label org.opencontainers.image.version: got \"$got\", want \"dev\""
+            status=1
+          fi
+          exit "$status"
       - name: Start PostgreSQL and oathid, then wait for /health/ready
         run: |
           docker network create oathid-ci
@@ -206,9 +250,86 @@ jobs:
           docker logs oathid
           exit 1
 
+  conformance:
+    name: OpenID conformance suite (Basic OP and Config OP)
+    needs: commits
+    # A change of the documentation only does not run the suite.
+    if: needs.commits.outputs.docs_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Changed paths
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # A push to main always runs the suite. A pull request runs it only
+          # if it changes the server or the files of this job.
+          run=true
+          if [ "$EVENT" = pull_request ]; then
+            pattern='^(internal/|cmd/|migrations/|go\.mod$|go\.sum$|deploy/oathid\.Dockerfile|scripts/conformance/|\.github/workflows/ci\.yml$)'
+            if ! git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -Eq "$pattern"; then
+              run=false
+              echo "The pull request does not change the server or the conformance job. The suite does not run."
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      # The suite images of registry.gitlab.com are in the Actions cache, as a
+      # "docker save" tarball. Thus a failure of that registry does not stop
+      # the job when the cache has the images. The images of Docker Hub are not
+      # in the cache: a pull with retries gets them. The key comes from the
+      # digests in scripts/conformance/compose.yaml. A pull request can read
+      # the cache of main. Only a run with a cache miss saves the cache.
+      - name: Cache key of the suite images
+        if: steps.paths.outputs.run == 'true'
+        id: images
+        run: |
+          key=$(scripts/conformance/images.sh key)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Restore the suite images from the cache
+        if: steps.paths.outputs.run == 'true'
+        id: images-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/conformance-images
+          key: ${{ steps.images.outputs.key }}
+      - name: Load or pull the suite images (scripts/conformance/images.sh)
+        if: steps.paths.outputs.run == 'true'
+        run: scripts/conformance/images.sh prepare "$RUNNER_TEMP/conformance-images" "$RUNNER_TEMP/conformance-images.yaml"
+      - name: Save the suite images in the cache
+        if: steps.paths.outputs.run == 'true' && steps.images-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/conformance-images
+          key: ${{ steps.images.outputs.key }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.paths.outputs.run == 'true'
+        with:
+          go-version-file: go.mod
+      - name: Run the suite (scripts/conformance/run.sh)
+        if: steps.paths.outputs.run == 'true'
+        env:
+          CONFORMANCE_OUT: conformance-results
+          CONFORMANCE_COMPOSE_OVERRIDE: ${{ runner.temp }}/conformance-images.yaml
+        run: scripts/conformance/run.sh
+      - name: Upload the exports and the logs of the suite
+        if: always() && steps.paths.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-results
+          path: conformance-results/
+          retention-days: 30
+          if-no-files-found: warn
+
   release:
     name: Release the next version
-    needs: [commits, workflows, go, openapi, licenses, image]
+    needs: [commits, workflows, go, openapi, licenses, image, conformance]
     # A skipped job (a change that is only documentation) does not stop the
     # release. A failed or cancelled job stops it.
     if: >-
@@ -217,5 +338,8 @@ jobs:
     permissions:
       contents: write
       packages: write
+      # release.yml reads CI runs in its dispatch guard. A called workflow
+      # cannot get more permissions than this job.
+      actions: read
     uses: ./.github/workflows/release.yml
     secrets: inherit

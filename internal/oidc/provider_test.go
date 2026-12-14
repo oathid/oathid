@@ -45,14 +45,33 @@ const (
 type fakeFlows struct {
 	returnTo string
 	client   string
+	consent  *flow.ConsentRequest
+	// session is the session of the last consent flow or step_up flow.
+	session string
+	// unreachable are the ACR values that the person cannot get in a step_up flow.
+	unreachable map[string]bool
 	// logout is the request of the last logout flow, and logoutClient its client.
 	logout       *flow.LogoutRequest
 	logoutClient string
 }
 
-func (f *fakeFlows) StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, returnTo string) (string, error) {
-	f.returnTo, f.client = returnTo, c.ID
+func (f *fakeFlows) StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, returnTo string, consent *flow.ConsentRequest) (string, error) {
+	f.returnTo, f.client, f.consent, f.session = returnTo, c.ID, consent, ""
 	return "flw_test", nil
+}
+
+func (f *fakeFlows) StartConsentFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, s *store.Session, returnTo string, consent flow.ConsentRequest) (string, error) {
+	f.returnTo, f.client, f.consent, f.session = returnTo, c.ID, &consent, s.ID
+	return "flw_consent", nil
+}
+
+func (f *fakeFlows) CanStepUp(ctx context.Context, t *store.Tenant, s *store.Session, acr string) (bool, error) {
+	return !f.unreachable[acr], nil
+}
+
+func (f *fakeFlows) StartStepUpFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, s *store.Session, returnTo string) (string, error) {
+	f.returnTo, f.client, f.consent, f.session = returnTo, c.ID, nil, s.ID
+	return "flw_stepup", nil
 }
 
 func (f *fakeFlows) StartLogoutFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, req flow.LogoutRequest) (string, error) {
@@ -376,11 +395,6 @@ func TestAuthorizeCodeFlowAndUserinfo(t *testing.T) {
 		t.Fatalf("ID token claims = %v", idt)
 	}
 
-	// The code is valid one time only.
-	if status, body := e.post("/oauth2/token", form, "", ""); status != http.StatusBadRequest || body["error"] != "invalid_grant" {
-		t.Fatalf("second exchange: %d %v", status, body)
-	}
-
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		req, _ := http.NewRequest(method, e.srv.URL+"/oauth2/userinfo", nil)
 		req.Header.Set("Authorization", "Bearer "+body["access_token"].(string))
@@ -398,6 +412,12 @@ func TestAuthorizeCodeFlowAndUserinfo(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(resp.Header.Get("WWW-Authenticate"), `error="invalid_token"`) {
 		t.Fatalf("userinfo with a bad token: %d %q", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
+	}
+
+	// The code is valid one time only (TestCodeReuseRevokesSession examines the
+	// revocation).
+	if status, body := e.post("/oauth2/token", form, "", ""); status != http.StatusBadRequest || body["error"] != "invalid_grant" {
+		t.Fatalf("second exchange: %d %v", status, body)
 	}
 }
 
@@ -716,7 +736,7 @@ func TestNativeCode(t *testing.T) {
 
 func TestAuthorizeReauthentication(t *testing.T) {
 	e := newEnv(t)
-	_, _, cookie := e.signIn("fay@example.com", "Fay")
+	_, sess, cookie := e.signIn("fay@example.com", "Fay")
 	_, challenge := pkce()
 	base := url.Values{
 		"response_type": {"code"}, "client_id": {spaClient}, "redirect_uri": {spaRedirect}, "scope": {"openid"},
@@ -736,7 +756,9 @@ func TestAuthorizeReauthentication(t *testing.T) {
 		e.flows.returnTo = ""
 		resp := e.get("/oauth2/authorize?"+q.Encode(), cookie, nil)
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != uiURL+"/sign-in?flow=flw_test" {
+		// The session gets a new authentication in a step_up flow.
+		if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != uiURL+"/step-up?flow=flw_stepup" ||
+			e.flows.session != sess.ID {
 			t.Fatalf("%s: %d %s", name, resp.StatusCode, resp.Header.Get("Location"))
 		}
 		back, _ := url.Parse(e.flows.returnTo)
@@ -750,40 +772,6 @@ func TestAuthorizeReauthentication(t *testing.T) {
 		if resp.StatusCode != http.StatusFound || loc.Query().Get("code") == "" {
 			t.Fatalf("%s: return: %d %s", name, resp.StatusCode, loc)
 		}
-	}
-}
-
-// TestThirdPartyClientGetsNoCode makes sure that a client that is not first-party
-// gets no code and no tokens of a person, because release 0.1 has no consent screen.
-func TestThirdPartyClientGetsNoCode(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	third := &store.Client{TenantID: e.ten.ID, ID: "cli_third", Name: "Third party", FirstParty: false,
-		RedirectURIs: []string{"https://third.example.com/cb"}, GrantTypes: []string{"authorization_code", "refresh_token"},
-		Scopes: []string{"openid", "offline_access"}, TokenEndpointAuthMethod: "none", IDTokenAlg: "RS256"}
-	if err := e.s.Q().CreateClient(ctx, third); err != nil {
-		t.Fatal(err)
-	}
-	_, _, cookie := e.signIn("ada@example.com", "Ada")
-	_, challenge := pkce()
-	q := url.Values{
-		"response_type": {"code"}, "client_id": {"cli_third"}, "redirect_uri": {"https://third.example.com/cb"},
-		"scope": {"openid"}, "state": {"st1"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"},
-	}
-	resp := e.get("/oauth2/authorize?"+q.Encode(), cookie, nil)
-	resp.Body.Close()
-	loc, err := url.Parse(resp.Header.Get("Location"))
-	if err != nil || resp.StatusCode != http.StatusFound {
-		t.Fatalf("status %d location %s", resp.StatusCode, resp.Header.Get("Location"))
-	}
-	if loc.Query().Get("error") != "unauthorized_client" || loc.Query().Get("code") != "" ||
-		loc.Query().Get("error_uri") != "https://docs.oathid.dev/errors/consent_not_supported" {
-		t.Fatalf("location %s", loc)
-	}
-	// The token endpoint also refuses the refresh grant for the client.
-	st, body := e.post("/oauth2/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"x"}, "client_id": {"cli_third"}}, "", "")
-	if st != http.StatusBadRequest || body["error"] != "unauthorized_client" {
-		t.Fatalf("token: %d %v", st, body)
 	}
 }
 

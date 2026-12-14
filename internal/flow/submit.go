@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oathid/oathid/internal/audit"
+	"github.com/oathid/oathid/internal/device"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/risk"
@@ -58,6 +59,13 @@ type op struct {
 	after   []func()
 	// signedOut tells that the response must remove the session cookie.
 	signedOut bool
+
+	// device is the known device of the submit (issue #142), or an empty string.
+	// The risk engine then uses the counters of the device.
+	device string
+	// deviceCookie is the new value of the device cookie, and deviceExpires its end.
+	deviceCookie  string
+	deviceExpires time.Time
 }
 
 func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
@@ -105,8 +113,15 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The risk engine evaluates the submit before the engine reads the values.
-	ident := d.Identifier
+	ident := d.codeAddress()
 	if raw, ok := str(req.Values, "identifier"); ok && *f.Step == stepIdentifier {
+		if v, err := identity.NormalizeEmail(raw); err == nil {
+			ident = v
+		}
+	}
+	// A change of the email address sends a code to the new address. Thus the
+	// velocity rules count the submit for the new address, as a sign-in for it.
+	if raw, ok := str(req.Values, "email"); ok && *f.Step == stepSettings {
 		if v, err := identity.NormalizeEmail(raw); err == nil {
 			ident = v
 		}
@@ -116,11 +131,37 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	ctx = audit.WithActor(ctx, audit.Actor{Type: audit.ActorAnonymous, IP: ip})
 	// A submit of a flow type with noRisk only decreases the risk, for example a
 	// sign-out. The risk engine does not evaluate it, thus a block cannot stop it.
+	var deviceID string
 	dec := risk.Decision{Action: risk.Allow}
 	if !flowKinds[f.Type].noRisk {
-		dec, err = e.d.Risk.Evaluate(ctx, t, risk.Input{
+		// The code_guessing rule applies to the code submits and to the resends of a code.
+		_, hasCode := req.Values["code"]
+		action, _ := str(req.Values, "action")
+		in := risk.Input{
 			Operation: risk.OpFlowSubmit, IP: ip, Identifier: ident, IdentityID: d.IdentityID, FlowID: f.ID,
-		})
+			CodeResend: *f.Step == stepCode && action == "resend",
+			CodeSubmit: *f.Step == stepCode && hasCode && (action == "" || action == "submit"),
+			// A submit that sends a code to a new address of the identity: the change of
+			// the email address, and its resend.
+			NewAddressCode: (*f.Step == stepSettings && action == "change_email") ||
+				(*f.Step == stepCode && action == "resend" && d.EmailChange.pending()),
+		}
+		if *f.Step == stepCode && d.EmailChange.pending() {
+			// The incorrect codes of a change of the email address count for the identity.
+			in.CodeKey = d.IdentityID
+		}
+		if recoveryCodeGuess(f, d, req.Values) {
+			in.CodeSubmit, in.CodeCause = true, risk.CauseRecoveryGuessing
+		}
+		// A valid device cookie of the identity of the code address gives the submit the
+		// counters of the device (issue #142).
+		deviceID, err = e.knownDevice(r, t, f, d, req.Values)
+		if err != nil {
+			httpx.WriteProblem(w, r, err)
+			return
+		}
+		in.DeviceID = deviceID
+		dec, err = e.d.Risk.Evaluate(ctx, t, in)
 		if err != nil {
 			httpx.WriteProblem(w, r, err)
 			return
@@ -128,7 +169,11 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	switch dec.Action {
 	case risk.Block:
-		httpx.WriteProblem(w, r, &httpx.Error{Code: httpx.ErrRateLimited, RetryAfter: blockRetryAfter})
+		var until *time.Time
+		if !dec.Until.IsZero() {
+			until = &dec.Until
+		}
+		httpx.WriteProblem(w, r, rateLimitedUntil(until, time.Now()))
 		return
 	case risk.Delay:
 		if dec.Delay > 0 {
@@ -161,7 +206,7 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		o = &op{e: e, r: r, ctx: ctx, q: q, t: t, f: f, d: d, now: time.Now().UTC(), ip: ip, status: http.StatusOK}
+		o = &op{e: e, r: r, ctx: ctx, q: q, t: t, f: f, d: d, now: time.Now().UTC(), ip: ip, status: http.StatusOK, device: deviceID}
 		if err := o.run(req.Values); err != nil {
 			return err
 		}
@@ -187,6 +232,9 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	if o.signedOut {
 		session.ClearCookie(w, t)
+	}
+	if o.deviceCookie != "" {
+		device.SetCookie(w, t, o.deviceCookie, o.deviceExpires)
 	}
 	if o.problem != nil {
 		httpx.WriteProblem(w, r, o.problem)
@@ -222,33 +270,66 @@ func invalidValue(name string) error {
 
 // run processes the values of the current step with the handler of the step.
 func (o *op) run(values map[string]json.RawMessage) error {
-	def, ok := steps[*o.f.Step]
+	def, ok := lookupStep(o.f.Type, *o.f.Step)
 	if !ok {
 		return httpx.E(httpx.ErrFlowNotActive, "")
 	}
 	return def.handle(o, values)
 }
 
-// rateLimited returns the problem for a locked identity.
-func (o *op) rateLimited(until *time.Time) *httpx.Error {
+// rateLimited returns the rate_limited problem for a block that ends at until.
+func (o *op) rateLimited(until *time.Time) *httpx.Error { return rateLimitedUntil(until, o.now) }
+
+// rateLimitedUntil returns the rate_limited problem. Retry-After is the time to the
+// end of the block, or blockRetryAfter if the block has no end time.
+func rateLimitedUntil(until *time.Time, now time.Time) *httpx.Error {
 	retry := blockRetryAfter
 	if until != nil {
-		if s := int(math.Ceil(until.Sub(o.now).Seconds())); s > 0 {
+		if s := int(math.Ceil(until.Sub(now).Seconds())); s > 0 {
 			retry = s
 		}
 	}
 	return &httpx.Error{Code: httpx.ErrRateLimited, RetryAfter: retry}
 }
 
-// codeLocked is the problem for an identifier with a lock after code guesses. The
-// lock applies only to email codes: a passkey sign-in stays possible, and the problem
-// code tells the UI to offer it.
-func (o *op) codeLocked(until *time.Time) *httpx.Error {
-	e := o.rateLimited(until)
-	e.Code = httpx.ErrEmailCodeLocked
-	return e
+func (o *op) riskInput() risk.Input {
+	return risk.Input{
+		Operation: risk.OpFlowSubmit, IP: o.ip, Identifier: o.d.Identifier, IdentityID: o.d.IdentityID, FlowID: o.f.ID,
+		DeviceID: o.device,
+	}
 }
 
-func (o *op) riskInput() risk.Input {
-	return risk.Input{Operation: risk.OpFlowSubmit, IP: o.ip, Identifier: o.d.Identifier, IdentityID: o.d.IdentityID, FlowID: o.f.ID}
+// knownDevice returns the known device of a submit (issue #142): the device of a
+// valid device cookie of the identity of the code address. At the identifier step,
+// that is the identity of the submitted identifier. Only a browser flow can have a
+// known device. A code to a new address (the change of the email address) never
+// uses a device. knownDevice returns an empty string if the submit uses the shared
+// counters.
+func (e *Engine) knownDevice(r *http.Request, t *store.Tenant, f *store.Flow, d *flowData, values map[string]json.RawMessage) (string, error) {
+	if f.Mode != modeBrowser || f.Step == nil || *f.Step == stepSettings || d.EmailChange.pending() || device.Cookie(r, t) == "" {
+		return "", nil
+	}
+	ctx := r.Context()
+	q := e.d.Store.Q()
+	identityID := d.IdentityID
+	if *f.Step == stepIdentifier {
+		raw, _ := str(values, "identifier")
+		email, err := identity.NormalizeEmail(raw)
+		if err != nil {
+			return "", nil
+		}
+		identityID = ""
+		idf, err := q.FindIdentifier(ctx, t.ID, "email", email)
+		switch {
+		case err == nil:
+			identityID = idf.IdentityID
+		case !errors.Is(err, store.ErrNotFound):
+			return "", err
+		}
+	}
+	dev, err := device.ForIdentity(ctx, q, r, t, identityID, time.Now().UTC())
+	if err != nil || dev == nil {
+		return "", err
+	}
+	return dev.ID, nil
 }

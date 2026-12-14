@@ -338,7 +338,7 @@ func TestSessionDeleteCSRF(t *testing.T) {
 	}
 
 	// The CSRF token of a different session is not correct.
-	_, otherTok := h.newSession(ada.ID, "", "")
+	otherSess, otherTok := h.newSession(ada.ID, "", "")
 	wrong := []map[string]string{
 		{"Cookie": session.CookieBase + "=" + curTok, csrfHeader: "not-the-token"},
 		{"Cookie": session.CookieBase + "=" + curTok, csrfHeader: session.CSRFToken(otherTok)},
@@ -361,16 +361,16 @@ func TestSessionDeleteCSRF(t *testing.T) {
 	two, _ := h.newSession(ada.ID, "", "")
 	expectStatus(t, b.do("DELETE", "/v1/sessions/"+two.ID, nil, bearer), http.StatusNoContent, "")
 
-	// DELETE /v1/session: an incorrect value gives 403.
+	// DELETE /v1/session: the header is required. No header and an incorrect value
+	// give 403, and the session stays active.
+	expectStatus(t, b.do("DELETE", "/v1/session", nil, cookieHdr(curTok)), http.StatusForbidden, "csrf_invalid")
+	expectStatus(t, b.do("DELETE", "/v1/session", nil, cookieHdr(otherTok)), http.StatusForbidden, "csrf_invalid")
 	for _, hdr := range wrong {
 		expectStatus(t, b.do("DELETE", "/v1/session", nil, hdr), http.StatusForbidden, "csrf_invalid")
 	}
-	if !h.sessionActive(cur.ID) {
-		t.Fatal("a sign-out with an incorrect CSRF token revoked the session")
+	if !h.sessionActive(cur.ID) || !h.sessionActive(otherSess.ID) {
+		t.Fatal("a sign-out without the correct CSRF token revoked a session")
 	}
-	// The released UIs of 0.1 do not send the header. Thus a sign-out without it still
-	// works. The later change that enforces the header changes this part to 403.
-	expectStatus(t, b.do("DELETE", "/v1/session", nil, cookieHdr(otherTok)), http.StatusNoContent, "")
 	// The correct token works.
 	expectStatus(t, b.do("DELETE", "/v1/session", nil, csrfHdr(curTok)), http.StatusNoContent, "")
 	if h.sessionActive(cur.ID) {

@@ -344,6 +344,25 @@ func (q *Q) CountDistinctRiskValues(ctx context.Context, tenantID, kind, key str
 	return n, err
 }
 
+// MaxRiskSignalValue returns the largest value of the signals of a kind and a key
+// after the time, or false if there is none. The values compare as text.
+func (q *Q) MaxRiskSignalValue(ctx context.Context, tenantID, kind, key string, since time.Time) (string, bool, error) {
+	var v *string
+	err := q.db.QueryRow(ctx, `SELECT max(value COLLATE "C") FROM risk_signals WHERE tenant_id = $1 AND kind = $2 AND key = $3 AND at > $4`,
+		tenantID, kind, key, since).Scan(&v)
+	if err != nil || v == nil {
+		return "", false, err
+	}
+	return *v, true, nil
+}
+
+// LockKey takes a transaction-level advisory lock on the key. A second transaction
+// that locks the same key waits until the first one ends.
+func (q *Q) LockKey(ctx context.Context, key string) error {
+	_, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key)
+	return err
+}
+
 // DeleteRiskSignals removes the signals of a kind and a key.
 func (q *Q) DeleteRiskSignals(ctx context.Context, tenantID, kind, key string) error {
 	_, err := q.db.Exec(ctx, `DELETE FROM risk_signals WHERE tenant_id = $1 AND kind = $2 AND key = $3`, tenantID, kind, key)
@@ -362,15 +381,17 @@ func (q *Q) ListTenantIDs(ctx context.Context) ([]string, error) {
 }
 
 // DeleteExpired removes the expired flows, auth requests, refresh tokens and risk
-// signals of a tenant. The worker calls it.
+// signals of a tenant, and the devices that expired or were revoked more than one
+// day ago. The worker calls it.
 func (q *Q) DeleteExpired(ctx context.Context, tenantID string, now time.Time) error {
 	stmts := []string{
-		`DELETE FROM flows WHERE tenant_id = $1 AND expires_at < $2 - interval '1 day'`,
-		`DELETE FROM auth_requests WHERE tenant_id = $1 AND expires_at < $2`,
-		`DELETE FROM risk_signals WHERE tenant_id = $1 AND at < $2 - interval '1 day'`,
-		`DELETE FROM refresh_tokens WHERE tenant_id = $1 AND expires_at < $2 - interval '1 day'`,
-		`DELETE FROM outbox WHERE tenant_id = $1 AND (delivered_at < $2 - interval '7 days' OR failed_at < $2 - interval '7 days')`,
-		`DELETE FROM client_assertions WHERE tenant_id = $1 AND expires_at < $2`,
+		`DELETE FROM flows WHERE tenant_id = $1 AND expires_at < $2::timestamptz - interval '1 day'`,
+		`DELETE FROM auth_requests WHERE tenant_id = $1 AND expires_at < $2::timestamptz`,
+		`DELETE FROM risk_signals WHERE tenant_id = $1 AND at < $2::timestamptz - interval '1 day'`,
+		`DELETE FROM refresh_tokens WHERE tenant_id = $1 AND expires_at < $2::timestamptz - interval '1 day'`,
+		`DELETE FROM outbox WHERE tenant_id = $1 AND (delivered_at < $2::timestamptz - interval '7 days' OR failed_at < $2::timestamptz - interval '7 days')`,
+		`DELETE FROM client_assertions WHERE tenant_id = $1 AND expires_at < $2::timestamptz`,
+		`DELETE FROM devices WHERE tenant_id = $1 AND (expires_at < $2::timestamptz - interval '1 day' OR revoked_at < $2::timestamptz - interval '1 day')`,
 	}
 	for _, s := range stmts {
 		if _, err := q.db.Exec(ctx, s, tenantID, now); err != nil {
@@ -382,7 +403,7 @@ func (q *Q) DeleteExpired(ctx context.Context, tenantID string, now time.Time) e
 
 // DeleteExpiredIdempotency removes stored responses that are more than 24 hours old.
 func (q *Q) DeleteExpiredIdempotency(ctx context.Context, now time.Time) error {
-	_, err := q.db.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < $1 - interval '24 hours'`, now)
+	_, err := q.db.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < $1::timestamptz - interval '24 hours'`, now)
 	return err
 }
 

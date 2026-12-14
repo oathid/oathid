@@ -22,6 +22,7 @@ type accessClaims struct {
 	ClientID  string        `json:"client_id"`
 	Scope     string        `json:"scope"`
 	SessionID string        `json:"sid"`
+	IssuedAt  int64         `json:"iat"`
 }
 
 // bearerError writes a 401 (or 403) response with the WWW-Authenticate header of
@@ -82,6 +83,13 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 	scopes := strings.Fields(cl.Scope)
 	if !slices.Contains(scopes, oidc.ScopeOpenID) {
 		bearerError(w, http.StatusForbidden, "insufficient_scope")
+		return
+	}
+	if ok, err := p.consented(ctx, t, cl, scopes); err != nil {
+		writeOAuthError(w, r, err)
+		return
+	} else if !ok {
+		bearerError(w, http.StatusUnauthorized, "invalid_token")
 		return
 	}
 	ident, err := p.d.Store.Q().GetIdentity(ctx, t.ID, cl.Subject)

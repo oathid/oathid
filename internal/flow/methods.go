@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -21,6 +22,8 @@ type identityMethods struct {
 	webauthn []*store.Credential
 	totp     []*store.Credential
 	email    bool
+	// recoveryLeft is the number of unused recovery codes.
+	recoveryLeft int
 }
 
 // isWebAuthn tells if the method uses a WebAuthn credential.
@@ -57,6 +60,8 @@ func (o *op) loadMethods() (*identityMethods, error) {
 			m.webauthn = append(m.webauthn, c)
 		case store.CredentialTOTP:
 			m.totp = append(m.totp, c)
+		case store.CredentialRecoveryCodes:
+			m.recoveryLeft += recoveryLeft(c)
 		}
 	}
 	return m, nil
@@ -100,11 +105,10 @@ func (o *op) factorDone() error {
 	if err != nil {
 		return err
 	}
-	satisfied := signInSatisfied
-	if k.satisfied != nil {
-		satisfied = k.satisfied
+	if err := o.resolveTarget(m); err != nil {
+		return err
 	}
-	if satisfied(o, m) {
+	if k.rule()(o, m) {
 		o.d.Offer, o.d.MFA = nil, false
 		if k.authenticated != nil {
 			return k.authenticated(o)
@@ -122,23 +126,54 @@ func (o *op) factorDone() error {
 // not use in the flow. For a passkey or a security key, it makes the sign-in
 // options with all WebAuthn credentials of the identity.
 func (o *op) enterChoice(stepName string, m *identityMethods) error {
-	var offer []string
 	o.d.PasskeyGet, o.d.PasskeyGetOptions = nil, nil
+	offer, webauthnCreds, err := o.offerFor(m)
+	if err != nil {
+		return err
+	}
+	if len(webauthnCreds) > 0 {
+		if err := o.e.beginLoginFor(o.t, o.d, webauthnCreds); err != nil {
+			slog.WarnContext(o.ctx, "passkey options not available", "tenant", o.t.ID, "err", err)
+			offer = slices.DeleteFunc(offer, func(v string) bool { return v == methodPasskey })
+		}
+	}
+	// If the offered methods cannot satisfy the rule of the flow, the step offers
+	// none: it shows that the person cannot continue.
+	if !o.canReach(m, offer) {
+		offer = nil
+		o.d.PasskeyGet, o.d.PasskeyGetOptions = nil, nil
+	}
+	o.d.Offer, o.d.MFA = offer, m.mfa()
+	o.f.Step = &stepName
+	o.dirty = true
+	return nil
+}
+
+// offerFor returns the methods of the identity that the person did not use in the
+// flow, and the WebAuthn credentials of the passkey method. It changes nothing.
+func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error) {
+	var offer []string
 	// The flow definition limits the passkeys and the email codes. The settings
 	// flow uses the email code only if the sign_in flow has it.
 	emailOK := o.d.has(methodEmailCode)
 	if o.f.Type == typeSettings {
 		var err error
 		if emailOK, err = o.emailSignIn(); err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
-	if len(m.webauthn) > 0 && o.d.has(methodPasskey) && !o.d.Auth.did(methodPasskey) && !o.d.Auth.did(methodSecurityKey) {
-		if err := o.e.beginLoginFor(o.t, o.d, m.webauthn); err != nil {
-			slog.WarnContext(o.ctx, "passkey options not available", "tenant", o.t.ID, "err", err)
-		} else {
-			offer = append(offer, methodPasskey)
+	// A security key is a second factor: the choice offers it as TOTP. A passkey
+	// needs the passkey method of the flow definition.
+	var webauthnCreds []*store.Credential
+	if !o.d.Auth.did(methodPasskey) && !o.d.Auth.did(methodSecurityKey) {
+		for _, c := range m.webauthn {
+			if c.Type == store.CredentialSecurityKey || o.d.has(methodPasskey) {
+				webauthnCreds = append(webauthnCreds, c)
+			}
 		}
+	}
+	if len(webauthnCreds) > 0 {
+		offer = append(offer, methodPasskey)
 	}
 	if len(m.totp) > 0 && !o.d.Auth.did(methodTOTP) {
 		offer = append(offer, methodTOTP)
@@ -146,10 +181,10 @@ func (o *op) enterChoice(stepName string, m *identityMethods) error {
 	if m.email && emailOK && !o.d.Auth.did(methodEmailCode) {
 		offer = append(offer, methodEmailCode)
 	}
-	o.d.Offer, o.d.MFA = offer, m.mfa()
-	o.f.Step = &stepName
-	o.dirty = true
-	return nil
+	if m.recoveryLeft > 0 && !o.d.Auth.did(methodRecoveryCode) {
+		offer = append(offer, methodRecoveryCode)
+	}
+	return offer, webauthnCreds, nil
 }
 
 func (d *flowData) offers(method string) bool {
@@ -172,8 +207,7 @@ func handleChoice(o *op, values map[string]json.RawMessage) error {
 		if k := flowKinds[o.f.Type]; k.cancel != nil {
 			return k.cancel(o)
 		}
-		o.status = http.StatusOK
-		return failFlow(o.ctx, o.q, o.t, o.f, o.d, "flow_cancelled")
+		return o.cancelChoice()
 	}
 	if raw, ok := values["passkey"]; ok {
 		if !o.d.offers(methodPasskey) {
@@ -194,6 +228,11 @@ func handleChoice(o *op, values map[string]json.RawMessage) error {
 		return o.totpFactor(code)
 	case methodEmailCode:
 		return o.emailFactor()
+	case methodRecoveryCode:
+		next := stepRecoveryCode
+		o.f.Step = &next
+		o.dirty = true
+		return nil
 	}
 	return invalidValue("method")
 }
@@ -232,6 +271,10 @@ func buildChoice(d *flowData, s *step, intro node, cancel *label) {
 			b := buttonNode("method", methodEmailCode, lblEmailCode)
 			b.Group = "email"
 			s.Nodes = append(s.Nodes, b)
+		case methodRecoveryCode:
+			b := buttonNode("method", methodRecoveryCode, lblUseRecoveryCode)
+			b.Group = "recovery_code"
+			s.Nodes = append(s.Nodes, b)
 		}
 	}
 	if cancel != nil {
@@ -247,6 +290,13 @@ func totpAttributes() map[string]string {
 // emailFactor sends an email code to the email address of the identity and goes to
 // the code step.
 func (o *op) emailFactor() error {
+	// A source with a block after incorrect codes gets no new code.
+	if until, err := o.e.d.Risk.SourceBlocked(o.ctx, o.q, o.t, o.riskInput()); err != nil || until != nil {
+		if until != nil {
+			o.problem = o.rateLimited(until)
+		}
+		return err
+	}
 	// Each email of the flow counts as a resend, thus a loop of cancel and email
 	// code cannot send more emails than a code step.
 	if o.d.CodeSentAt != nil {
@@ -255,6 +305,15 @@ func (o *op) emailFactor() error {
 			o.fb.step = append(o.fb.step, msgResendLimit)
 			return nil
 		}
+	}
+	if minutes, err := o.codeSendWait(o.d.codeAddress(), o.d.IdentityID); err != nil || minutes > 0 {
+		if minutes > 0 {
+			o.status = http.StatusBadRequest
+			o.fb.step = append(o.fb.step, msgCodeWait(minutes))
+		}
+		return err
+	}
+	if o.d.CodeSentAt != nil {
 		o.d.Resends++
 	}
 	o.d.NoCode = false

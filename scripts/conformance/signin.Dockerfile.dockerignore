@@ -1,0 +1,5 @@
+# The image of the sign-in UI needs only its own source and the module files.
+**
+!go.mod
+!go.sum
+!scripts/conformance/signin/

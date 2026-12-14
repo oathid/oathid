@@ -29,6 +29,9 @@ type Deps struct {
 	Tenants  *tenant.Resolver
 	Sessions *session.Manager
 	Risk     *risk.Engine
+	// RateLimit is the rate limit of the Admin API, for each API key. Nil
+	// means no limit.
+	RateLimit *httpx.RateLimiter
 }
 
 // API is the Admin API.
@@ -61,7 +64,9 @@ func (a *API) Routes(r chi.Router) {
 	owner := allow(RoleOwner)
 
 	r.Group(func(r chi.Router) {
-		r.Use(a.authenticate)
+		// The limit applies after the authentication, thus a request without a valid
+		// API key does not use the quota of a key.
+		r.Use(a.authenticate, a.d.RateLimit.Middleware(apiKeyRateKey, nil))
 
 		r.With(read).Get("/tenants", a.listTenants)
 		r.With(owner, a.idempotent).Post("/tenants", a.createTenant)
@@ -86,8 +91,10 @@ func (a *API) Routes(r chi.Router) {
 			r.With(all).Get("/identities/{identity_id}/credentials", a.listCredentials)
 			r.With(write).Delete("/identities/{identity_id}/credentials/{credential_id}", a.deleteCredential)
 			r.With(all).Get("/identities/{identity_id}/sessions", a.listSessions)
+			r.With(support).Get("/identities/{identity_id}/export", a.exportIdentity)
 			r.With(support).Delete("/identities/{identity_id}/sessions", a.revokeSessions)
 			r.With(support, a.idempotent).Post("/identities/{identity_id}/unlock", a.unlockIdentity)
+			r.With(support).Post("/identities/{identity_id}/reset-mfa", a.resetMFA)
 
 			r.With(read).Get("/schemas", a.listSchemas)
 			r.With(write, a.idempotent).Post("/schemas", a.createSchema)
@@ -136,6 +143,14 @@ const (
 func apiKeyFrom(ctx context.Context) *store.APIKey {
 	k, _ := ctx.Value(apiKeyCtx).(*store.APIKey)
 	return k
+}
+
+// apiKeyRateKey returns the key of the rate limit: the ID of the API key.
+func apiKeyRateKey(r *http.Request) string {
+	if k := apiKeyFrom(r.Context()); k != nil {
+		return k.ID
+	}
+	return ""
 }
 
 func tenantFrom(ctx context.Context) *store.Tenant {

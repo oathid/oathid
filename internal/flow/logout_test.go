@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oathid/oathid/internal/device"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/session"
 	"github.com/oathid/oathid/internal/store"
@@ -66,6 +67,16 @@ func (b *browser) startLogout(c *store.Client, req LogoutRequest, hdr map[string
 	return flowID, res
 }
 
+// setsDeviceCookie tells if the response sets or removes the device cookie.
+func setsDeviceCookie(h *harness, res result) bool {
+	for _, ck := range (&http.Response{Header: res.header}).Cookies() {
+		if ck.Name == tenant.CookieName(h.ten, device.CookieBase) {
+			return true
+		}
+	}
+	return false
+}
+
 // clearsSession tells if the response removes the session cookie.
 func clearsSession(h *harness, res result) bool {
 	for _, ck := range (&http.Response{Header: res.header}).Cookies() {
@@ -102,6 +113,9 @@ func TestLogoutFlowSignsOut(t *testing.T) {
 	}
 	b := h.browser()
 	b.setSession(tok)
+	// A known device: the sign-out keeps its cookie.
+	u, _ := url.Parse(h.srv.URL)
+	b.c.Jar.SetCookies(u, []*http.Cookie{{Name: tenant.CookieName(h.ten, device.CookieBase), Value: "dev_x.secret", Path: "/"}})
 	flowID, res := b.startLogout(c, LogoutRequest{PostLogoutRedirectURI: logoutURI, State: "st 1"}, nil)
 	if res.body["type"] != "logout" || res.body["mode"] != "browser" || res.body["client_id"] != logoutClientID ||
 		res.body["state"] != "active" || b.csrf == "" {
@@ -159,6 +173,9 @@ func TestLogoutFlowSignsOut(t *testing.T) {
 	}
 	if !clearsSession(h, res) {
 		t.Fatalf("the response does not remove the session cookie: %v", res.header.Values("Set-Cookie"))
+	}
+	if setsDeviceCookie(h, res) {
+		t.Fatalf("the sign-out changed the device cookie: %v", res.header.Values("Set-Cookie"))
 	}
 	gs, err := h.s.Q().GetSession(ctx, h.ten.ID, s.ID)
 	if err != nil || gs.RevokedAt == nil || gs.RevokeCause == nil || *gs.RevokeCause != session.CauseSignOut {
@@ -294,7 +311,7 @@ func TestStartRefusesLogoutFlow(t *testing.T) {
 	expectStatus(t, res, http.StatusBadRequest, "validation_failed")
 	errs, _ := res.body["errors"].([]any)
 	if len(errs) != 1 || errs[0].(map[string]any)["pointer"] != "/type" ||
-		errs[0].(map[string]any)["detail"] != "use registration, settings, sign_in or verification" {
+		errs[0].(map[string]any)["detail"] != "use recovery, registration, settings, sign_in, step_up or verification" {
 		t.Fatalf("errors: %s", res.raw)
 	}
 }

@@ -4,10 +4,245 @@ This file gives all notable changes of the OathID server.
 
 The format obeys [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). The
 versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). Each
-`feat`, `fix` or `perf` commit, and each breaking change, adds an entry in the section
-"Unreleased". The release workflow moves these entries to the new version.
+`feat`, `fix` or `perf` commit, and each breaking change, adds a fragment in
+`changelog.d/`. The release workflow moves the fragments to the new version.
 
 ## [Unreleased]
+
+## [0.7.0] - 2026-12-14
+
+### Added
+
+- The account deletion in the `settings` flow: the group `delete`, then the step
+  `delete_account` with a confirmation. The deletion must have a recent sign-in. It
+  removes the identity and its personal data, ends all its sessions, and writes the
+  event `oathid.identity.deleted`. The audit events keep only the identity ID, without
+  the IP addresses of the person. The result is `signed_out`, and the response
+  removes the session cookie.
+- The data export. `GET /v1/session/export` gives all data of the current identity as
+  a JSON file. The file has the traits, the identifiers, the credentials without
+  secrets, the sessions, the consents and the audit events. It must have a recent
+  sign-in. Else the response is `403` with the problem `reauthentication_required`
+  and the member `max_age`. Staff get the same document with
+  `GET /admin/v1/tenants/{tenant_id}/identities/{identity_id}/export` (roles `owner`,
+  `tenant_admin` and `support_agent`). Each export writes the audit event
+  `identity.exported`.
+- The risk policy section `code_guessing` has two optional fields: `free_codes`
+  (default 3, from 0 to 1000000) and `max_code_wait_seconds` (default 7200, from 0
+  to 86400, 0 gives no wait). They set the wait between the codes of one identifier.
+- The Flow API message `error.code_wait` (context `minutes`). The message
+  `error.resend_limit` can have the context `minutes`.
+- The metric `oathid_forwarded_header_ignored_total` (label `listener`) counts the
+  requests with `X-Forwarded-For` from a loopback, private or link-local peer that is
+  not in `OATHID_TRUSTED_PROXIES`. After such a request, `GET /health/ready` gives the
+  optional list `warnings` with `x_forwarded_for_ignored`.
+- Step-up authentication (RFC 9470). The authorize endpoint accepts `acr_values`,
+  `max_age` and `prompt=login`. The known `acr` values are `urn:oathid:aal1` and
+  `urn:oathid:aal2`, and the discovery document gives them in `acr_values_supported`.
+  OathID ignores unknown values. The first value in the list that the person can get
+  applies. Without a session, the `sign_in` flow adds the step `second_factor` if the
+  first factor does not give the requested level. If a session does not satisfy the
+  request, the browser goes to a new `step_up` flow at `{ui_url}/step-up?flow={id}`.
+  The person adds a method to the current session. Then the session and the new tokens
+  get the new `auth_time`, `amr` and `acr` values.
+- The flow type `step_up`. A first-party client starts it with `POST /v1/flows`, with
+  the session cookie or the access token of the session, and the optional fields
+  `acr_values` and `max_age`. The person must complete at least one new factor. The
+  new factors must give the requested level, and the level of the session if the
+  person can get it. The result is `session` in browser mode and `authorization_code`
+  in native mode. The `sign_in` flow also accepts `acr_values`.
+- If the person can get no requested level, the step shows only the message
+  `error.acr_unavailable` and a cancel button. After the cancel, a client of the
+  authorize endpoint gets the OAuth error `unmet_authentication_requirements`. A cancel
+  when the person has a method gives `access_denied`. A browser `step_up` flow of an
+  app goes back to its `return_to` value.
+- The guide `docs/how-to/step-up.md` shows how an API tells the app with
+  `insufficient_user_authentication` that the level is too low.
+
+### Changed
+
+- The default risk policy has `code_guessing.max_failures` 10 (before: 5). The
+  incorrect codes of an authenticator app and the incorrect recovery codes (cause
+  codes `totp_guessing` and `recovery_code_guessing`) use the same number. The risk
+  policy of a tenant that has a stored policy keeps its value. With the value 5, the
+  5th incorrect code from one IP address blocks the email codes of that address:
+  set 10.
+- The rule `identifier_velocity` of the risk policy never blocks a submit that can
+  sign in. From `block_threshold`, its action is `delay`, as from `delay_threshold`.
+  A block of an identifier for all sources can stop the sign-ins of its owner. Only
+  the request of the `settings` flow that sends a code to a new email address keeps
+  the block, because it stops no sign-in.
+- OathID does not send the problem `email_code_locked`. The code stays in the
+  contract, because UIs of earlier releases know it. A lock of an identity that an
+  earlier release set does not stop the email codes. The Admin API shows the lock
+  until it ends, and `POST /admin/v1/tenants/{t}/identities/{i}/unlock` removes it.
+- The deletion of an identity removes more rows with its personal data. These are
+  its refresh tokens, its authorization requests and its flows. These are also the
+  risk signals and the outbox emails of its current and previous addresses. A
+  previous address that is an identifier of a different identity stays. The audit
+  events of the identity lose their IP addresses. Only the audit events of staff
+  keep them. This applies also to
+  `DELETE /admin/v1/tenants/{tenant_id}/identities/{identity_id}`. Before, the
+  refresh tokens stayed in the database as revoked tokens.
+- Each deployment behind a reverse proxy or a load balancer must set the new
+  variable `OATHID_TRUSTED_PROXIES` to the addresses of its proxies. Without it,
+  OathID ignores `X-Forwarded-For`, and all clients have the address of the proxy.
+  Read `docs/how-to/trusted-proxies.md`. The development stack sets the subnet
+  `172.30.58.0/24` and trusts only the two UI proxies.
+
+### Fixed
+
+- The cancel action of the step `second_factor` did not stop the flow: the flow stayed
+  active in the database.
+
+### Security
+
+- Anybody who knew an email address could lock the email codes of its owner for 15
+  minutes with 5 incorrect codes. The risk engine does not lock an identifier:
+  - An email code stops after 5 incorrect tries. Then the flow has the state
+    `failed`, as before.
+  - After 3 incorrect codes for an email address in `lock_seconds` (default 15
+    minutes), each code submit for that address gets the action `delay`. The cause
+    code is `code_guessing`. The delay starts at `delay_ms` and doubles for each more
+    incorrect code, to a maximum of 10 seconds. The owner can continue to sign in.
+  - After `max_failures` incorrect codes from one IP address in `lock_seconds`
+    (default 10 in 15 minutes), the risk engine blocks that IP address for
+    `lock_seconds`. After 3 x `max_failures` incorrect codes from one network (the /24
+    of an IPv4 address, the /64 of an IPv6 address), it blocks that network. The
+    block applies to each code submit and each resend of a code from that source:
+    `429` `rate_limited` with `Retry-After`. The start of a flow, the identifier step,
+    passkeys and the other methods stay possible. The decision has the cause code
+    `code_guessing`, and its audit event has `details.blocked_until`. Other sources
+    stay possible for the same email address.
+- Each identifier (an email address, known or unknown) gets 3 codes in 24 hours
+  without a wait. Before each more code, a wait applies after the previous code: 2,
+  4, 8, 16, 32 and 64 minutes, then 120 minutes:
+  - The wait applies to the code of a new flow and to each resend. It also applies
+    to a code as a second factor and to the code of a change of the email address.
+  - During the wait, the request gets `400` with the message `error.code_wait` (or
+    `error.resend_limit` for a resend), and OathID sends no email. Passkeys stay
+    possible.
+  - One identifier gets at most 19 codes in 24 hours. With 5 tries for each code, a
+    person can guess at most 95 times in 24 hours, from 1,000,000 possible codes.
+  - When an identifier gets more than the free number of codes, the risk engine
+    records the action `delay` with the new cause code `code_send_velocity`.
+- OathID reads `X-Forwarded-For` only from a TCP peer in the new list
+  `OATHID_TRUSTED_PROXIES` (default: empty). Before, OathID read it from each peer
+  on a loopback, private or link-local address. Thus a client on such an address
+  could select its address, for example to escape a block of the risk engine or a
+  rate limit. The risk engine, the rate limits and the audit events use the same
+  client address. With a trusted peer, the client address is the rightmost address
+  of the header that is not in the list. If the header comes from a loopback,
+  private or link-local peer that is not in the list, OathID logs one warning.
+
+## [0.6.0] - 2026-12-14
+
+### Added
+
+- The consent step for clients without the first-party flag. After the sign-in, the
+  `sign_in` flow of the authorize endpoint shows the step `consent`. The step has one
+  text node for each requested scope and the buttons `accept` and `deny`. If the person
+  has a session but no consent for each requested scope, the authorize endpoint starts a
+  `sign_in` flow at the step `consent`. After `accept`, the client gets the code. After
+  `deny`, the client gets the OAuth error `access_denied`. `prompt=consent` shows the
+  step also with a consent. `prompt=none` without a consent gives `consent_required`.
+- Consent records. OathID keeps one consent for each person and client, with the
+  purpose, the version of the policy text, the scopes and the times. A second consent
+  for the same client adds the new scopes. The audit events are `consent.granted`,
+  `consent.denied` and `consent.revoked`.
+- The client field `consent_policy_version` (default `"1"`). After a change of the
+  version, the next authorization request shows the consent step again.
+- The group `consent` of the `settings` flow lists the consents of the person. The
+  button `revoke_consent` revokes a consent, and the refresh tokens and the codes of
+  that client for the person. A recent sign-in is not necessary for a revocation. The
+  token endpoint and the userinfo endpoint then refuse the tokens of that consent.
+- The Flow API, the OAuth endpoints (not discovery and JWKS) and the Admin API have
+  rate limits that do not change at runtime. Each response of these endpoints, except
+  a 3xx response, has the headers `RateLimit-Policy` and `RateLimit` of the IETF draft
+  `draft-ietf-httpapi-ratelimit-headers-12`, for example `"flow";q=300;w=60` and
+  `"flow";a=299;w=60`. A request over the quota gets `429` with `Retry-After`, `a=0`
+  and the code `rate_limited`. The token, userinfo and revocation endpoints send an
+  OAuth error. The other endpoints send a problem. The headers never give the
+  thresholds of the risk engine.
+- The default window of the rate limits is 60 seconds. For each tenant and client
+  address, the default quota is 300 requests for the Flow API and 600 requests for the
+  OAuth endpoints. For each API key, the default quota of the Admin API is 1200
+  requests. The limits apply after the upgrade. The variables `OATHID_RATE_LIMIT_FLOW`,
+  `OATHID_RATE_LIMIT_OAUTH`, `OATHID_RATE_LIMIT_ADMIN` and `OATHID_RATE_LIMIT_WINDOW`
+  change them. A quota of 0 removes a limit. Each api process has its own counters.
+  The guide `docs/how-to/rate-limits.md` gives the details.
+
+### Changed
+
+- A client without the first-party flag can use the grants `authorization_code` and
+  `refresh_token`. The Admin API accepts such a client. The authorize endpoint no longer
+  gives it the error `unauthorized_client` with `consent_not_supported`. It shows the
+  consent step to the person. Native flows and the session endpoints with an access
+  token stay available only to first-party clients.
+- A change of a client without the first-party flag keeps its refresh tokens. A client
+  that loses the first-party flag loses its refresh tokens.
+- The userinfo endpoint refuses the access token of a deleted client.
+
+### Fixed
+
+- An image that you build with `deploy/oathid.Dockerfile` or with the Compose stack
+  shows its version, commit and build date. Set them with the build arguments
+  `VERSION`, `COMMIT` and `DATE`, or with `OATHID_VERSION`, `OATHID_COMMIT` and
+  `OATHID_DATE` in Compose. `oathid version` shows them, and the OCI labels have the
+  same values. Without these values, the version is `dev`, also in a binary that
+  `go build` makes without `-ldflags`.
+
+## [0.5.0] - 2026-12-14
+
+### Added
+
+- The `settings` flow changes the profile and the email address. The group `profile`
+  has one input for each trait of the identity schema that is not an identifier. The
+  identity schema validates the new traits. A change of the email address must have a
+  recent sign-in. OathID sends a code to the new address, and it changes the address
+  only after the correct code. The previous address then gets a notice email. Each
+  change writes the event `oathid.identity.updated` and the audit event
+  `identity.updated`.
+
+### Fixed
+
+- The authorization endpoint accepts POST with a form body, as OpenID Connect Core 1.0,
+  section 3.1.2.1 requires. Before, a POST request got the status 405. The endpoint
+  sends a 303 redirect to the same request with GET. Thus the browser sends the session
+  cookie also after a POST from a different site. If the redirect URL is longer than
+  8 KiB, the POST gets the problem `invalid_request`.
+
+### Security
+
+- If a client sends an authorization code a second time, OathID revokes the tokens of
+  the code (RFC 6749, section 4.1.2). It revokes the session of the code with its
+  refresh tokens. The access tokens of the code then stop at the userinfo endpoint and
+  at `/v1/session`. The risk engine records a `block` decision with the cause code
+  `authorization_code_reuse` in the audit event and in the event
+  `oathid.risk.decision`. The request gets `invalid_grant`, as before. Only the client
+  of the code, with the correct code verifier, can cause the revocation. A code after a
+  failed check does not revoke the session.
+
+## [0.4.0] - 2026-12-14
+
+### Added
+
+- Security keys as a second factor. The `settings` flow adds and removes security keys.
+  The steps `second_factor` and `step_up` accept each passkey and security key of the
+  identity, also from a phone with the hybrid transport.
+- Recovery codes: 10 codes, and each code works one time. OathID makes them with the
+  first second factor and on request, and shows them one time. The database keeps only
+  hashes. A new set makes the previous set invalid. Incorrect codes count for each
+  identity. The rule `code_guessing` of the risk policy gives the limit. Then the risk
+  engine blocks the codes of that identity with the cause code `recovery_code_guessing`.
+- The support task "reset MFA" (`POST /admin/v1/tenants/{tenant_id}/identities/{identity_id}/reset-mfa`)
+  removes the authenticator apps, the security keys and the recovery codes of an
+  identity. The passkeys stay.
+- The Admin API tenant field `reauthentication_max_age_seconds` (60 to 86400, default
+  900), and the flow definition of the `settings` flow, with the methods `passkey`,
+  `security_key`, `totp` and `recovery_code`.
+
+## [0.3.0] - 2026-12-14
 
 ### Added
 
@@ -24,50 +259,17 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
   gives the maximum age. If the last sign-in is older, the step `step_up` asks for a
   sign-in method first.
 - Each session keeps the list of its sign-in methods (`methods`).
-- With the flow type `logout`, the person confirms a sign-out. Only the end session
-  endpoint starts it, in browser mode. `POST /v1/flows` refuses the type. The step
-  `logout` has the buttons `action` = `logout` and `action` = `cancel`. After `logout`,
-  the result is `signed_out`, and the response removes the session cookie.
-  `redirect_to` is the `post_logout_redirect_uri` of the request with `state`, if the
-  client registered the URI, else `null`. After `cancel`, the result is `redirect` with
-  `redirect_to` = `null`, and the session stays. The events `oathid.flow.completed` and
-  `oathid.flow.failed` can have the `flow_type` value `logout`. In the event schema, the
-  values of `flow_type` are the flow types of the Flow API. The risk engine does not
-  evaluate the submits of the `logout` flow. Thus a block of an address cannot stop a
-  sign-out.
 
 ### Changed
 
 - A passkey sign-in without user verification gives the `amr` value `hwk` only. The
   value `user` occurs only after user verification.
-- The end session endpoint (`GET` and `POST /oauth2/end_session`) ends the session
-  without a screen only for a request with a valid `id_token_hint`. For a request
-  without `id_token_hint`, it starts a `logout` flow and sends the browser to
-  `{ui_url}/logout?flow={id}`. The person confirms the sign-out there. A client that
-  calls the endpoint without a hint gets this confirmation screen. To keep the
-  sign-out without a screen, send `id_token_hint`. Without a hint, an unknown
-  `client_id` and a `post_logout_redirect_uri` that the client did not register give
-  no error. The flow then has no client or no redirect URI. Without a hint, `state`
-  must have 1024 characters or fewer.
-- With a valid `id_token_hint`, the end session endpoint ends the session of the hint
-  (the `sid` claim). If the session cookie is a different session of the same identity,
-  that session also ends. A session cookie of a different identity stays. A
-  `post_logout_redirect_uri` that the client did not register no longer gives an error:
-  the session ends, and the response is `{"signed_out": true}` without a redirect. The
-  same applies if the client of the hint does not exist.
 
 ### Security
 
 - The `acr` value of a passkey sign-in comes from the user verification of that
   sign-in. Before, a passkey that did user verification one time always gave
   `urn:oathid:aal2`, also without user verification.
-- A different site cannot sign a person out (logout CSRF). Before this change, a
-  request to the end session endpoint without `id_token_hint` ended the session of the
-  browser immediately. With this change, the person must confirm the sign-out in the
-  `logout` flow, which uses the CSRF token of the flow. An `id_token_hint` that is not
-  an ID token of the tenant gets `400`, and the session stays. Examples are an ID token
-  of a different tenant, a changed signature and an access token. A `client_id` that is
-  not the audience of the hint also gets `400`.
 
 ## [0.2.0] - 2026-12-14
 
@@ -151,6 +353,11 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/oathid/oathid/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/oathid/oathid/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/oathid/oathid/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/oathid/oathid/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/oathid/oathid/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/oathid/oathid/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/oathid/oathid/releases/tag/v0.1.0

@@ -1,19 +1,37 @@
 # Release of oathid/oathid (records 0012, 0018 and 0022). CI calls this
-# workflow after all jobs pass on a push to main. The workflow:
+# workflow after all jobs pass on a push to main. A maintainer can also start
+# it with workflow_dispatch. Then the step "Dispatch guard" lets the release
+# run only on main, and only if the CI run (event push) of the commit passed.
+# The job uses the environment "release": only the branch main can use it,
+# and it holds the deploy key and the cosign secrets. The workflow:
 #   1. Gives the next version from the Conventional Commits since the last tag
 #      (scripts/release/next-version.sh). No releasable commit: no release.
 #   2. Moves the unreleased entries of CHANGELOG.md to the new version, commits
 #      "docs(changelog): release x.y.z", tags that commit and pushes the commit
-#      and the tag vX.Y.Z in one atomic push. A push with GITHUB_TOKEN starts
-#      no other workflow, thus this run does all the release work.
+#      and the tag vX.Y.Z in one atomic push over SSH, with the deploy key
+#      RELEASE_DEPLOY_KEY (GITHUB_TOKEN cannot bypass the ruleset of main).
+#      Only a run on the branch main can push, and only the push step has the
+#      deploy key. If main moved after the commit of this run, the run ends
+#      with success and without a tag. A newer run on main releases all the
+#      commits when its CI passes. The push starts CI on main for the
+#      changelog commit. That run finds no releasable commit, thus it makes
+#      no release. This run does all the release work.
 #   3. Runs GoReleaser: the binaries for Linux and macOS (amd64 and arm64),
 #      the image ghcr.io/oathid/oathid, the checksums, the SBOM files (Syft)
 #      and the GitHub release, with the section of the version in
 #      CHANGELOG.md as its text.
-#   4. Signs the checksums and the image with Cosign, only if the secrets
-#      COSIGN_PRIVATE_KEY and COSIGN_PASSWORD exist. Keyless signatures are
-#      not used.
+#   4. Signs the image (by digest), each archive and the checksums with
+#      Cosign, only if the secrets COSIGN_PRIVATE_KEY and COSIGN_PASSWORD
+#      exist. Keyless signatures are not used. The step "Signing mode" stops
+#      the job if only one of the two secrets exists, or if deploy/cosign.pub
+#      exists without the secrets. It runs before the tag, also when there is
+#      no release. If the private key and deploy/cosign.pub do not agree, the
+#      job stops before the tag.
 #   5. Marks each 0.x release as a prerelease.
+#   6. Attaches deploy/cosign.pub to a signed release as cosign.pub. Then it
+#      downloads the published files. It examines their signatures and the
+#      signature of the published image with that public key, without the
+#      transparency log. Read docs/how-to/release-signing-setup.md.
 
 name: Release
 
@@ -24,6 +42,8 @@ on:
 permissions:
   contents: write
   packages: write
+  # The dispatch guard reads the CI runs of the commit.
+  actions: read
 
 concurrency:
   group: release
@@ -33,14 +53,88 @@ jobs:
   release:
     name: Tag, build and publish
     runs-on: ubuntu-24.04
+    # Only the branch main can use this environment. It holds the secrets
+    # RELEASE_DEPLOY_KEY, COSIGN_PRIVATE_KEY and COSIGN_PASSWORD. A name that
+    # the environment does not have comes from the repository secrets.
+    environment: release
     env:
-      HAS_COSIGN_KEY: ${{ secrets.COSIGN_PRIVATE_KEY != '' && secrets.COSIGN_PASSWORD != '' }}
+      HAS_COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY != '' }}
+      HAS_COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD != '' }}
+      HAS_RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY != '' }}
     steps:
+      # A release by workflow_dispatch runs only on main, and only for a commit
+      # with a CI run (workflow ci.yml, event push) that passed. The step keys
+      # on the event. At this time, a dispatch of ci.yml does not start its
+      # release job. If a change lets it start, this step applies there too.
+      # A run that CI calls after a push to main has the event push: the step
+      # does not run. To try a failed release job again, re-run the failed job
+      # of the CI run. For a dispatch, the CI run must pass first.
+      - name: Dispatch guard
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::A release by workflow_dispatch runs only on refs/heads/main, not on $GITHUB_REF."
+            exit 1
+          fi
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push&per_page=100" > "$RUNNER_TEMP/ci-runs.json"; then
+            echo "::error::gh cannot read the CI runs of $GITHUB_SHA."
+            exit 1
+          fi
+          # The newest CI run of this commit. The filter also examines the
+          # commit and the event, not only the query of the API.
+          run=$(jq -c --arg sha "$GITHUB_SHA" '[.workflow_runs[]
+            | select(.head_sha == $sha and .event == "push" and .path == ".github/workflows/ci.yml")]
+            | sort_by(.created_at) | last // empty' "$RUNNER_TEMP/ci-runs.json")
+          if [ -z "$run" ]; then
+            echo "::error::$GITHUB_SHA has no CI run with the event push. A release by workflow_dispatch must have a CI run that passed."
+            exit 1
+          fi
+          status=$(jq -r .status <<< "$run")
+          conclusion=$(jq -r .conclusion <<< "$run")
+          url=$(jq -r .html_url <<< "$run")
+          if [ "$status" != completed ]; then
+            echo "::error::The CI run of $GITHUB_SHA is not complete (status: $status). Start the release after it passes: $url"
+            exit 1
+          fi
+          if [ "$conclusion" != success ]; then
+            echo "::error::The CI run of $GITHUB_SHA has the conclusion $conclusion, not success. No release: $url"
+            exit 1
+          fi
+          echo "The CI run of $GITHUB_SHA passed: $url"
+      # The checkout uses HTTPS and keeps no credentials. Only the push step
+      # loads the deploy key RELEASE_DEPLOY_KEY. It removes the key file
+      # directly after the push.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          # The job pushes the release tag with GITHUB_TOKEN.
-          persist-credentials: true
+          persist-credentials: false
+      # Before the tag: a half configuration stops the release. When the
+      # repository has the public key deploy/cosign.pub, a release without
+      # signatures is not permitted.
+      - name: Signing mode
+        id: sign
+        run: |
+          case "$HAS_COSIGN_PRIVATE_KEY:$HAS_COSIGN_PASSWORD" in
+            true:true)
+              echo "signed=true" >> "$GITHUB_OUTPUT"
+              echo "skip=" >> "$GITHUB_OUTPUT"
+              ;;
+            false:false)
+              if [ -f deploy/cosign.pub ]; then
+                echo "::error::The repository has deploy/cosign.pub, but COSIGN_PRIVATE_KEY and COSIGN_PASSWORD are not set. A release must have signatures. Read docs/how-to/release-signing-setup.md."
+                exit 1
+              fi
+              echo "::warning::COSIGN_PRIVATE_KEY and COSIGN_PASSWORD are not set. The release is not signed."
+              echo "signed=false" >> "$GITHUB_OUTPUT"
+              echo "skip=--skip=sign" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::Only one of the secrets COSIGN_PRIVATE_KEY and COSIGN_PASSWORD is set. Set the two secrets or remove the two secrets. Read docs/how-to/release-signing-setup.md."
+              exit 1
+              ;;
+          esac
       - name: Next version
         id: version
         run: |
@@ -51,48 +145,204 @@ jobs:
             echo "Next version: $version"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Release the changelog, tag and push (record 0022)
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.version.outputs.version != ''
+        with:
+          go-version-file: go.mod
+      - name: Install Cosign
+        if: steps.version.outputs.version != '' && steps.sign.outputs.signed == 'true'
+        run: go install github.com/sigstore/cosign/v2/cmd/cosign@v2.6.6
+      # Before the tag: the password must open the private key, and the file
+      # deploy/cosign.pub (if it exists) must be the public key of the private
+      # key.
+      - name: Examine the signing key
+        id: key
+        if: steps.version.outputs.version != '' && steps.sign.outputs.signed == 'true'
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          derived="$RUNNER_TEMP/cosign.pub"
+          if ! cosign public-key --key env://COSIGN_PRIVATE_KEY > "$derived"; then
+            echo "::error::Cosign cannot open COSIGN_PRIVATE_KEY with COSIGN_PASSWORD. Read docs/how-to/release-signing-setup.md."
+            exit 1
+          fi
+          if [ -f deploy/cosign.pub ]; then
+            # Compare the keys (DER), not the text of the files. No pipes: the
+            # default shell of a step has no pipefail.
+            if ! openssl pkey -pubin -in "$derived" -outform DER -out "$RUNNER_TEMP/derived.der" ||
+              [ ! -s "$RUNNER_TEMP/derived.der" ]; then
+              echo "::error::openssl cannot read the public key of COSIGN_PRIVATE_KEY."
+              exit 1
+            fi
+            if ! openssl pkey -pubin -in deploy/cosign.pub -outform DER -out "$RUNNER_TEMP/repository.der" ||
+              ! cmp -s "$RUNNER_TEMP/derived.der" "$RUNNER_TEMP/repository.der"; then
+              echo "::error::deploy/cosign.pub is not the public key of COSIGN_PRIVATE_KEY. Read docs/how-to/release-signing-setup.md."
+              exit 1
+            fi
+          else
+            echo "::warning::The repository has no deploy/cosign.pub. The release has no public key. Read docs/how-to/release-signing-setup.md."
+          fi
+          echo "path=$derived" >> "$GITHUB_OUTPUT"
+      # Before the tag. Only a run on the branch main can push to main. No
+      # fallback to GITHUB_TOKEN: without the deploy key, the push to the
+      # branch main cannot bypass the ruleset.
+      - name: Branch and deploy key
+        if: steps.version.outputs.version != ''
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::A release runs only on the branch main, not on $GITHUB_REF."
+            exit 1
+          fi
+          if [ "$HAS_RELEASE_DEPLOY_KEY" != true ]; then
+            echo "::error::The secret RELEASE_DEPLOY_KEY is not set. The release pushes to the branch main with this deploy key. Read docs/how-to/release-signing-setup.md."
+            exit 1
+          fi
+      # Before the changelog commit. The checks read origin over HTTPS without
+      # credentials: the repository must be public.
+      #   - The tag of the version exists, contains the commit of this run, and
+      #     has a published release (a prerelease for 0.x). Then the run ends
+      #     with success, without a new release. After a failure or a
+      #     cancellation, the last step of the job makes the release a draft.
+      #   - The tag exists in a different condition: an error.
+      #   - main moved after the commit of this run, and the new tip contains
+      #     that commit: the run ends with success and without a tag. A newer
+      #     run on main releases all the commits when its CI passes.
+      - name: Release the changelog and tag (record 0022)
+        id: tag
         if: steps.version.outputs.version != ''
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          tags=$(git ls-remote --tags origin "refs/tags/$VERSION")
+          if [ -n "$tags" ]; then
+            # 0.x releases are prereleases (record 0018).
+            want="draft=false, prerelease=false"
+            case "$VERSION" in v0.*) want="draft=false, prerelease=true" ;; esac
+            if ! state=$(gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease \
+              --jq '"draft=\(.isDraft), prerelease=\(.isPrerelease)"' 2> "$RUNNER_TEMP/gh-release.err"); then
+              cat "$RUNNER_TEMP/gh-release.err" >&2
+              state="no release, or gh cannot read it"
+            fi
+            git fetch origin "+refs/tags/$VERSION:refs/release-check/$VERSION"
+            if [ "$state" = "$want" ] && git merge-base --is-ancestor "$GITHUB_SHA" "refs/release-check/$VERSION^{commit}"; then
+              echo "already released: $VERSION has a published release" >> "$GITHUB_STEP_SUMMARY"
+              echo "::notice::$VERSION has a published release that contains this commit. This run makes no release."
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::The tag $VERSION exists on origin (release: $state). A previous run made it. This run makes no release. Examine that tag and its release."
+            exit 1
+          fi
+          git fetch origin main
+          tip=$(git rev-parse FETCH_HEAD)
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" "$tip"; then
+              echo "::error::main ($tip) does not contain the commit of this run ($GITHUB_SHA)."
+              exit 1
+            fi
+            echo "superseded: a newer run on main releases these commits" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::main moved to $tip. A newer run on main releases these commits when its CI passes."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           number=${VERSION#v}
           scripts/release/changelog.sh release "$number" "$(date -u +%F)"
           scripts/release/changelog.sh notes "$number" > "$RUNNER_TEMP/release-notes.md"
-          git add CHANGELOG.md
+          # The release deletes the fragments in changelog.d/ (record 0026).
+          git add -A CHANGELOG.md changelog.d
           git commit -s -m "docs(changelog): release $number"
           git tag -a "$VERSION" -m "OathID $VERSION"
-          # One atomic push: if main moved, nothing is pushed and the release stops.
-          git push --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: steps.version.outputs.version != ''
-        with:
-          go-version-file: go.mod
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag_object=$(git rev-parse "refs/tags/$VERSION")" >> "$GITHUB_OUTPUT"
+          # For the push step: the host keys of github.com, from the API of
+          # GitHub (HTTPS).
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/github_known_hosts"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      # The only step with the deploy key. It runs no repository script and
+      # no third-party action. "bash -p" does not read BASH_ENV. The step
+      # makes a private folder with /usr/bin/mktemp, writes the key file in it
+      # with shell builtins, and removes the key from the environment. The clone and the push do not use the git
+      # configuration of the workspace, the user or the system. They run
+      # without templates and hooks, and with a minimal environment (env -i,
+      # /usr/bin/git, /usr/bin/ssh). The step removes the key file directly
+      # after the push. The environment "release" limits the key to the branch
+      # main. A change of this workflow on main can read the key, thus each
+      # change of .github/workflows/ must have a review.
+      # One atomic push over SSH: if main moved, nothing is pushed. After an
+      # error of git push, the step reads origin again:
+      #   - origin has the tag of this run, and main contains its commit:
+      #     release=true.
+      #   - The push was refused because main moved, and the new tip contains
+      #     the commit of this run: "superseded", as in the previous step.
+      #   - Else: an error.
+      - name: Push the changelog commit and the tag
+        id: push
+        if: steps.tag.outputs.ready == 'true'
+        shell: bash -p -e {0}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          COMMIT: ${{ steps.tag.outputs.commit }}
+          TAG_OBJECT: ${{ steps.tag.outputs.tag_object }}
+          RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
+        run: |
+          umask 077
+          dir=$(/usr/bin/mktemp -d "$RUNNER_TEMP/release-push.XXXXXX")
+          trap '/bin/rm -rf "$dir"' EXIT
+          key="$dir/key"
+          clone="$dir/push.git"
+          printf '%s\n' "$RELEASE_DEPLOY_KEY" > "$key"
+          unset RELEASE_DEPLOY_KEY
+          clean() {
+            /usr/bin/env -i PATH=/usr/bin:/bin HOME="$dir" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@"
+          }
+          clean /usr/bin/git clone --quiet --bare --template= "$GITHUB_WORKSPACE" "$clone"
+          pushed=true
+          if ! clean GIT_SSH_COMMAND="/usr/bin/ssh -F /dev/null -i '$key' -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$RUNNER_TEMP/github_known_hosts'" \
+            /usr/bin/git --git-dir="$clone" -c core.hooksPath=/dev/null push --no-verify --atomic \
+            "git@github.com:$GITHUB_REPOSITORY.git" "$COMMIT:refs/heads/main" "refs/tags/$VERSION" 2> "$RUNNER_TEMP/push.err"; then
+            pushed=false
+          fi
+          /bin/rm -f "$key"
+          cat "$RUNNER_TEMP/push.err" >&2
+          if [ "$pushed" = true ]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch origin main
+          tip=$(git rev-parse FETCH_HEAD)
+          refs=$(git ls-remote --tags origin "refs/tags/$VERSION")
+          remote_tag=${refs%%[[:space:]]*}
+          if [ "$remote_tag" = "$TAG_OBJECT" ] && git merge-base --is-ancestor "$COMMIT" "$tip"; then
+            echo "::warning::git push gave an error, but origin has the commit and the tag $VERSION."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$remote_tag" ] && grep -qE "\((fetch first|non-fast-forward)\)|cannot lock ref 'refs/heads/main'" "$RUNNER_TEMP/push.err" &&
+            git merge-base --is-ancestor "$GITHUB_SHA" "$tip"; then
+            echo "superseded: a newer run on main releases these commits" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::main moved to $tip. A newer run on main releases these commits when its CI passes."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::error::The push of the changelog commit and the tag $VERSION failed."
+          exit 1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: steps.version.outputs.version != ''
+        if: steps.push.outputs.release == 'true'
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: steps.version.outputs.version != ''
+        if: steps.push.outputs.release == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        if: steps.version.outputs.version != ''
-      - name: Signing mode
-        id: sign
-        if: steps.version.outputs.version != ''
-        run: |
-          if [ "$HAS_COSIGN_KEY" = true ]; then
-            go install github.com/sigstore/cosign/v2/cmd/cosign@v2.6.6
-            echo "skip=" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::COSIGN_PRIVATE_KEY or COSIGN_PASSWORD is not set. The release is not signed."
-            echo "skip=--skip=sign" >> "$GITHUB_OUTPUT"
-          fi
+        if: steps.push.outputs.release == 'true'
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        if: steps.version.outputs.version != ''
+        id: goreleaser
+        if: steps.push.outputs.release == 'true'
         with:
           distribution: goreleaser
           version: v2.20.6
@@ -101,9 +351,71 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          # The release footer (.goreleaser.yaml) tells if the release is signed.
+          OATHID_RELEASE_SIGNED: ${{ steps.sign.outputs.signed }}
+      # Directly after GoReleaser: if a subsequent step stops the job, a 0.x
+      # release must stay a prerelease.
       - name: Mark a 0.x release as a prerelease
-        if: steps.version.outputs.version != '' && startsWith(steps.version.outputs.version, 'v0.')
+        id: prerelease
+        if: steps.push.outputs.release == 'true' && startsWith(steps.version.outputs.version, 'v0.')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: gh release edit "$VERSION" --prerelease --repo "$GITHUB_REPOSITORY"
+      - name: Attach the public key to the release
+        id: attach
+        if: steps.push.outputs.release == 'true' && steps.sign.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ -f deploy/cosign.pub ]; then
+            gh release upload "$VERSION" deploy/cosign.pub --repo "$GITHUB_REPOSITORY"
+          else
+            echo "No deploy/cosign.pub in the repository. The release has no public key file."
+          fi
+      # The release proves its signatures. The step downloads the published
+      # files and examines them with the published public key and without the
+      # transparency log, as docs/how-to/verify-signatures.md tells. It
+      # examines the image by the digest that GoReleaser pushed
+      # (dist/artifacts.json).
+      - name: Examine the signatures of the published release
+        id: examine
+        if: steps.push.outputs.release == 'true' && steps.sign.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          DERIVED_KEY: ${{ steps.key.outputs.path }}
+        run: |
+          release="$RUNNER_TEMP/release"
+          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$release" \
+            --pattern 'checksums.txt*' --pattern '*.tar.gz' --pattern '*.tar.gz.sig' \
+            --pattern '*.sbom.json' --pattern cosign.pub
+          cp dist/artifacts.json "$release/"
+          key="$DERIVED_KEY"
+          if [ -f deploy/cosign.pub ]; then
+            key="$release/cosign.pub"
+          fi
+          scripts/release/verify-signatures.sh "$key" "$release"
+      # A release that does not pass all its steps must not stay public. After
+      # the push, a failure or a cancellation of the job makes the release a
+      # draft. If GoReleaser stopped before it made the release, there is no
+      # release.
+      - name: Make the release a draft if a step after the push fails
+        if: (failure() || cancelled()) && steps.push.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if ! gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2> "$RUNNER_TEMP/gh-view.err"; then
+            if grep -q "release not found" "$RUNNER_TEMP/gh-view.err"; then
+              echo "::error::GoReleaser made no release. The tag $VERSION exists without a release. Read docs/how-to/release-signing-setup.md."
+            else
+              cat "$RUNNER_TEMP/gh-view.err" >&2
+              echo "::error::gh cannot read the release $VERSION. Examine it."
+            fi
+            exit 1
+          fi
+          gh release edit "$VERSION" --draft=true --repo "$GITHUB_REPOSITORY"
+          echo "::error::A step after the push of $VERSION stopped the job. The release is a draft again. Read docs/how-to/release-signing-setup.md."
+          exit 1

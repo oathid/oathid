@@ -77,6 +77,7 @@ const (
 	typeRegistration = "registration"
 	typeVerification = "verification"
 	typeSettings     = "settings"
+	typeStepUp       = "step_up"
 
 	modeBrowser = "browser"
 	modeNative  = "native"
@@ -93,6 +94,8 @@ const (
 	stepStepUp        = "step_up"
 	stepSettings      = "settings"
 	stepTOTPEnroll    = "totp_enroll"
+	stepRecoveryCodes = "recovery_codes"
+	stepRecoveryCode  = "recovery_code"
 
 	methodPasskey      = "passkey"
 	methodEmailCode    = "email_code"
@@ -117,6 +120,10 @@ type flowData struct {
 	// Locale is the locale of the flow (BCP 47). The flow selects it at the start.
 	Locale string `json:"locale,omitempty"`
 
+	// EmailChange is the state of a change of the email address in the settings
+	// flow.
+	EmailChange *emailChange `json:"email_change,omitempty"`
+
 	Identifier   string `json:"identifier,omitempty"`
 	IdentityID   string `json:"identity_id,omitempty"`
 	Name         string `json:"name,omitempty"`
@@ -133,6 +140,9 @@ type flowData struct {
 	PasskeyGetOptions    json.RawMessage       `json:"passkey_get_options,omitempty"`
 	PasskeyCreate        *webauthn.SessionData `json:"passkey_create,omitempty"`
 	PasskeyCreateOptions json.RawMessage       `json:"passkey_create_options,omitempty"`
+	// SecurityKeyCreate holds the options of a new security key (settings flow).
+	SecurityKeyCreate        *webauthn.SessionData `json:"security_key_create,omitempty"`
+	SecurityKeyCreateOptions json.RawMessage       `json:"security_key_create_options,omitempty"`
 
 	SessionID  string `json:"session_id,omitempty"`
 	Registered bool   `json:"registered,omitempty"`
@@ -155,9 +165,19 @@ type flowData struct {
 	// master key.
 	TOTPEnroll []byte `json:"totp_enroll,omitempty"`
 
+	// Consent is the consent request of a flow of the authorize endpoint for a
+	// client without the first-party flag.
+	Consent *ConsentRequest `json:"consent,omitempty"`
+
 	// The data of the view functions. The flow does not store them.
 	settings *settingsView
 	totpView *totpView
+	// newCodes are the recovery codes that the submit made. Only the response of
+	// that submit shows them: the flow never stores them.
+	newCodes []string
+	// start is the first step of a new flow, if it is not the first step of the
+	// flow type. The flow does not store it.
+	start string
 
 	// Logout holds the values of a logout flow.
 	Logout *logoutData `json:"logout,omitempty"`
@@ -189,16 +209,20 @@ func (e *Engine) Routes(r chi.Router) {
 	r.Delete("/flows/{flow_id}", e.handleCancel)
 	r.Post("/flows/{flow_id}/submit", withStepMetric(e.handleSubmit))
 	r.Get("/session", e.handleGetSession)
+	r.Get("/session/export", e.handleExport)
 	r.Delete("/session", e.handleDeleteSession)
 	r.Get("/sessions", e.handleListSessions)
 	r.Delete("/sessions/{session_id}", e.handleRevokeSession)
+	r.Get("/devices", e.handleListDevices)
+	r.Delete("/devices/{device_id}", e.handleRevokeDevice)
 	r.Get("/theme", e.handleTheme)
 }
 
 // StartAuthorizeFlow starts a browser sign_in flow for the authorize endpoint. It sets
 // the flow cookie on w. At the end of the flow, the result is a redirect to
-// returnTo. It returns the flow ID.
-func (e *Engine) StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, returnTo string) (string, error) {
+// returnTo. consent is the consent request for a client without the first-party
+// flag, else nil. It returns the flow ID.
+func (e *Engine) StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, returnTo string, consent *ConsentRequest) (string, error) {
 	ctx := r.Context()
 	def, err := e.d.Store.Q().GetFlowDefinition(ctx, t.ID, typeSignIn)
 	if err != nil {
@@ -208,7 +232,9 @@ func (e *Engine) StartAuthorizeFlow(w http.ResponseWriter, r *http.Request, t *s
 		return "", httpx.E(httpx.ErrFlowDisabled, "")
 	}
 	rt := returnTo
-	d := &flowData{Def: def.Definition, Authorize: true, Locale: localeOf(r, t, i18n.Hints{UILocales: uiLocalesOf(returnTo)})}
+	d := &flowData{Def: def.Definition, Authorize: true, Locale: localeOf(r, t, i18n.Hints{UILocales: uiLocalesOf(returnTo)}),
+		Consent: consent}
+	d.setACRValues(acrOf(returnTo))
 	f, _, err := e.create(w, r, t, c, typeSignIn, modeBrowser, &rt, d)
 	if err != nil {
 		return "", err
@@ -229,6 +255,8 @@ type startRequest struct {
 	Nonce               string  `json:"nonce"`
 	RedirectURI         string  `json:"redirect_uri"`
 	Locale              string  `json:"locale"`
+	ACRValues           string  `json:"acr_values"`
+	MaxAge              *int64  `json:"max_age"`
 }
 
 // pkceChallenge is the syntax of a S256 code challenge (RFC 7636).
@@ -269,8 +297,15 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/locale", Code: "invalid", Detail: "use a BCP 47 tag of 35 characters or fewer"}))
 		return
 	}
-	if len(req.State) > 1024 || len(req.Nonce) > 1024 || len(req.Scope) > 1024 || len(req.RedirectURI) > 2048 {
+	if len(req.State) > 1024 || len(req.Nonce) > 1024 || len(req.Scope) > 1024 || len(req.RedirectURI) > 2048 ||
+		len(req.ACRValues) > 1024 {
 		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "a value is too long"))
+		return
+	}
+	// A step_up flow always gets a new factor. Thus a new authentication satisfies
+	// each max_age value, and the flow keeps no max_age value.
+	if req.MaxAge != nil && *req.MaxAge < 0 {
+		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/max_age", Code: "invalid", Detail: "use 0 or more seconds"}))
 		return
 	}
 	q := e.d.Store.Q()
@@ -293,6 +328,9 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := &flowData{Def: def.Definition, Locale: localeOf(r, t, i18n.Hints{Requested: req.Locale})}
+	if req.Type == typeSignIn || req.Type == typeStepUp {
+		d.setACRValues(session.KnownACR(strings.Fields(req.ACRValues)))
+	}
 	kind := flowKinds[req.Type]
 	if kind.session {
 		// Only a first-party client can start a flow of the current session, in
@@ -338,9 +376,9 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// In native mode, a flow of the current session gives no authorization code,
-	// thus it needs no PKCE values.
-	if req.Mode == modeNative && !kind.session {
+	// In native mode, a flow of the current session does not use the PKCE values,
+	// unless it gives an authorization code (flowKind.code).
+	if req.Mode == modeNative && (!kind.session || kind.code) {
 		if req.CodeChallengeMethod == "" {
 			req.CodeChallengeMethod = "S256"
 		}
@@ -411,7 +449,7 @@ func returnToAllowed(c *store.Client, raw string) bool {
 	return false
 }
 
-// create adds a new flow at the first step of its type. In browser mode, it sets the
+// create adds a new flow at its first step. In browser mode, it sets the
 // flow cookie on w. In native mode, it returns the flow token.
 func (e *Engine) create(w http.ResponseWriter, r *http.Request, t *store.Tenant, c *store.Client, typ, mode string, returnTo *string, d *flowData) (*store.Flow, string, error) {
 	ctx := r.Context()
@@ -419,6 +457,9 @@ func (e *Engine) create(w http.ResponseWriter, r *http.Request, t *store.Tenant,
 	step := stepIdentifier
 	if k := flowKinds[typ]; k.firstStep != "" {
 		step = k.firstStep
+	}
+	if d.start != "" {
+		step = d.start
 	}
 	f := &store.Flow{
 		TenantID: t.ID, ID: id.New(id.Flow), Type: typ, Mode: mode, State: stateActive, ClientID: c.ID,
@@ -434,8 +475,13 @@ func (e *Engine) create(w http.ResponseWriter, r *http.Request, t *store.Tenant,
 		flowToken = id.Secret(32)
 		f.FlowTokenHash = id.Hash(flowToken)
 	}
-	if k := flowKinds[typ]; k.prepare != nil {
+	if k := flowKinds[typ]; k.prepare != nil && d.start == "" {
 		k.prepare(ctx, e, t, d)
+	}
+	if k := flowKinds[typ]; k.start != nil {
+		if err := k.start(ctx, e, t, f, d); err != nil {
+			return nil, "", err
+		}
 	}
 	data, err := json.Marshal(d)
 	if err != nil {
@@ -635,6 +681,7 @@ func (e *Engine) handleCancel(w http.ResponseWriter, r *http.Request) {
 func failFlow(ctx context.Context, q *store.Q, t *store.Tenant, f *store.Flow, d *flowData, failure string) error {
 	f.State, f.Step, f.Result = stateFailed, nil, nil
 	d.CodeHash, d.PasskeyGet, d.PasskeyCreate, d.Pending, d.TOTPEnroll = nil, nil, nil, nil, nil
+	d.SecurityKeyCreate = nil
 	data, err := json.Marshal(d)
 	if err != nil {
 		return err

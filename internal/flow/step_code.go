@@ -24,6 +24,9 @@ func init() {
 
 // handleCode processes a submit at the code step: a code, or the resend action.
 func handleCode(o *op, values map[string]json.RawMessage) error {
+	if o.d.EmailChange.pending() {
+		return handleEmailChangeCode(o, values)
+	}
 	if action, found := values["action"]; found {
 		var a string
 		if err := json.Unmarshal(action, &a); err != nil || (a != "resend" && a != "submit" && a != "cancel") {
@@ -52,7 +55,7 @@ func buildCode(f *store.Flow, d *flowData, s *step) {
 	s.Nodes = append(s.Nodes,
 		node{Type: "text", Name: "code_sent", Text: &message{
 			Key: "info.code_sent", Text: "We sent a code to {address}.", Type: "info",
-			Context: map[string]any{"address": identity.MaskEmail(d.Identifier)},
+			Context: map[string]any{"address": identity.MaskEmail(d.codeAddress())},
 		}},
 		inputNode("code", "code", true, label{Key: "field.code", Text: "Code"}, map[string]string{
 			"autocomplete": "one-time-code", "inputmode": "numeric", "maxlength": "6", "pattern": "[0-9]{6}",
@@ -101,27 +104,59 @@ func (o *op) issueCode(send bool) error {
 	if from == "" {
 		from = "OathID <no-reply@localhost>"
 	}
-	msg, err := i18n.Render(i18n.ChannelEmail, i18n.KindCode, o.d.Locale, i18n.CodeData{
+	kind := i18n.KindCode
+	if k := flowKinds[o.f.Type]; k.codeEmail != "" {
+		kind = k.codeEmail
+	}
+	msg, err := i18n.Render(i18n.ChannelEmail, kind, o.d.Locale, i18n.CodeData{
 		Code: code, Minutes: int(math.Ceil(ttl.Minutes())),
 	})
 	if err != nil {
 		return err
 	}
 	return events.SendEmail(o.ctx, o.q, o.t.ID, events.Email{
-		From: from, To: o.d.Identifier, Subject: msg.Subject, Text: msg.Text, Code: code,
+		From: from, To: o.d.codeAddress(), Subject: msg.Subject, Text: msg.Text, Code: code,
+		Kind: i18n.KindCode, IdentityID: o.d.IdentityID,
 	})
 }
 
 // resend makes a new code, at most maxResends times and after resendInterval.
 func (o *op) resend() error {
+	// A block of the source can start after the risk engine evaluated this submit.
+	if until, err := o.e.d.Risk.SourceBlocked(o.ctx, o.q, o.t, o.riskInput()); err != nil || until != nil {
+		if until != nil {
+			o.problem = o.rateLimited(until)
+		}
+		return err
+	}
 	if o.d.Resends >= maxResends || (o.d.CodeSentAt != nil && o.now.Sub(*o.d.CodeSentAt) < resendInterval) {
 		o.status = http.StatusBadRequest
 		o.fb.step = append(o.fb.step, msgResendLimit)
 		return nil
 	}
+	if minutes, err := o.codeSendWait(o.d.Identifier, o.d.IdentityID); err != nil || minutes > 0 {
+		if minutes > 0 {
+			o.status = http.StatusBadRequest
+			o.fb.step = append(o.fb.step, msgResendWait(minutes))
+		}
+		return err
+	}
 	o.d.Resends++
 	o.dirty = true
 	return o.issueCode(!o.d.NoCode)
+}
+
+// codeSendWait requests a new code for the address from the risk engine. The address
+// can be known or unknown (issue #14). It returns the minutes that are left to wait,
+// rounded up, or 0. With 0, the caller must issue the code.
+func (o *op) codeSendWait(address, identityID string) (int, error) {
+	in := o.riskInput()
+	in.Identifier, in.IdentityID = address, identityID
+	wait, err := o.e.d.Risk.CodeSend(o.ctx, o.q, o.t, in)
+	if err != nil || wait <= 0 {
+		return 0, err
+	}
+	return int(math.Ceil(wait.Minutes())), nil
 }
 
 // validCode tells if v has the syntax of a code.
@@ -144,45 +179,43 @@ func (o *op) code(v string) error {
 		o.fb.node("code", msgCodeExpired)
 		return nil
 	}
-	until, err := o.e.d.Risk.IdentifierLocked(o.ctx, o.q, o.t, o.d.Identifier)
-	if err != nil {
+	// The email code ignores a lock of the identity: the risk engine delays the
+	// guesses for an identifier and blocks their source, but it does not lock the
+	// identifier (record 0023). A block of the source can start after the risk engine
+	// evaluated this submit, thus the step examines the block again.
+	if until, err := o.e.d.Risk.SourceBlocked(o.ctx, o.q, o.t, o.riskInput()); err != nil || until != nil {
+		if until != nil {
+			o.problem = o.rateLimited(until)
+		}
 		return err
-	}
-	if o.d.IdentityID != "" {
-		ident, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-		if ident != nil && ident.Locked(o.now) && (until == nil || ident.LockedUntil.After(*until)) {
-			until = ident.LockedUntil
-		}
-	}
-	if until != nil {
-		if err := o.e.d.Risk.Locked(o.ctx, o.q, o.t, o.riskInput()); err != nil {
-			return err
-		}
-		o.problem = o.codeLocked(until)
-		return nil
 	}
 	ok := !o.d.NoCode && len(o.d.CodeHash) > 0 && validCode(v) &&
 		subtle.ConstantTimeCompare(id.Hash(o.f.ID+":"+v), o.d.CodeHash) == 1
 	if !ok {
 		o.d.Attempts++
 		o.dirty = true
-		// The code failures count for each identifier, known or unknown.
+		// The code failures count for each identifier, known or unknown, and for
+		// each source.
 		until, err := o.e.d.Risk.CodeFailure(o.ctx, o.q, o.t, o.riskInput())
 		if err != nil {
 			return err
 		}
+		// After maxCodeAttempts incorrect tries, the code stops: the flow gets the state
+		// failed.
+		failed := o.d.Attempts >= maxCodeAttempts
+		if failed {
+			if err := failFlow(o.ctx, o.q, o.t, o.f, o.d, "too_many_attempts"); err != nil {
+				return err
+			}
+		}
 		if until != nil {
-			o.problem = o.codeLocked(until)
+			o.problem = o.rateLimited(until)
 			return nil
 		}
 		o.status = http.StatusBadRequest
-		if o.d.Attempts >= maxCodeAttempts {
-			return failFlow(o.ctx, o.q, o.t, o.f, o.d, "too_many_attempts")
+		if !failed {
+			o.fb.node("code", msgCodeInvalid)
 		}
-		o.fb.node("code", msgCodeInvalid)
 		return nil
 	}
 

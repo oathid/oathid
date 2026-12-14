@@ -10,6 +10,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,13 +35,19 @@ type e2e struct {
 
 func newE2E(t *testing.T) *e2e {
 	t.Helper()
+	return newE2EConfig(t, config.Config{Role: config.RoleAll, SeedDev: true})
+}
+
+// newE2EConfig starts the two listeners with the configuration cfg.
+func newE2EConfig(t *testing.T, cfg config.Config) *e2e {
+	t.Helper()
 	s := storetest.New(t)
 	ctx := context.Background()
 	km := keys.NewManager(s, storetest.MasterKey(t))
 	if err := tenant.SeedDev(ctx, s, km, devKey); err != nil {
 		t.Fatal(err)
 	}
-	app, err := New(config.Config{Role: config.RoleAll, SeedDev: true}, s, km)
+	app, err := New(cfg, s, km)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +328,9 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("audit events: %d %+v", st, audits)
 	}
 
-	// Code guesses for a known identity: the fifth incorrect code locks the identity.
+	// Code guesses for a known identity: the code stops after the fifth incorrect try,
+	// and the flow gets the state failed. The risk engine delays the last code submits, but it does
+	// not lock the identity (record 0023).
 	var f flowResp
 	if st := e.jsonDo("POST", e.pub.URL+"/v1/flows", map[string]any{"type": "sign_in", "client_id": tenant.DevClientID}, nil, &f); st != 201 {
 		t.Fatalf("start flow: %d %+v", st, f)
@@ -335,10 +344,14 @@ func TestEndToEnd(t *testing.T) {
 	}
 	last := 0
 	for i := 0; i < 5; i++ {
-		last = e.jsonDo("POST", submitURL, map[string]any{"step": "code", "values": map[string]any{"code": "000000"}}, map[string]string{"X-OathId-CSRF": csrf["X-OathId-CSRF"]}, nil)
+		last = e.jsonDo("POST", submitURL, map[string]any{"step": "code", "values": map[string]any{"code": "000000"}}, map[string]string{"X-OathId-CSRF": csrf["X-OathId-CSRF"]}, &f)
 	}
-	if last != http.StatusTooManyRequests {
-		t.Fatalf("the fifth incorrect code: status %d, want 429", last)
+	if last != http.StatusBadRequest || f.State != "failed" {
+		t.Fatalf("the fifth incorrect code: status %d, state %q, want 400 and failed", last, f.State)
+	}
+	if st := e.jsonDo("GET", auditURL, nil, adm, &audits); st != 200 || len(audits.Data) == 0 ||
+		audits.Data[0].Details["action"] != "delay" || !slices.Contains(audits.Data[0].CauseCodes, "code_guessing") {
+		t.Fatalf("audit events after the code guesses: %d %+v", st, audits)
 	}
 	var idents struct {
 		Data []struct {
@@ -347,7 +360,7 @@ func TestEndToEnd(t *testing.T) {
 		} `json:"data"`
 	}
 	identsURL := e.adm.URL + "/admin/v1/tenants/" + e.tn.ID + "/identities?identifier=ADA@example.com"
-	if st := e.jsonDo("GET", identsURL, nil, adm, &idents); st != 200 || len(idents.Data) != 1 || string(idents.Data[0].Lock) == "null" {
+	if st := e.jsonDo("GET", identsURL, nil, adm, &idents); st != 200 || len(idents.Data) != 1 || string(idents.Data[0].Lock) != "null" {
 		t.Fatalf("identity lock: %d %+v", st, idents)
 	}
 	var unlocked struct {

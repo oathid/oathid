@@ -81,6 +81,20 @@ var (
 	msgRegistrationFailed = message{Key: "error.registration_failed", Text: "The registration failed. Try again later.", Type: "error"}
 )
 
+// msgCodeWait is the message for a request for a new code during the wait for the
+// identifier.
+func msgCodeWait(minutes int) message {
+	return message{Key: "error.code_wait", Text: "Wait {minutes} minutes before you ask for a new code.", Type: "error",
+		Context: map[string]any{"minutes": minutes}}
+}
+
+// msgResendWait is the message for a resend during the wait for the identifier.
+func msgResendWait(minutes int) message {
+	m := msgResendLimit
+	m.Context = map[string]any{"minutes": minutes}
+	return m
+}
+
 // feedback holds the messages of one response. The flow does not keep them.
 type feedback struct {
 	step  []message
@@ -110,7 +124,7 @@ func buildStep(f *store.Flow, d *flowData) *step {
 		return nil
 	}
 	s := &step{Name: *f.Step}
-	if def, ok := steps[*f.Step]; ok {
+	if def, ok := lookupStep(f.Type, *f.Step); ok {
 		def.build(f, d, s)
 	}
 	return s
@@ -130,7 +144,7 @@ func (e *Engine) view(ctx context.Context, t *store.Tenant, f *store.Flow, d *fl
 	if f.State != stateActive || f.Step == nil {
 		return nil
 	}
-	def, ok := steps[*f.Step]
+	def, ok := lookupStep(f.Type, *f.Step)
 	if !ok || def.view == nil {
 		return nil
 	}

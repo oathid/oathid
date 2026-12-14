@@ -132,7 +132,7 @@ func (e *Engine) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, err)
 		return
 	}
-	if err := checkCSRF(r, t, true); err != nil {
+	if err := checkCSRF(r, t); err != nil {
 		httpx.WriteProblem(w, r, err)
 		return
 	}
