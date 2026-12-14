@@ -272,6 +272,53 @@ paths:
           $ref: '#/components/responses/Problem403'
         default:
           $ref: '#/components/responses/ProblemDefault'
+  /v1/session/export:
+    get:
+      tags: [session]
+      operationId: exportSession
+      summary: Export all data of the current identity
+      description: |
+        Returns all data of the identity of the current session as a JSON file: the
+        traits, the identifiers, the credentials without secrets, the sessions, the
+        consents and the audit events. A browser sends the cookie
+        `__Host-oathid_session`. An app sends an access token of a first-party client in
+        the `Authorization` header.
+
+        The export must have a recent sign-in (record 0024). If the last authentication
+        of the session is older than the tenant value `reauthentication_max_age_seconds`,
+        the response is `403` with the problem `reauthentication_required` and the member
+        `max_age`. The UI then starts a `step_up` flow with that `max_age` and
+        `return_to`, and sends the request again. OathID writes the audit event
+        `identity.exported`.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      responses:
+        '200':
+          description: The data of the identity.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              example: attachment; filename="oathid-export.json"
+            Cache-Control:
+              schema:
+                type: string
+              example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityExport'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          description: Problem `reauthentication_required`, with the member `max_age`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        default:
+          $ref: '#/components/responses/ProblemDefault'
   /v1/sessions:
     get:
       tags: [session]
@@ -652,6 +699,15 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/FieldError'
+        max_age:
+          type: integer
+          minimum: 1
+          description: |
+            Only in the problem `reauthentication_required`: the maximum age of the last
+            authentication of the session, in seconds (the tenant value
+            `reauthentication_max_age_seconds`). Start a `step_up` flow with this
+            `max_age`.
+          example: 900
     FieldError:
       type: object
       required: [pointer, code]
@@ -1195,6 +1251,194 @@ components:
           type: string
         state:
           type: [string, 'null']
+    IdentityExport:
+      type: object
+      description: |
+        All data of one identity, without secrets: no token hashes, no TOTP secret, no
+        hashes of recovery codes and no key material of passkeys. An audit event has
+        `ip_address` only if the identity is its actor.
+      required: [exported_at, identity, identifiers, credentials, sessions, consents, audit_events]
+      properties:
+        exported_at:
+          type: string
+          format: date-time
+        identity:
+          type: object
+          required: [id, schema_id, state, traits, created_at, updated_at]
+          properties:
+            id:
+              type: string
+              example: idn_01JF6T
+            schema_id:
+              type: string
+            state:
+              type: string
+              example: active
+            traits:
+              type: object
+              additionalProperties: true
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+        identifiers:
+          type: array
+          items:
+            type: object
+            required: [type, value, verified, verified_at, created_at]
+            properties:
+              type:
+                type: string
+                example: email
+              value:
+                type: string
+              verified:
+                type: boolean
+              verified_at:
+                type: [string, 'null']
+                format: date-time
+              created_at:
+                type: string
+                format: date-time
+        credentials:
+          type: array
+          items:
+            type: object
+            required: [id, type, name, transports, created_at, last_used_at]
+            properties:
+              id:
+                type: string
+              type:
+                type: string
+                example: passkey
+                description: '`passkey`, `security_key`, `totp` or `recovery_codes`. Other values can occur in a subsequent release.'
+              name:
+                type: [string, 'null']
+              transports:
+                type: array
+                items:
+                  type: string
+              created_at:
+                type: string
+                format: date-time
+              last_used_at:
+                type: [string, 'null']
+                format: date-time
+        sessions:
+          type: array
+          description: All sessions of the identity, also the revoked and the expired sessions that the database keeps.
+          items:
+            type: object
+            required: [id, created_at, authenticated_at, expires_at, revoked_at, revoke_cause, amr, acr, methods, device]
+            properties:
+              id:
+                type: string
+              created_at:
+                type: string
+                format: date-time
+              authenticated_at:
+                type: string
+                format: date-time
+              expires_at:
+                type: string
+                format: date-time
+              revoked_at:
+                type: [string, 'null']
+                format: date-time
+              revoke_cause:
+                type: [string, 'null']
+              amr:
+                type: array
+                items:
+                  type: string
+              acr:
+                type: string
+              methods:
+                type: array
+                items:
+                  type: string
+              device:
+                type: object
+                required: [user_agent, ip_address]
+                properties:
+                  user_agent:
+                    type: [string, 'null']
+                  ip_address:
+                    type: [string, 'null']
+        consents:
+          type: array
+          description: The consent records of the identity, also the revoked records.
+          items:
+            type: object
+            required: [client_id, client_name, purpose, policy_version, scopes, granted_at, updated_at, revoked_at]
+            properties:
+              client_id:
+                type: string
+              client_name:
+                type: string
+              purpose:
+                type: string
+              policy_version:
+                type: string
+              scopes:
+                type: array
+                items:
+                  type: string
+              granted_at:
+                type: string
+                format: date-time
+              updated_at:
+                type: string
+                format: date-time
+              revoked_at:
+                type: [string, 'null']
+                format: date-time
+        audit_events:
+          type: array
+          description: |
+            The audit events with the identity as the actor or the target, and the events of
+            its sessions and credentials, the oldest first.
+          items:
+            type: object
+            required: [id, time, action, actor, target, cause_codes, details, ip_address]
+            properties:
+              id:
+                type: string
+              time:
+                type: string
+                format: date-time
+              action:
+                type: string
+                example: session.created
+              actor:
+                type: object
+                required: [type, id]
+                properties:
+                  type:
+                    type: string
+                    example: identity
+                  id:
+                    type: [string, 'null']
+              target:
+                type: object
+                required: [type, id]
+                properties:
+                  type:
+                    type: string
+                    example: identity
+                  id:
+                    type: [string, 'null']
+              cause_codes:
+                type: array
+                items:
+                  type: string
+              details:
+                type: object
+                additionalProperties: true
+              ip_address:
+                type: [string, 'null']
     Session:
       type: object
       required: [id, identity, authenticated_at, expires_at, amr, acr]

@@ -302,13 +302,20 @@ func Update(ctx context.Context, q *store.Q, ident *store.Identity, expectedVers
 	})
 }
 
-// Delete removes an identity and writes its audit event and its
-// oathid.identity.deleted event. Call it in a transaction.
+// Delete removes an identity and its personal data (store.EraseIdentity), and
+// writes its audit event and its oathid.identity.deleted event. The audit event
+// holds only the identity ID. Call it in a transaction.
 func Delete(ctx context.Context, q *store.Q, tenantID, identityID string) error {
+	return DeleteInFlow(ctx, q, tenantID, identityID, "")
+}
+
+// DeleteInFlow is Delete for an account deletion in the flow flowID. The flow stays,
+// and the caller removes the personal data from it.
+func DeleteInFlow(ctx context.Context, q *store.Q, tenantID, identityID, flowID string) error {
 	if _, err := q.RevokeIdentitySessions(ctx, tenantID, identityID, "identity_deleted", time.Now().UTC()); err != nil {
 		return err
 	}
-	if err := q.DeleteIdentity(ctx, tenantID, identityID); err != nil {
+	if err := q.EraseIdentity(ctx, tenantID, identityID, flowID); err != nil {
 		return err
 	}
 	if err := audit.Write(ctx, q, tenantID, audit.Entry{Action: "identity.deleted", TargetType: "identity", TargetID: identityID}); err != nil {

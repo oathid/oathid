@@ -30,3 +30,4 @@ Each problem (RFC 9457) of OathID has a stable `code`. Each code has a page here
 | [`service_unavailable`](service_unavailable.md) | 503 | The service is not available at this time. |
 | [`consent_not_supported`](consent_not_supported.md) | 403 | Only a first-party client can get an authorization code, because release 0.1 has no consent screen. |
 | [`email_code_locked`](email_code_locked.md) | 429 | Too many incorrect codes for this email address. Sign in with a passkey, or try again after some time. |
+| [`reauthentication_required`](reauthentication_required.md) | 403 | The session must have a more recent sign-in for this operation. |

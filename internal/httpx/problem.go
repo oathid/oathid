@@ -37,6 +37,9 @@ type Problem struct {
 	Code    string       `json:"code"`
 	TraceID string       `json:"trace_id,omitempty"`
 	Errors  []FieldError `json:"errors,omitempty"`
+	// MaxAge is set only for the code reauthentication_required: the maximum age of
+	// the last authentication of the session, in seconds.
+	MaxAge *int `json:"max_age,omitempty"`
 }
 
 // Code is a stable error code. Each code has a doc page in docs/errors.
@@ -74,6 +77,9 @@ var (
 	ErrUnavailable          = Code{"service_unavailable", 503, "The service is not available at this time."}
 	ErrConsentNotSupported  = Code{"consent_not_supported", 403, "Only a first-party client can get an authorization code, because release 0.1 has no consent screen."}
 	ErrEmailCodeLocked      = Code{"email_code_locked", 429, "Too many incorrect codes for this email address. Sign in with a passkey, or try again after some time."}
+	// ErrReauthenticationRequired tells that the last authentication of the session
+	// is older than the maximum age of the tenant (record 0024).
+	ErrReauthenticationRequired = Code{"reauthentication_required", 403, "The session must have a more recent sign-in for this operation."}
 )
 
 // AllCodes is the list of all error codes. A test makes sure that each code has a doc page.
@@ -83,7 +89,7 @@ var AllCodes = []Code{
 	ErrNotFound, ErrMethodNotAllowed, ErrStepMismatch, ErrFlowNotActive, ErrIdentifierTaken,
 	ErrConflict, ErrFlowExpired, ErrPreconditionFailed, ErrUnsupportedMediaType,
 	ErrIdempotencyKeyReused, ErrPreconditionRequired, ErrRateLimited, ErrInternal, ErrUnavailable,
-	ErrConsentNotSupported, ErrEmailCodeLocked,
+	ErrConsentNotSupported, ErrEmailCodeLocked, ErrReauthenticationRequired,
 }
 
 // Error is an error with a stable code. Handlers return it, and Render writes it.
@@ -92,6 +98,9 @@ type Error struct {
 	Detail     string
 	Fields     []FieldError
 	RetryAfter int
+	// MaxAge is the member max_age of the problem reauthentication_required, in
+	// seconds. Zero leaves out the member.
+	MaxAge int
 }
 
 func (e *Error) Error() string {
@@ -130,6 +139,10 @@ func WriteProblem(w http.ResponseWriter, r *http.Request, err error) {
 		Code:    e.Code.Name,
 		TraceID: TraceID(r.Context()),
 		Errors:  e.Fields,
+	}
+	if e.MaxAge > 0 {
+		v := e.MaxAge
+		p.MaxAge = &v
 	}
 	if e.RetryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(e.RetryAfter))

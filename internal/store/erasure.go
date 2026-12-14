@@ -1,0 +1,93 @@
+package store
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// EraseIdentity removes an identity and each row that holds its personal data
+// (issue #23). The foreign keys with ON DELETE CASCADE remove the identifiers, the
+// credentials, the sessions and the consents. EraseIdentity removes these rows:
+//
+//   - the refresh tokens, the authorization requests and the flows
+//   - the risk signals of the identity, of its identifiers and of its previous
+//     email addresses (the recipients of the notice of an email change)
+//   - the emails of the identity and the emails to its addresses in the outbox
+//
+// A previous address that is an identifier of a different identity at this time
+// belongs to that identity: its rows stay. The outbox keeps the notices for 7 days, and the
+// risk signals stay for 1 day, thus the notices find each previous address that
+// has risk signals. The stored idempotent responses of the Admin API are encrypted
+// and stay until their cleanup after 24 hours.
+//
+// The audit events stay, because they hold only IDs. EraseIdentity removes the IP
+// addresses from the audit events of the identity. Only the audit events of staff
+// (an API key as the actor) keep their IP addresses. The flow keepFlowID stays, and
+// the caller removes its personal data. Call it in a transaction.
+func (q *Q) EraseIdentity(ctx context.Context, tenantID, identityID, keepFlowID string) error {
+	idents, err := q.ListIdentifiers(ctx, tenantID, identityID)
+	if err != nil {
+		return err
+	}
+	values := make([]string, 0, len(idents))
+	for _, i := range idents {
+		values = append(values, i.Value)
+	}
+	rows, err := q.db.Query(ctx, `SELECT DISTINCT o.payload->>'to' FROM outbox o WHERE o.tenant_id = $1 AND o.kind = 'email'
+		AND o.payload->>'identity_id' = $2 AND o.payload->>'kind' = 'email_changed'
+		AND NOT EXISTS (SELECT 1 FROM identifiers i WHERE i.tenant_id = o.tenant_id AND i.type = 'email'
+			AND i.value = o.payload->>'to' AND i.identity_id <> $2)`, tenantID, identityID)
+	if err != nil {
+		return err
+	}
+	previous, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	addresses := append(append([]string{}, values...), previous...)
+	stmts := []struct {
+		sql  string
+		args []any
+	}{
+		{`DELETE FROM refresh_tokens WHERE tenant_id = $1 AND identity_id = $2`, []any{tenantID, identityID}},
+		{`DELETE FROM auth_requests WHERE tenant_id = $1 AND subject = $2`, []any{tenantID, identityID}},
+		{`DELETE FROM flows WHERE tenant_id = $1 AND id <> $2 AND (data->>'identity_id' = $3 OR data->>'identifier' = ANY($4))`,
+			[]any{tenantID, keepFlowID, identityID, values}},
+		{`DELETE FROM risk_signals WHERE tenant_id = $1 AND (key = $2 OR key = ANY($3) OR value = ANY($3))`,
+			[]any{tenantID, identityID, addresses}},
+		{`DELETE FROM outbox WHERE tenant_id = $1 AND kind = 'email' AND (payload->>'to' = ANY($2) OR payload->>'identity_id' = $3)`,
+			[]any{tenantID, addresses, identityID}},
+		{`UPDATE audit_events SET ip_address = NULL WHERE tenant_id = $1 AND ip_address IS NOT NULL AND actor_type <> 'api_key'
+			AND (actor_id = $2 OR target_id = $2 OR details->>'identity_id' = $2)`, []any{tenantID, identityID}},
+	}
+	for _, s := range stmts {
+		if _, err := q.db.Exec(ctx, s.sql, s.args...); err != nil {
+			return err
+		}
+	}
+	return one(q.db.Exec(ctx, `DELETE FROM identities WHERE tenant_id = $1 AND id = $2`, tenantID, identityID))
+}
+
+// ListIdentityAuditEvents lists the audit events of an identity, the oldest first.
+// These are the events with the identity as the actor or the target, and the events
+// of its sessions and credentials (details.identity_id).
+func (q *Q) ListIdentityAuditEvents(ctx context.Context, tenantID, identityID string) ([]*AuditEvent, error) {
+	rows, err := q.db.Query(ctx, `SELECT tenant_id, id, time, action, actor_type, actor_id, target_type, target_id,
+		cause_codes, details, ip_address, trace_id FROM audit_events WHERE tenant_id = $1
+		AND (actor_id = $2 OR target_id = $2 OR details->>'identity_id' = $2) ORDER BY id COLLATE "C"`, tenantID, identityID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*AuditEvent{}
+	for rows.Next() {
+		var e AuditEvent
+		if err := rows.Scan(&e.TenantID, &e.ID, &e.Time, &e.Action, &e.ActorType, &e.ActorID, &e.TargetType, &e.TargetID,
+			&e.CauseCodes, &e.Details, &e.IPAddress, &e.TraceID); err != nil {
+			return nil, err
+		}
+		out = append(out, &e)
+	}
+	return out, rows.Err()
+}

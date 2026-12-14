@@ -91,6 +91,7 @@ func (a *API) Routes(r chi.Router) {
 			r.With(all).Get("/identities/{identity_id}/credentials", a.listCredentials)
 			r.With(write).Delete("/identities/{identity_id}/credentials/{credential_id}", a.deleteCredential)
 			r.With(all).Get("/identities/{identity_id}/sessions", a.listSessions)
+			r.With(support).Get("/identities/{identity_id}/export", a.exportIdentity)
 			r.With(support).Delete("/identities/{identity_id}/sessions", a.revokeSessions)
 			r.With(support, a.idempotent).Post("/identities/{identity_id}/unlock", a.unlockIdentity)
 			r.With(support).Post("/identities/{identity_id}/reset-mfa", a.resetMFA)
