@@ -7,7 +7,6 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -127,9 +126,14 @@ type flowData struct {
 	PasskeyCreate        *webauthn.SessionData `json:"passkey_create,omitempty"`
 	PasskeyCreateOptions json.RawMessage       `json:"passkey_create_options,omitempty"`
 
-	SessionID  string   `json:"session_id,omitempty"`
-	Methods    []string `json:"methods,omitempty"`
-	Registered bool     `json:"registered,omitempty"`
+	SessionID  string `json:"session_id,omitempty"`
+	Registered bool   `json:"registered,omitempty"`
+
+	// Auth is the authentication state of the flow.
+	Auth authState `json:"auth"`
+	// Methods is a copy of the methods of Auth. A flow of an earlier release has
+	// only this field. Remove it in a release after Preview 2.
+	Methods []string `json:"methods,omitempty"`
 }
 
 func (d *flowData) has(method string) bool {
@@ -219,10 +223,8 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, err)
 		return
 	}
-	switch req.Type {
-	case typeSignIn, typeRegistration, typeVerification:
-	default:
-		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/type", Code: "invalid", Detail: "use sign_in, registration or verification"}))
+	if _, ok := flowKinds[req.Type]; !ok {
+		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/type", Code: "invalid", Detail: "use " + flowKindList()}))
 		return
 	}
 	if req.Mode == "" {
@@ -365,10 +367,8 @@ func (e *Engine) create(w http.ResponseWriter, r *http.Request, t *store.Tenant,
 		flowToken = id.Secret(32)
 		f.FlowTokenHash = id.Hash(flowToken)
 	}
-	if typ == typeSignIn && d.has(methodPasskey) {
-		if err := e.beginLogin(t, d); err != nil {
-			slog.WarnContext(ctx, "passkey options not available", "tenant", t.ID, "err", err)
-		}
+	if k := flowKinds[typ]; k.prepare != nil {
+		k.prepare(ctx, e, t, d)
 	}
 	data, err := json.Marshal(d)
 	if err != nil {
@@ -544,9 +544,9 @@ func failFlow(ctx context.Context, q *store.Q, t *store.Tenant, f *store.Flow, d
 
 // flowEventData returns the data of an oathid.flow.* event.
 func flowEventData(f *store.Flow, d *flowData, failure string) map[string]any {
-	methods := d.Methods
-	if methods == nil {
-		methods = []string{}
+	methods := d.Auth.methods()
+	if len(methods) == 0 && len(d.Methods) > 0 {
+		methods = d.Methods
 	}
 	m := map[string]any{
 		"flow_id": f.ID, "flow_type": f.Type, "mode": f.Mode, "client_id": nilIfEmpty(f.ClientID),

@@ -1,0 +1,215 @@
+package flow
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"math/big"
+	"net/http"
+	"time"
+
+	"github.com/oathid/oathid/internal/events"
+	"github.com/oathid/oathid/internal/i18n"
+	"github.com/oathid/oathid/internal/id"
+	"github.com/oathid/oathid/internal/identity"
+	"github.com/oathid/oathid/internal/store"
+)
+
+func init() {
+	registerStep(stepCode, stepDef{handle: handleCode, build: buildCode})
+}
+
+// handleCode processes a submit at the code step: a code, or the resend action.
+func handleCode(o *op, values map[string]json.RawMessage) error {
+	if action, found := values["action"]; found {
+		var a string
+		if err := json.Unmarshal(action, &a); err != nil || (a != "resend" && a != "submit") {
+			return invalidValue("action")
+		}
+		if a == "resend" {
+			return o.resend()
+		}
+	}
+	code, ok := str(values, "code")
+	if !ok {
+		return invalidValue("code")
+	}
+	return o.code(code)
+}
+
+// buildCode adds the nodes of the code step.
+func buildCode(f *store.Flow, d *flowData, s *step) {
+	s.Nodes = append(s.Nodes,
+		node{Type: "text", Name: "code_sent", Text: &message{
+			Key: "info.code_sent", Text: "We sent a code to {address}.", Type: "info",
+			Context: map[string]any{"address": identity.MaskEmail(d.Identifier)},
+		}},
+		inputNode("code", "code", true, label{"field.code", "Code"}, map[string]string{
+			"autocomplete": "one-time-code", "inputmode": "numeric", "maxlength": "6", "pattern": "[0-9]{6}",
+		}),
+		buttonNode("action", "submit", label{"button.continue", "Continue"}),
+		buttonNode("action", "resend", label{"button.resend", "Send a new code"}),
+	)
+}
+
+// The limits of the code step.
+const (
+	maxCodeAttempts = 5
+	maxResends      = 3
+	resendInterval  = 30 * time.Second
+	blockRetryAfter = 60
+)
+
+// sixDigits returns a random 6-digit code.
+func sixDigits() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", n.Int64()), nil
+}
+
+// issueCode makes a new code and keeps its hash. If send is true, it writes the
+// email to the outbox, in the locale of the flow.
+func (o *op) issueCode(send bool) error {
+	code, err := sixDigits()
+	if err != nil {
+		return err
+	}
+	ttl := o.t.Settings.CodeTTL()
+	exp := o.now.Add(ttl)
+	sent := o.now
+	o.d.CodeHash = id.Hash(o.f.ID + ":" + code)
+	o.d.CodeExpires, o.d.CodeSentAt = &exp, &sent
+	if !send {
+		return nil
+	}
+	from := o.t.Settings.EmailFrom
+	if from == "" {
+		from = "OathID <no-reply@localhost>"
+	}
+	msg, err := i18n.Render(i18n.ChannelEmail, i18n.KindCode, o.d.Locale, i18n.CodeData{
+		Code: code, Minutes: int(math.Ceil(ttl.Minutes())),
+	})
+	if err != nil {
+		return err
+	}
+	return events.SendEmail(o.ctx, o.q, o.t.ID, events.Email{
+		From: from, To: o.d.Identifier, Subject: msg.Subject, Text: msg.Text, Code: code,
+	})
+}
+
+// resend makes a new code, at most maxResends times and after resendInterval.
+func (o *op) resend() error {
+	if o.d.Resends >= maxResends || (o.d.CodeSentAt != nil && o.now.Sub(*o.d.CodeSentAt) < resendInterval) {
+		o.status = http.StatusBadRequest
+		o.fb.step = append(o.fb.step, msgResendLimit)
+		return nil
+	}
+	o.d.Resends++
+	o.dirty = true
+	return o.issueCode(!o.d.NoCode)
+}
+
+// validCode tells if v has the syntax of a code.
+func validCode(v string) bool {
+	if len(v) != 6 {
+		return false
+	}
+	for _, c := range v {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// code processes the code step.
+func (o *op) code(v string) error {
+	if o.d.CodeExpires == nil || o.now.After(*o.d.CodeExpires) {
+		o.status = http.StatusBadRequest
+		o.fb.node("code", msgCodeExpired)
+		return nil
+	}
+	until, err := o.e.d.Risk.IdentifierLocked(o.ctx, o.q, o.t, o.d.Identifier)
+	if err != nil {
+		return err
+	}
+	if o.d.IdentityID != "" {
+		ident, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if ident != nil && ident.Locked(o.now) && (until == nil || ident.LockedUntil.After(*until)) {
+			until = ident.LockedUntil
+		}
+	}
+	if until != nil {
+		if err := o.e.d.Risk.Locked(o.ctx, o.q, o.t, o.riskInput()); err != nil {
+			return err
+		}
+		o.problem = o.codeLocked(until)
+		return nil
+	}
+	ok := !o.d.NoCode && len(o.d.CodeHash) > 0 && validCode(v) &&
+		subtle.ConstantTimeCompare(id.Hash(o.f.ID+":"+v), o.d.CodeHash) == 1
+	if !ok {
+		o.d.Attempts++
+		o.dirty = true
+		// The code failures count for each identifier, known or unknown.
+		until, err := o.e.d.Risk.CodeFailure(o.ctx, o.q, o.t, o.riskInput())
+		if err != nil {
+			return err
+		}
+		if until != nil {
+			o.problem = o.codeLocked(until)
+			return nil
+		}
+		o.status = http.StatusBadRequest
+		if o.d.Attempts >= maxCodeAttempts {
+			return failFlow(o.ctx, o.q, o.t, o.f, o.d, "too_many_attempts")
+		}
+		o.fb.node("code", msgCodeInvalid)
+		return nil
+	}
+
+	// The code is correct.
+	switch {
+	case o.d.IdentityID != "":
+		ident, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && ident.State != "active") {
+			o.status = http.StatusBadRequest
+			o.fb.node("code", msgCodeInvalid)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := o.q.SetIdentifierVerified(o.ctx, o.t.ID, "email", o.d.Identifier, o.now); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		o.consumeCode()
+		o.addFactor(methodEmailCode, []string{"otp"}, false)
+		if o.f.Type == typeVerification {
+			return o.complete()
+		}
+		if err := o.authenticate(ident.ID); err != nil {
+			return err
+		}
+		return o.complete()
+	case o.d.Registration:
+		return o.register()
+	default:
+		o.status = http.StatusBadRequest
+		o.fb.node("code", msgCodeInvalid)
+		return nil
+	}
+}
+
+func (o *op) consumeCode() {
+	o.d.CodeHash, o.d.CodeExpires = nil, nil
+	o.dirty = true
+}
