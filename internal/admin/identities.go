@@ -307,31 +307,51 @@ func (a *API) deleteCredential(w http.ResponseWriter, r *http.Request) {
 	iid := chi.URLParam(r, "identity_id")
 	cid := chi.URLParam(r, "credential_id")
 	err := a.d.Store.Tx(ctx, func(q *store.Q) error {
+		if _, err := q.GetIdentityForUpdate(ctx, tid, iid); err != nil {
+			return err
+		}
 		cs, err := q.ListCredentials(ctx, tid, iid)
 		if err != nil {
 			return err
 		}
 		var cred *store.Credential
+		secondFactors := 0
 		for _, c := range cs {
 			if c.ID == cid {
 				cred = c
+			} else if c.Type == store.CredentialTOTP || c.Type == store.CredentialSecurityKey {
+				secondFactors++
 			}
 		}
 		if cred == nil {
 			return store.ErrNotFound
 		}
-		if err := q.DeleteCredential(ctx, tid, iid, cid); err != nil {
-			return err
-		}
-		if err := audit.Write(ctx, q, tid, audit.Entry{Action: "credential.removed", TargetType: "credential", TargetID: cid,
-			Details: map[string]any{"identity_id": iid, "credential_type": cred.Type}}); err != nil {
-			return err
+		remove := []*store.Credential{cred}
+		// Without a second factor, MFA is off: the recovery codes go too.
+		if secondFactors == 0 && (cred.Type == store.CredentialTOTP || cred.Type == store.CredentialSecurityKey) {
+			for _, c := range cs {
+				if c.Type == store.CredentialRecoveryCodes {
+					remove = append(remove, c)
+				}
+			}
 		}
 		actor := audit.ActorFrom(ctx)
-		return events.Emit(ctx, q, tid, events.CredentialRemoved, iid, map[string]any{
-			"identity_id": iid, "credential_id": cid, "credential_type": cred.Type,
-			"actor": map[string]any{"type": actor.Type, "id": strPtr(actor.ID)},
-		})
+		for _, c := range remove {
+			if err := q.DeleteCredential(ctx, tid, iid, c.ID); err != nil {
+				return err
+			}
+			if err := audit.Write(ctx, q, tid, audit.Entry{Action: "credential.removed", TargetType: "credential", TargetID: c.ID,
+				Details: map[string]any{"identity_id": iid, "credential_type": c.Type}}); err != nil {
+				return err
+			}
+			if err := events.Emit(ctx, q, tid, events.CredentialRemoved, iid, map[string]any{
+				"identity_id": iid, "credential_id": c.ID, "credential_type": c.Type,
+				"actor": map[string]any{"type": actor.Type, "id": strPtr(actor.ID)},
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		fail(w, r, err)
@@ -445,4 +465,53 @@ func (a *API) unlockIdentity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeTagged(w, http.StatusOK, ident.Version, identityView(ident))
+}
+
+// resetMFA removes the second factors of an identity: the authenticator apps (TOTP),
+// the security keys and the recovery codes. The passkeys stay, because they are
+// first factors. It writes the audit event identity.mfa_reset and the event
+// oathid.credential.removed for each credential.
+func (a *API) resetMFA(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tid := tenantFrom(ctx).ID
+	iid := chi.URLParam(r, "identity_id")
+	err := a.d.Store.Tx(ctx, func(q *store.Q) error {
+		if _, err := q.GetIdentityForUpdate(ctx, tid, iid); err != nil {
+			return err
+		}
+		cs, err := q.ListCredentials(ctx, tid, iid)
+		if err != nil {
+			return err
+		}
+		actor := audit.ActorFrom(ctx)
+		removed := []string{}
+		for _, c := range cs {
+			switch c.Type {
+			case store.CredentialTOTP, store.CredentialSecurityKey, store.CredentialRecoveryCodes:
+			default:
+				continue
+			}
+			if err := q.DeleteCredential(ctx, tid, iid, c.ID); err != nil {
+				return err
+			}
+			removed = append(removed, c.ID)
+			if err := events.Emit(ctx, q, tid, events.CredentialRemoved, iid, map[string]any{
+				"identity_id": iid, "credential_id": c.ID, "credential_type": c.Type,
+				"actor": map[string]any{"type": actor.Type, "id": strPtr(actor.ID)},
+			}); err != nil {
+				return err
+			}
+		}
+		return audit.Write(ctx, q, tid, audit.Entry{Action: "identity.mfa_reset", TargetType: "identity", TargetID: iid,
+			Details: map[string]any{"credential_ids": removed}})
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		fail(w, r, httpx.E(httpx.ErrNotFound, "the identity does not exist"))
+		return
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

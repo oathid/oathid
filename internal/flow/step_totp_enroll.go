@@ -128,6 +128,5 @@ func handleTOTPEnroll(o *op, values map[string]json.RawMessage) error {
 		return err
 	}
 	o.d.TOTPEnroll = nil
-	m := msgCredentialAdded
-	return o.toSettings(&m)
+	return o.secondFactorAdded(store.CredentialTOTP)
 }

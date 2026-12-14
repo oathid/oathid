@@ -68,23 +68,34 @@ dockers_v2:
 # Cosign (Apache-2.0) signs with a key only. Keyless signatures are not used
 # (record 0012): the public transparency log would show the names of the
 # private repository. --tlog-upload=false keeps the signatures out of that
-# log, and permits offline verification:
+# log. Thus a site can examine them offline with the public key
+# deploy/cosign.pub (the release asset cosign.pub):
 #   cosign verify-blob --key cosign.pub --insecure-ignore-tlog=true \
 #     --signature checksums.txt.sig checksums.txt
-# The release workflow skips signing (--skip=sign) when the key is not set.
+# Each signature (<file>.sig) is attached to the release. A key signature
+# has no certificate. The release workflow skips signing (--skip=sign) when
+# the key is not set. After this run, it examines all signatures
+# (scripts/release/verify-signatures.sh).
 signs:
   - id: checksums
     cmd: cosign
     artifacts: checksum
     signature: "${artifact}.sig"
-    args:
+    args: &cosign-sign-blob
       - sign-blob
       - --key=env://COSIGN_PRIVATE_KEY
       - --tlog-upload=false
       - --output-signature=${signature}
       - ${artifact}
       - --yes
+  - id: archives
+    cmd: cosign
+    artifacts: archive
+    signature: "${artifact}.sig"
+    args: *cosign-sign-blob
 
+# The signature of the image is for its digest (the multi-arch index). Each
+# tag of the same digest has the same signature.
 docker_signs:
   - id: images
     cmd: cosign
@@ -132,6 +143,16 @@ release:
   # The workflow marks each 0.x release as a prerelease (record 0018).
   prerelease: auto
   name_template: "OathID {{ .Version }}"
+  # The release workflow sets OATHID_RELEASE_SIGNED to "true" when it signs.
   footer: |
     The image is `ghcr.io/oathid/oathid:{{ .Version }}`. The SBOM files and
     `checksums.txt` are attached to this release.
+    {{- if eq (envOrDefault "OATHID_RELEASE_SIGNED" "false") "true" }}
+
+    Cosign signed the image, each archive and `checksums.txt`. The `.sig` files
+    are attached to this release. To get the public key and examine the
+    signatures offline, read `docs/how-to/verify-signatures.md`.
+    {{- else }}
+
+    This release has no cosign signatures.
+    {{- end }}
