@@ -1,5 +1,9 @@
 # Release of oathid/oathid (records 0012, 0018 and 0022). CI calls this
-# workflow after all jobs pass on a push to main. The workflow:
+# workflow after all jobs pass on a push to main. A maintainer can also start
+# it with workflow_dispatch. Then the step "Dispatch guard" lets the release
+# run only on main, and only if the CI run (event push) of the commit passed.
+# The job uses the environment "release": only the branch main can use it,
+# and it holds the deploy key and the cosign secrets. The workflow:
 #   1. Gives the next version from the Conventional Commits since the last tag
 #      (scripts/release/next-version.sh). No releasable commit: no release.
 #   2. Moves the unreleased entries of CHANGELOG.md to the new version, commits
@@ -38,6 +42,8 @@ on:
 permissions:
   contents: write
   packages: write
+  # The dispatch guard reads the CI runs of the commit.
+  actions: read
 
 concurrency:
   group: release
@@ -47,11 +53,56 @@ jobs:
   release:
     name: Tag, build and publish
     runs-on: ubuntu-24.04
+    # Only the branch main can use this environment. It holds the secrets
+    # RELEASE_DEPLOY_KEY, COSIGN_PRIVATE_KEY and COSIGN_PASSWORD. A name that
+    # the environment does not have comes from the repository secrets.
+    environment: release
     env:
       HAS_COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY != '' }}
       HAS_COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD != '' }}
       HAS_RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY != '' }}
     steps:
+      # A release by workflow_dispatch runs only on main, and only for a commit
+      # with a CI run (workflow ci.yml, event push) that passed. The step keys
+      # on the event. At this time, a dispatch of ci.yml does not start its
+      # release job. If a change lets it start, this step applies there too.
+      # A run that CI calls after a push to main has the event push: the step
+      # does not run. To try a failed release job again, re-run the failed job
+      # of the CI run. For a dispatch, the CI run must pass first.
+      - name: Dispatch guard
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::A release by workflow_dispatch runs only on refs/heads/main, not on $GITHUB_REF."
+            exit 1
+          fi
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push&per_page=100" > "$RUNNER_TEMP/ci-runs.json"; then
+            echo "::error::gh cannot read the CI runs of $GITHUB_SHA."
+            exit 1
+          fi
+          # The newest CI run of this commit. The filter also examines the
+          # commit and the event, not only the query of the API.
+          run=$(jq -c --arg sha "$GITHUB_SHA" '[.workflow_runs[]
+            | select(.head_sha == $sha and .event == "push" and .path == ".github/workflows/ci.yml")]
+            | sort_by(.created_at) | last // empty' "$RUNNER_TEMP/ci-runs.json")
+          if [ -z "$run" ]; then
+            echo "::error::$GITHUB_SHA has no CI run with the event push. A release by workflow_dispatch must have a CI run that passed."
+            exit 1
+          fi
+          status=$(jq -r .status <<< "$run")
+          conclusion=$(jq -r .conclusion <<< "$run")
+          url=$(jq -r .html_url <<< "$run")
+          if [ "$status" != completed ]; then
+            echo "::error::The CI run of $GITHUB_SHA is not complete (status: $status). Start the release after it passes: $url"
+            exit 1
+          fi
+          if [ "$conclusion" != success ]; then
+            echo "::error::The CI run of $GITHUB_SHA has the conclusion $conclusion, not success. No release: $url"
+            exit 1
+          fi
+          echo "The CI run of $GITHUB_SHA passed: $url"
       # The checkout uses HTTPS and keeps no credentials. Only the push step
       # loads the deploy key RELEASE_DEPLOY_KEY. It removes the key file
       # directly after the push.
@@ -217,8 +268,9 @@ jobs:
       # configuration of the workspace, the user or the system. They run
       # without templates and hooks, and with a minimal environment (env -i,
       # /usr/bin/git, /usr/bin/ssh). The step removes the key file directly
-      # after the push. This does not protect the key from a change of this
-      # workflow on main: only an environment with protection rules does.
+      # after the push. The environment "release" limits the key to the branch
+      # main. A change of this workflow on main can read the key, thus each
+      # change of .github/workflows/ must have a review.
       # One atomic push over SSH: if main moved, nothing is pushed. After an
       # error of git push, the step reads origin again:
       #   - origin has the tag of this run, and main contains its commit:

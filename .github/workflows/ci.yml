@@ -217,5 +217,8 @@ jobs:
     permissions:
       contents: write
       packages: write
+      # release.yml reads CI runs in its dispatch guard. A called workflow
+      # cannot get more permissions than this job.
+      actions: read
     uses: ./.github/workflows/release.yml
     secrets: inherit
