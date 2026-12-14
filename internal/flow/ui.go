@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/oathid/oathid/internal/i18n"
-	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/store"
 )
 
@@ -103,50 +102,8 @@ func buildStep(f *store.Flow, d *flowData) *step {
 		return nil
 	}
 	s := &step{Name: *f.Step}
-	switch *f.Step {
-	case stepIdentifier:
-		ac := "email"
-		if f.Type == typeSignIn {
-			ac = "username webauthn"
-		}
-		s.Nodes = append(s.Nodes, inputNode("identifier", "email", true,
-			label{"field.identifier", "Email address"}, map[string]string{"autocomplete": ac}))
-		if f.Type == typeRegistration {
-			s.Nodes = append(s.Nodes, inputNode("name", "text", false,
-				label{"field.name", "Name"}, map[string]string{"autocomplete": "name"}))
-		}
-		if f.Type == typeSignIn && d.has(methodPasskey) && len(d.PasskeyGetOptions) > 0 {
-			s.Nodes = append(s.Nodes, node{
-				Type: "passkey", Name: "passkey", Ceremony: "get", Mediation: "conditional",
-				Options: d.PasskeyGetOptions, Label: &label{"button.passkey", "Sign in with a passkey"},
-			})
-		}
-		if d.has(methodEmailCode) {
-			s.Nodes = append(s.Nodes, buttonNode("method", methodEmailCode, label{"button.email_code", "Email me a code"}))
-		}
-	case stepCode:
-		s.Nodes = append(s.Nodes,
-			node{Type: "text", Name: "code_sent", Text: &message{
-				Key: "info.code_sent", Text: "We sent a code to {address}.", Type: "info",
-				Context: map[string]any{"address": identity.MaskEmail(d.Identifier)},
-			}},
-			inputNode("code", "code", true, label{"field.code", "Code"}, map[string]string{
-				"autocomplete": "one-time-code", "inputmode": "numeric", "maxlength": "6", "pattern": "[0-9]{6}",
-			}),
-			buttonNode("action", "submit", label{"button.continue", "Continue"}),
-			buttonNode("action", "resend", label{"button.resend", "Send a new code"}),
-		)
-	case stepPasskeyEnroll:
-		s.Nodes = append(s.Nodes, node{Type: "text", Name: "passkey_offer", Text: &message{
-			Key: "info.passkey_offer", Text: "Add a passkey to sign in faster next time.", Type: "info",
-		}})
-		if len(d.PasskeyCreateOptions) > 0 {
-			s.Nodes = append(s.Nodes, node{
-				Type: "passkey", Name: "passkey", Ceremony: "create", Mediation: "optional",
-				Options: d.PasskeyCreateOptions, Label: &label{"button.passkey_create", "Add a passkey"},
-			})
-		}
-		s.Nodes = append(s.Nodes, buttonNode("action", "skip", label{"button.skip", "Not now"}))
+	if def, ok := steps[*f.Step]; ok {
+		def.build(f, d, s)
 	}
 	return s
 }

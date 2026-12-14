@@ -1,0 +1,240 @@
+package flow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"net/http"
+	"time"
+
+	"github.com/oathid/oathid/internal/audit"
+	"github.com/oathid/oathid/internal/httpx"
+	"github.com/oathid/oathid/internal/identity"
+	"github.com/oathid/oathid/internal/risk"
+	"github.com/oathid/oathid/internal/session"
+	"github.com/oathid/oathid/internal/store"
+	"github.com/oathid/oathid/internal/tenant"
+)
+
+// submitRequest is the body of a submit.
+type submitRequest struct {
+	Step   string                     `json:"step"`
+	Values map[string]json.RawMessage `json:"values"`
+}
+
+// str returns the value as a string. ok is false if the value is not a JSON string.
+func str(values map[string]json.RawMessage, key string) (string, bool) {
+	raw, found := values[key]
+	if !found {
+		return "", false
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", false
+	}
+	return s, true
+}
+
+// op is one submit in its transaction.
+type op struct {
+	e   *Engine
+	r   *http.Request
+	ctx context.Context
+	q   *store.Q
+	t   *store.Tenant
+	f   *store.Flow
+	d   *flowData
+	now time.Time
+	ip  string
+
+	// The outputs.
+	status  int
+	fb      feedback
+	problem *httpx.Error
+	dirty   bool
+	sess    *store.Session
+	token   string
+	after   []func()
+}
+
+func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	t := tenant.FromContext(ctx)
+	if t == nil {
+		httpx.NotFound(w, r)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxFlowBody)
+	var req submitRequest
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	f, err := e.load(r, t, true)
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	recordStep(ctx, f.Type, req.Step)
+	if req.Step == "" {
+		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/step", Code: "required"}))
+		return
+	}
+	if req.Values == nil {
+		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/values", Code: "required"}))
+		return
+	}
+	if err := precheck(f, req.Step, time.Now()); err != nil {
+		if errors.Is(err, errExpired) {
+			if err := e.expire(ctx, t, f.ID); err != nil {
+				httpx.WriteProblem(w, r, err)
+				return
+			}
+			err = httpx.E(httpx.ErrFlowExpired, "")
+		}
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	d, err := decodeData(f)
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+
+	// The risk engine evaluates the submit before the engine reads the values.
+	ident := d.Identifier
+	if raw, ok := str(req.Values, "identifier"); ok && *f.Step == stepIdentifier {
+		if v, err := identity.NormalizeEmail(raw); err == nil {
+			ident = v
+		}
+	}
+	ip := httpx.ClientIP(r)
+	// The audit events of the submit get the address of the client.
+	ctx = audit.WithActor(ctx, audit.Actor{Type: audit.ActorAnonymous, IP: ip})
+	dec, err := e.d.Risk.Evaluate(ctx, t, risk.Input{
+		Operation: risk.OpFlowSubmit, IP: ip, Identifier: ident, IdentityID: d.IdentityID, FlowID: f.ID,
+	})
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	switch dec.Action {
+	case risk.Block:
+		httpx.WriteProblem(w, r, &httpx.Error{Code: httpx.ErrRateLimited, RetryAfter: blockRetryAfter})
+		return
+	case risk.Delay:
+		if dec.Delay > 0 {
+			timer := time.NewTimer(dec.Delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+	}
+
+	var o *op
+	err = e.d.Store.Tx(ctx, func(q *store.Q) error {
+		f, err := q.GetFlowForUpdate(ctx, t.ID, f.ID)
+		if err != nil {
+			return err
+		}
+		if err := checkBinding(r, t, f, true); err != nil {
+			return err
+		}
+		if err := precheck(f, req.Step, time.Now()); err != nil {
+			if errors.Is(err, errExpired) {
+				return httpx.E(httpx.ErrFlowExpired, "")
+			}
+			return err
+		}
+		d, err := decodeData(f)
+		if err != nil {
+			return err
+		}
+		o = &op{e: e, r: r, ctx: ctx, q: q, t: t, f: f, d: d, now: time.Now().UTC(), ip: ip, status: http.StatusOK}
+		if err := o.run(req.Values); err != nil {
+			return err
+		}
+		if !o.dirty {
+			return nil
+		}
+		data, err := json.Marshal(o.d)
+		if err != nil {
+			return err
+		}
+		o.f.Data = data
+		return q.UpdateFlow(ctx, o.f)
+	})
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	for _, fn := range o.after {
+		fn()
+	}
+	if o.token != "" && o.sess != nil {
+		session.SetCookie(w, t, o.token, o.sess.ExpiresAt)
+	}
+	if o.problem != nil {
+		httpx.WriteProblem(w, r, o.problem)
+		return
+	}
+	httpx.WriteJSON(w, o.status, render(o.f, o.d, &o.fb))
+}
+
+// errExpired tells that the flow expired.
+var errExpired = errors.New("flow: expired")
+
+// precheck does a check of the state, the expiry and the step of the flow.
+func precheck(f *store.Flow, stepName string, now time.Time) error {
+	if now.After(f.ExpiresAt) {
+		return errExpired
+	}
+	if f.State != stateActive || f.Step == nil {
+		return httpx.E(httpx.ErrFlowNotActive, "")
+	}
+	if stepName != *f.Step {
+		return httpx.E(httpx.ErrStepMismatch, "the current step is %s", *f.Step)
+	}
+	return nil
+}
+
+func invalidValue(name string) error {
+	return httpx.Invalid(httpx.FieldError{Pointer: "/values/" + name, Code: "invalid"})
+}
+
+// run processes the values of the current step with the handler of the step.
+func (o *op) run(values map[string]json.RawMessage) error {
+	def, ok := steps[*o.f.Step]
+	if !ok {
+		return httpx.E(httpx.ErrFlowNotActive, "")
+	}
+	return def.handle(o, values)
+}
+
+// rateLimited returns the problem for a locked identity.
+func (o *op) rateLimited(until *time.Time) *httpx.Error {
+	retry := blockRetryAfter
+	if until != nil {
+		if s := int(math.Ceil(until.Sub(o.now).Seconds())); s > 0 {
+			retry = s
+		}
+	}
+	return &httpx.Error{Code: httpx.ErrRateLimited, RetryAfter: retry}
+}
+
+// codeLocked is the problem for an identifier with a lock after code guesses. The
+// lock applies only to email codes: a passkey sign-in stays possible, and the problem
+// code tells the UI to offer it.
+func (o *op) codeLocked(until *time.Time) *httpx.Error {
+	e := o.rateLimited(until)
+	e.Code = httpx.ErrEmailCodeLocked
+	return e
+}
+
+func (o *op) riskInput() risk.Input {
+	return risk.Input{Operation: risk.OpFlowSubmit, IP: o.ip, Identifier: o.d.Identifier, IdentityID: o.d.IdentityID, FlowID: o.f.ID}
+}

@@ -1,0 +1,57 @@
+package flow
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/oathid/oathid/internal/store"
+)
+
+// stepDef is one step of the state machine: the handler of a submit and the builder
+// of the UI nodes. Each step has its own file, and the file registers the step in
+// its init function.
+type stepDef struct {
+	// handle processes the values of a submit at the step. It runs in the
+	// transaction of the submit.
+	handle func(o *op, values map[string]json.RawMessage) error
+	// build adds the UI nodes of the step to s.
+	build func(f *store.Flow, d *flowData, s *step)
+}
+
+// steps holds the steps by name.
+var steps = map[string]stepDef{}
+
+// registerStep adds a step to the state machine. It panics if the name is already
+// registered, because that is a programming error.
+func registerStep(name string, def stepDef) {
+	if _, dup := steps[name]; dup {
+		panic(fmt.Sprintf("flow: step %q is registered two times", name))
+	}
+	if def.handle == nil || def.build == nil {
+		panic(fmt.Sprintf("flow: step %q has no handler or no builder", name))
+	}
+	steps[name] = def
+}
+
+// flowKind is one flow type. Each flow type has its own file, and the file
+// registers the type in its init function.
+type flowKind struct {
+	// prepare changes the data of a new flow before the engine stores it, for
+	// example to add the passkey options. It is optional.
+	prepare func(ctx context.Context, e *Engine, t *store.Tenant, d *flowData)
+	// result returns the result of the completed flow. It is optional: the default
+	// is the result of a sign-in (defaultResult).
+	result func(o *op) (any, error)
+}
+
+// flowKinds holds the flow types by name.
+var flowKinds = map[string]flowKind{}
+
+// registerFlowKind adds a flow type. It panics if the name is already registered.
+func registerFlowKind(name string, k flowKind) {
+	if _, dup := flowKinds[name]; dup {
+		panic(fmt.Sprintf("flow: flow type %q is registered two times", name))
+	}
+	flowKinds[name] = k
+}
