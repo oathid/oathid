@@ -251,8 +251,9 @@ paths:
       summary: Sign out from the current session
       description: |
         Revokes the session and all its refresh tokens, and removes the session cookie.
-        In browser mode, send the header `X-OathID-CSRF` with the `csrf_token` of the
-        session. An incorrect value gives `403` with the problem `csrf_invalid`.
+        In browser mode, the header `X-OathID-CSRF` with the `csrf_token` of the session
+        is required. Without it or with an incorrect value, the response is `403` with
+        the problem `csrf_invalid`, and the session stays active.
       security:
         - sessionCookie: []
         - bearerToken: []
@@ -573,10 +574,10 @@ components:
       in: header
       required: false
       description: |
-        Browser mode only (the session cookie). The `csrf_token` of `GET /v1/session`.
-        `DELETE /v1/sessions/{session_id}` refuses a request without it.
-        `DELETE /v1/session` refuses an incorrect value, and at this time it accepts a
-        request without the header.
+        Browser mode only (the session cookie), and then it is required. The
+        `csrf_token` of `GET /v1/session`. Without it or with an incorrect value, the
+        response is `403` with the problem `csrf_invalid`. A request with a bearer token
+        does not send it.
       schema:
         type: string
     CsrfHeader:
