@@ -206,3 +206,33 @@ func TestRunModuleTimeout(t *testing.T) {
 		t.Fatalf("runModule = %+v, %v, stopped %v", m, err, stopped)
 	}
 }
+
+func TestRunModuleStartError(t *testing.T) {
+	// The module finishes before the start request: the start gives 404. That is
+	// not an error of the run.
+	polls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/runner":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"m1"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/runner/m1":
+			http.NotFound(w, r)
+		case r.URL.Path == "/api/info/m1":
+			polls++
+			if polls == 1 {
+				_, _ = w.Write([]byte(`{"status":"CONFIGURED"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"status":"FINISHED","result":"PASSED"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	s := &suite{base: srv.URL + "/", http: srv.Client()}
+	_, m, err := s.runModule(context.Background(), "p", "t", nil, 10*time.Second)
+	if err != nil || m.Status != "FINISHED" || m.Result != "PASSED" {
+		t.Fatalf("runModule = %+v, %v", m, err)
+	}
+}

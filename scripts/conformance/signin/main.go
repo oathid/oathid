@@ -459,12 +459,20 @@ func (h *handler) addChallenge(params url.Values) string {
 	return challenge
 }
 
+// maxForm is the largest form body that the PKCE change reads. oathid has the
+// same limit.
+const maxForm = 64 << 10
+
 // rewriteForm reads a form body, lets change change it, and puts the body back.
-// If change returns false, the body does not change.
+// If change returns false, the body does not change. A body larger than maxForm
+// gives an error: the program does not send a part of a body.
 func rewriteForm(r *http.Request, change func(url.Values) bool) error {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxForm+1))
 	if err != nil {
 		return err
+	}
+	if len(body) > maxForm {
+		return errors.New("the form body is too large")
 	}
 	r.Body.Close()
 	if form, err := url.ParseQuery(string(body)); err == nil && change(form) {

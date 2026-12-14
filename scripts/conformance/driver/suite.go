@@ -164,11 +164,12 @@ func (s *suite) runModule(ctx context.Context, planID, test string, variant map[
 			return id, m, nil
 		case "CONFIGURED":
 			// Most modules start without a request. A module that waits for a
-			// person to do a step before the start gets the start request.
+			// person to do a step before the start gets the start request. The
+			// suite ignores it for a module that started, and the module can
+			// also finish before the request: thus an error here is not fatal.
+			// The next polls give the status, or the timeout stops the module.
 			if !started {
-				if err := s.start(ctx, id); err != nil {
-					return id, m, err
-				}
+				_ = s.start(ctx, id)
 				started = true
 			}
 		}
@@ -179,6 +180,7 @@ func (s *suite) runModule(ctx context.Context, planID, test string, variant map[
 		}
 		select {
 		case <-ctx.Done():
+			_ = s.stop(context.WithoutCancel(ctx), id)
 			return id, m, ctx.Err()
 		case <-time.After(time.Second):
 		}

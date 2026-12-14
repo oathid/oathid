@@ -58,12 +58,17 @@ func run(ctx context.Context, s *suite, p runParams, log io.Writer) ([]module, [
 	var mods []module
 	var errs []error
 	for _, spec := range p.Plans {
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err())
+			break
+		}
 		plan, err := s.createPlan(ctx, spec.Name, spec.Variant, p.Config)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("make the plan %s: %w", spec.Name, err))
 			continue
 		}
 		fmt.Fprintf(log, "plan %s: %s, %d modules\n", spec.Name, plan.ID, len(plan.Modules))
+		ran := 0
 		for _, pm := range plan.Modules {
 			if ctx.Err() != nil {
 				break
@@ -74,8 +79,10 @@ func run(ctx context.Context, s *suite, p runParams, log io.Writer) ([]module, [
 				}
 			}
 			mods = append(mods, runOne(ctx, s, spec.Name, plan.ID, pm.TestModule, pm.Variant, p.ModuleTimeout, log))
+			ran++
 		}
-		if p.OutDir != "" {
+		// The suite has no export for a plan without a module run (-only).
+		if p.OutDir != "" && ran > 0 {
 			if err := s.export(context.WithoutCancel(ctx), plan.ID, p.OutDir); err != nil {
 				errs = append(errs, fmt.Errorf("export of the plan %s: %w", spec.Name, err))
 			}

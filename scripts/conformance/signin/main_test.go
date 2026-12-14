@@ -281,6 +281,16 @@ func TestAddPKCE(t *testing.T) {
 	if got := token("code-1", url.Values{"code_verifier": {"client-verifier"}}); got.Get("code_verifier") != "client-verifier" {
 		t.Fatalf("token with a verifier = %v", got)
 	}
+	// A body larger than the limit is refused, not cut.
+	resp, err = client.Post(srv.URL+"/oauth2/token", "application/x-www-form-urlencoded",
+		strings.NewReader("grant_type=authorization_code&code=code-1&x="+strings.Repeat("a", maxForm)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("a large token request: status %d, want 400", resp.StatusCode)
+	}
 	// An unknown code gets no verifier.
 	if got := token("unknown", nil); got.Has("code_verifier") {
 		t.Fatalf("token for an unknown code = %v", got)

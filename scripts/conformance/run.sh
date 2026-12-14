@@ -33,8 +33,10 @@ cleanup() {
 	status=$?
 	$compose logs --no-color --timestamps >"$out/compose.log" 2>&1 || true
 	if [ "${CONFORMANCE_KEEP:-}" = 1 ]; then
-		# The kept stack uses the master key, and a new run uses the configuration.
-		echo "The stack runs. The master key and the configuration are in $work."
+		# The kept stack uses the master key. The admin key and the configuration
+		# let you use the Admin API and run "driver run" again.
+		echo "$OATHID_DEV_ADMIN_KEY" >"$work/admin.key"
+		echo "The stack runs. The master key, the admin key and the configuration are in $work."
 	else
 		$compose down --volumes --remove-orphans >/dev/null 2>&1 || true
 		rm -rf "$work"
@@ -53,6 +55,8 @@ OATHID_MASTER_KEY="$work/master.key"
 OATHID_DEV_ADMIN_KEY="oak_conformance_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 export OATHID_MASTER_KEY OATHID_DEV_ADMIN_KEY
 
+# A stack of an earlier run with CONFORMANCE_KEEP=1 has different keys: remove it.
+$compose down --volumes --remove-orphans >/dev/null 2>&1 || true
 $compose up --detach --build --quiet-pull
 go run ./scripts/conformance/driver setup -out "$work/config.json"
 # shellcheck disable=SC2086 # One argument for each plan.
