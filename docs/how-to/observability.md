@@ -59,9 +59,10 @@ requests to the Flow API, to the OAuth endpoints and to the userinfo endpoint.
   the hook. A success closes the breaker. A failure opens it again. Each process of
   OathID has its own breakers. The metric has a series for a hook after the first
   call of the hook in the process. For a `fail_open` hook, 5 failures in a row thus
-  skip the hook for each request for 30 seconds. A response with the action `deny`
-  that does not agree with the schema of the hook stops the operation, but it is also
-  a failure.
+  skip the hook for each request for 30 seconds. A response with status 200 and the
+  action `deny` that does not agree with the schema of the hook stops the operation.
+  It is not a failure, and it does not change the state of the breaker. OathID writes
+  a warning to the log for each such response.
 - **Traces.** Open Jaeger at <http://localhost:16686>, select the service `oathid`,
   and click **Find Traces**.
 - **Logs.** Show the request lines of oathid:

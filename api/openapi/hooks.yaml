@@ -218,6 +218,7 @@ components:
         action:
           type: string
           enum: [allow, deny]
+          description: If `action` is `deny`, OathID denies, also when a different member does not agree with the schema.
         traits:
           type: [object, 'null']
           additionalProperties: true
@@ -281,6 +282,7 @@ components:
         action:
           type: string
           enum: [allow, deny]
+          description: If `action` is `deny`, OathID denies, also when a different member does not agree with the schema.
         access_token_claims:
           type: [object, 'null']
           description: '`allow` only. Claims to add to the access token. `null` is the same as no member.'

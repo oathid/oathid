@@ -35,10 +35,14 @@ type outcome int
 const (
 	callSucceeded outcome = iota
 	callFailed
-	// callAbandoned: the caller canceled its context, for example because the
-	// client closed the connection. This result does not count for or against
-	// the hook. Thus a client cannot open the breaker of a healthy hook.
-	callAbandoned
+	// callIgnored: the result does not count for or against the hook, and the
+	// state of the breaker does not change. This applies in two cases:
+	//   - The caller canceled its context, for example because the client closed
+	//     the connection. Thus a client cannot open the breaker of a healthy hook.
+	//   - The response has the action deny, but does not agree with the schema.
+	//     Thus such responses alone cannot open the breaker. They do not reset
+	//     the count of the failures in a row.
+	callIgnored
 )
 
 // outcomeOf gives the result of a call for its breaker. ctx is the context of the
@@ -48,8 +52,8 @@ func outcomeOf(ctx context.Context, err error) outcome {
 	switch {
 	case err == nil:
 		return callSucceeded
-	case errors.Is(ctx.Err(), context.Canceled):
-		return callAbandoned
+	case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, errDenyNotValid):
+		return callIgnored
 	}
 	return callFailed
 }
@@ -141,7 +145,7 @@ func (bs *breakers) done(tenantID, hook string, trial bool, r outcome) {
 	if trial {
 		b.trial = false
 	}
-	if r == callAbandoned || (b.state != breakerClosed && !(trial && b.state == breakerHalfOpen)) {
+	if r == callIgnored || (b.state != breakerClosed && !(trial && b.state == breakerHalfOpen)) {
 		return
 	}
 	if r == callSucceeded {

@@ -113,12 +113,16 @@ func (c *Client) call(ctx context.Context, t *store.Tenant, name string, hc *sto
 	return true, err
 }
 
-// send sends the hook request and decodes the response into out. Each error is a
-// failure of the hook:
+// send sends the hook request and decodes the response into out. It gives an error
+// for these items:
 //   - A timeout or a transport error
 //   - A status other than 200
 //   - A request that OathID cannot sign
 //   - A response body that is not valid or does not agree with the schema of the hook
+//
+// A response with status 200 and the action deny that does not agree with the schema
+// gives errDenyNotValid. The result is then a deny. outcomeOf tells which errors the
+// breaker counts as failures.
 func (c *Client) send(ctx context.Context, t *store.Tenant, name string, hc *store.HookConfig, body map[string]any, out *decision) error {
 	body["hook"] = name
 	body["tenant_id"] = t.ID
@@ -187,10 +191,15 @@ func failOpen(hc *store.HookConfig) bool { return hc != nil && hc.FailurePolicy 
 // policies.
 func deniedAfterFailure(err error) bool { return errors.Is(err, errDenyNotValid) }
 
-// logFailure logs a failed hook call, and a call that an open breaker stopped.
+// logFailure logs a failed hook call, a call that an open breaker stopped, and a deny
+// that does not agree with the schema. The log line does not contain the body.
 func logFailure(ctx context.Context, name, tenantID string, err error) {
 	if errors.Is(err, errOpen) {
 		slog.WarnContext(ctx, "hook not called: the circuit breaker is open", "hook", name, "tenant", tenantID)
+		return
+	}
+	if errors.Is(err, errDenyNotValid) {
+		slog.WarnContext(ctx, "hook deny does not agree with the schema: OathID denies with the default message", "hook", name, "tenant", tenantID)
 		return
 	}
 	slog.WarnContext(ctx, "hook failed", "hook", name, "tenant", tenantID, "err", err)

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/goccy/go-yaml"
 
@@ -234,9 +235,8 @@ func TestNullIsNoMember(t *testing.T) {
 
 // A response with the action deny never becomes an allow. If a different member does
 // not agree with the schema, the result is a deny with the default message, also for
-// a fail_open hook. The breaker counts the response as a failure. Thus after
-// breakerThreshold such responses, the breaker opens, and the failure policy applies
-// without a call.
+// a fail_open hook. The breaker does not count the response, and its state does not
+// change. Thus such responses alone cannot open the breaker.
 func TestDenyThatDoesNotAgreeWithItsSchema(t *testing.T) {
 	bodies := map[string][]string{
 		BeforeTokenHook: {
@@ -265,18 +265,14 @@ func TestDenyThatDoesNotAgreeWithItsSchema(t *testing.T) {
 				c := New(nil)
 				tn := &store.Tenant{ID: fmt.Sprintf("ten_invalid_deny_%d", n)}
 				tn.Settings.Hooks = hookSettings(hook, &store.HookConfig{URL: srv.URL, TimeoutMS: 1000, FailurePolicy: policy})
-				for range breakerThreshold {
+				for range 2 * breakerThreshold {
 					var denied *ErrDenied
 					if err := callHook(c, tn, hook); !errors.As(err, &denied) || denied.Message.Key != defaults[hook] {
 						t.Fatalf("%s %s %s: err %v, want a deny with the default message", hook, policy, body, err)
 					}
 				}
-				if g := breakerGauge(t, hook, tn.ID); g != breakerOpen {
-					t.Fatalf("%s %s %s: breaker state %v, want open", hook, policy, body, g)
-				}
-				err := callHook(c, tn, hook)
-				if want := policy == "fail_closed"; errors.Is(err, ErrFailed) != want || (!want && err != nil) {
-					t.Fatalf("%s %s %s: open breaker: err %v, want the failure policy", hook, policy, body, err)
+				if g := breakerGauge(t, hook, tn.ID); g != breakerClosed {
+					t.Fatalf("%s %s %s: breaker state %v, want closed", hook, policy, body, g)
 				}
 			}
 			srv.Close()
@@ -328,4 +324,29 @@ func callHook(c *Client, tn *store.Tenant, hook string) error {
 	}
 	_, err := c.BeforeRegistration(context.Background(), tn, "sch_default", []byte(`{"email":"ada@example.com"}`), Context{})
 	return err
+}
+
+// A deny that does not agree with the schema does not change the count of the
+// failures in a row. It is not a success, and it is not a failure.
+func TestDenyThatDoesNotAgreeWithItsSchemaKeepsTheCount(t *testing.T) {
+	bs := newBreakers(time.Now)
+	const tid, hook = "ten_invalid_deny_count", BeforeTokenHook
+	report := func(err error) {
+		ok, trial := bs.allow(tid, hook)
+		if !ok {
+			t.Fatal("the breaker refused a call")
+		}
+		bs.done(tid, hook, trial, outcomeOf(context.Background(), err))
+	}
+	for range breakerThreshold - 1 {
+		report(errSchema)
+	}
+	report(fmt.Errorf("hooks: %s: %w", hook, errDenyNotValid))
+	if g := breakerGauge(t, hook, tid); g != breakerClosed {
+		t.Fatalf("breaker state %v, want closed", g)
+	}
+	report(errSchema)
+	if g := breakerGauge(t, hook, tid); g != breakerOpen {
+		t.Fatalf("breaker state %v after %d failures in a row, want open", g, breakerThreshold)
+	}
 }

@@ -76,9 +76,9 @@ var errSchema = errors.New("the response body does not agree with the schema of 
 var errDecode = errors.New("the response body agrees with the schema of the hook, but OathID cannot decode it")
 
 // errDenyNotValid tells that a response body has the action deny, but does not agree
-// with the schema of the hook. The breaker counts it as a failure. For the two failure
-// policies, the result is a deny with the default message. A response with the action
-// deny must never become an allow.
+// with the schema of the hook. For the two failure policies, the result is a deny with
+// the default message. The breaker does not count it, and its state does not change.
+// A response with the action deny must never become an allow.
 var errDenyNotValid = errors.New("the response body has the action deny, but does not agree with the schema of the hook")
 
 // isDeny tells if a response body is a JSON object with the member action (exact
