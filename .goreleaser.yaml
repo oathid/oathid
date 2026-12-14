@@ -143,10 +143,14 @@ release:
   # The workflow marks each 0.x release as a prerelease (record 0018).
   prerelease: auto
   name_template: "OathID {{ .Version }}"
-  # The release workflow sets OATHID_RELEASE_SIGNED to "true" when it signs.
+  # The release workflow sets OATHID_RELEASE_SIGNED to "true" when it signs,
+  # and OATHID_DOCKERHUB to "true" when its job "docker-hub" copies the image
+  # to Docker Hub.
   footer: |
-    The image is `ghcr.io/oathid/oathid:{{ .Version }}`. The SBOM files and
-    `checksums.txt` are attached to this release.
+    The image is `ghcr.io/oathid/oathid:{{ .Version }}`.
+    {{- if eq (envOrDefault "OATHID_DOCKERHUB" "false") "true" }} Docker Hub has a copy
+    with the same digest, `docker.io/oathid/oathid:{{ .Version }}`.
+    {{- end }} The SBOM files and `checksums.txt` are attached to this release.
     {{- if eq (envOrDefault "OATHID_RELEASE_SIGNED" "false") "true" }}
 
     Cosign signed the image, each archive and `checksums.txt`. The `.sig` files

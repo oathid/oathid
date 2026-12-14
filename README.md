@@ -14,12 +14,18 @@ The server has two listeners. The public listener (`:8080`) serves the Flow API,
 2.1 and OpenID Connect. The admin listener (`:8081`) serves the Admin API and the
 metrics. Publish only the public listener on the public edge.
 
+Each release pushes the server image `ghcr.io/oathid/oathid` and copies it to Docker Hub
+as `docker.io/oathid/oathid`, with the same digest and tags.
+
 The first-party UI comes as two images from `oathid/sdk-node`:
 
 | Image | Network | Sends requests to |
 |---|---|---|
 | `ghcr.io/oathid/account-ui` | Public edge | The public listener |
 | `ghcr.io/oathid/admin-ui` | Private network only | The admin listener |
+
+Docker Hub has the same UI images, `docker.io/oathid/account-ui` and
+`docker.io/oathid/admin-ui`.
 
 ## Start
 

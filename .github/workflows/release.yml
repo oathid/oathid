@@ -32,6 +32,10 @@
 #      downloads the published files. It examines their signatures and the
 #      signature of the published image with that public key, without the
 #      transparency log. Read docs/how-to/release-signing-setup.md.
+#   7. The job "docker-hub" copies the image to Docker Hub
+#      (docker.io/oathid/oathid), with the same digest and tags, and signs it.
+#      Only if the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN exist. Read
+#      the comment of that job.
 
 name: Release
 
@@ -61,6 +65,13 @@ jobs:
       HAS_COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY != '' }}
       HAS_COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD != '' }}
       HAS_RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY != '' }}
+    # For the job "docker-hub".
+    outputs:
+      release: ${{ steps.push.outputs.release }}
+      version: ${{ steps.version.outputs.version }}
+      signed: ${{ steps.sign.outputs.signed }}
+      images: ${{ steps.image.outputs.images }}
+      tags: ${{ steps.image.outputs.tags }}
     steps:
       # A release by workflow_dispatch runs only on main, and only for a commit
       # with a CI run (workflow ci.yml, event push) that passed. The step keys
@@ -376,6 +387,8 @@ jobs:
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
           # The release footer (.goreleaser.yaml) tells if the release is signed.
           OATHID_RELEASE_SIGNED: ${{ steps.sign.outputs.signed }}
+          # The release footer names the copy on Docker Hub (job "docker-hub").
+          OATHID_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
       # Directly after GoReleaser: if a subsequent step stops the job, a 0.x
       # release must stay a prerelease.
       - name: Mark a 0.x release as a prerelease
@@ -420,6 +433,28 @@ jobs:
             key="$release/cosign.pub"
           fi
           scripts/release/verify-signatures.sh "$key" "$release"
+      # For the job "docker-hub": the digest and the tags of the image that
+      # GoReleaser pushed (dist/artifacts.json). An unexpected file gives a
+      # warning and no outputs, not a failure: only the job "docker-hub" uses
+      # them, and it fails without them.
+      - name: Digest and tags of the image
+        id: image
+        if: steps.push.outputs.release == 'true'
+        run: |
+          if ! digests=$(jq -r '[.[] | select(.type == "Docker Image") | .extra.Digest] | unique | .[]' dist/artifacts.json) ||
+            ! tags=$(jq -r '[.[] | select(.type == "Docker Image") | .path
+              | select(startswith("ghcr.io/oathid/oathid:")) | sub("^ghcr\\.io/oathid/oathid:"; "")]
+              | unique | join(" ")' dist/artifacts.json); then
+            echo "::warning::jq cannot read dist/artifacts.json. The job docker-hub cannot copy the image."
+            exit 0
+          fi
+          if ! printf '%s\n' "$digests" | grep -Eqx 'sha256:[0-9a-f]{64}' || [ "$(printf '%s\n' "$digests" | wc -l)" -ne 1 ] || [ -z "$tags" ]; then
+            echo "::warning::dist/artifacts.json does not give one image digest and its tags (digests: $digests, tags: $tags). The job docker-hub cannot copy the image."
+            exit 0
+          fi
+          echo "images=oathid@$digests" >> "$GITHUB_OUTPUT"
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          echo "Image: ghcr.io/oathid/oathid@$digests, tags: $tags"
       # A release that does not pass all its steps must not stay public. After
       # the push, a failure or a cancellation of the job makes the release a
       # draft. If GoReleaser stopped before it made the release, there is no
@@ -442,3 +477,146 @@ jobs:
           gh release edit "$VERSION" --draft=true --repo "$GITHUB_REPOSITORY"
           echo "::error::A step after the push of $VERSION stopped the job. The release is a draft again. Read docs/how-to/release-signing-setup.md."
           exit 1
+
+  # Copies the image to Docker Hub, docker.io/oathid/oathid. The job copies the
+  # image index by digest from ghcr.io: one build, two registries, the same
+  # digest. Then it signs the Docker Hub image with cosign (the index, as
+  # GoReleaser does on ghcr.io), and examines the signature with the
+  # cosign.pub of the release.
+  # The job runs its steps only if the secrets DOCKERHUB_USERNAME and
+  # DOCKERHUB_TOKEN of the environment "release" exist: a Docker Hub user that
+  # can push to the namespace oathid, and its access token with the
+  # permission "Read & Write". Without the two secrets, the job ends with a
+  # notice. With only one of them, it fails.
+  # The job copies the tag latest only if ghcr.io/oathid/oathid:latest has the
+  # digest of this release. Thus a run of an earlier release does not move
+  # latest back.
+  docker-hub:
+    name: Copy the image to Docker Hub
+    needs: release
+    if: needs.release.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    # It holds the Docker Hub secrets and the cosign secrets.
+    environment: release
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Docker Hub mode
+        id: mode
+        env:
+          # Step level, thus the secrets of the environment "release" apply.
+          HAS_USERNAME: ${{ secrets.DOCKERHUB_USERNAME != '' }}
+          HAS_TOKEN: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+          SIGNED: ${{ needs.release.outputs.signed }}
+        run: |
+          case "$HAS_USERNAME:$HAS_TOKEN" in
+            true:true) ;;
+            false:false)
+              echo "::notice::The secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN are not set. The image is not copied to Docker Hub."
+              echo "enabled=false" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+            *)
+              echo "::error::Only one of the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN is set. Set the two secrets, or remove the two secrets."
+              exit 1
+              ;;
+          esac
+          if [ "$SIGNED" != true ]; then
+            echo "::warning::The release is not signed. The image on Docker Hub gets no signature."
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.mode.outputs.enabled == 'true'
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.mode.outputs.enabled == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # No registry: the default registry is Docker Hub.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.mode.outputs.enabled == 'true'
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Copy the image to Docker Hub
+        if: steps.mode.outputs.enabled == 'true'
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+          IMAGES: ${{ needs.release.outputs.images }}
+          TAGS: ${{ needs.release.outputs.tags }}
+        run: |
+          NUMBER=${VERSION#v}
+          if [ -z "$IMAGES" ] || [ -z "$TAGS" ]; then
+            echo "::error::The job release gave no image or no tags. Read the step \"Digest and tags of the image\" of that job."
+            exit 1
+          fi
+          for ref in $IMAGES; do
+            image=${ref%%@*}
+            digest=${ref#*@}
+            if ! printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+              echo "::error::$ref has no valid digest."
+              exit 1
+            fi
+            tag_args=""
+            copied=""
+            for tag in $TAGS; do
+              current=$(docker buildx imagetools inspect "ghcr.io/oathid/$image:$tag" --format '{{.Manifest.Digest}}')
+              if [ "$current" = "$digest" ]; then
+                tag_args="$tag_args --tag docker.io/oathid/$image:$tag"
+                copied="$copied $tag"
+              elif [ "$tag" = "$NUMBER" ]; then
+                echo "::error::ghcr.io/oathid/$image:$tag has the digest $current, not $digest."
+                exit 1
+              else
+                echo "::notice::ghcr.io/oathid/$image:$tag has the digest $current of a more recent release. The job does not copy the tag $tag."
+              fi
+            done
+            # With one source that is an image index, imagetools create makes
+            # a "carbon copy" in the other registry, thus the digest does not
+            # change (https://docs.docker.com/build/ci/github-actions/copy-image-registries/).
+            # The check after the copy makes sure of it.
+            # shellcheck disable=SC2086 # $tag_args is a list of flags.
+            docker buildx imagetools create $tag_args "ghcr.io/oathid/$image@$digest"
+            for tag in $copied; do
+              current=$(docker buildx imagetools inspect "docker.io/oathid/$image:$tag" --format '{{.Manifest.Digest}}')
+              if [ "$current" != "$digest" ]; then
+                echo "::error::docker.io/oathid/$image:$tag has the digest $current, not $digest."
+                exit 1
+              fi
+              echo "Copied ghcr.io/oathid/$image@$digest to docker.io/oathid/$image:$tag"
+            done
+          done
+      - name: Sign and examine the image on Docker Hub
+        if: steps.mode.outputs.enabled == 'true' && needs.release.outputs.signed == 'true'
+        env:
+          # The same cosign binary as in the job release.
+          COSIGN_VERSION: v2.6.6
+          COSIGN_SHA256: 5fa3aa8eb78b8bdb29f129ee080a7581b411fa2240e270174f8b0ce18ef78905
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.release.outputs.version }}
+          IMAGES: ${{ needs.release.outputs.images }}
+        run: |
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          curl -fsSL --retry 3 -o "$bin/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/$COSIGN_VERSION/cosign-linux-amd64"
+          echo "$COSIGN_SHA256  $bin/cosign" | sha256sum -c -
+          chmod +x "$bin/cosign"
+          # The public key of the release, as the users get it. The job
+          # release made sure that it is the key of COSIGN_PRIVATE_KEY.
+          # (deploy/cosign.pub exists, thus each signed release has it.)
+          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/key" \
+            --pattern cosign.pub
+          # Sign by digest, never by tag. Cosign pushes the signature to the
+          # tag sha256-<hex>.sig of the same Docker Hub repository.
+          for ref in $IMAGES; do
+            "$bin/cosign" sign --key env://COSIGN_PRIVATE_KEY --tlog-upload=false --yes \
+              "docker.io/oathid/$ref"
+            "$bin/cosign" verify --key "$RUNNER_TEMP/key/cosign.pub" --insecure-ignore-tlog=true \
+              "docker.io/oathid/$ref" > /dev/null
+            echo "Signed and verified docker.io/oathid/$ref"
+          done
