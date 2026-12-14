@@ -14,8 +14,17 @@ One or more fields of the request do not obey the schema of the API. The `errors
 
 - A necessary field is missing.
 - A field has a value that is not permitted, for example a value that is too long.
+- A color pair of a theme does not have the contrast of WCAG 2.2 level AA. The field
+  error has the code `contrast_too_low` and these members: `scheme` (`light` or `dark`),
+  `pair` (the foreground token and the background token), `ratio` (the contrast ratio
+  of the pair, with two decimals) and `required` (the necessary ratio). Text needs
+  4.5. The border of an input and the focus ring need 3.
+- A color token of a theme is not in the form `#rgb` or `#rrggbb`. The field error has
+  the code `color_format`.
 
 ## What to do
 
 - Read each item of `errors`. The `pointer` member is a JSON Pointer to the field.
+- For `contrast_too_low`, change one of the two colors of the pair until the ratio is
+  equal to `required` or more.
 - Correct the fields and send the request again.

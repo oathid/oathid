@@ -1185,6 +1185,17 @@ components:
             color-primary: '#0b5fff'
             font-family: Inter, system-ui, sans-serif
             radius: 8px
+        tokens_dark:
+          type: object
+          description: |
+            The tokens for the dark color scheme, with the same names as `tokens`. The
+            member is absent if the theme has no dark set. In the dark scheme, a
+            token that is not in this set has the built-in dark value of the UI.
+          additionalProperties:
+            type: string
+          example:
+            color-primary: '#93c5fd'
+            color-background: '#111827'
         logo_url:
           type: [string, 'null']
           format: uri

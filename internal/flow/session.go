@@ -214,11 +214,13 @@ type legalLink struct {
 	URL  string `json:"url"`
 }
 
-// themeDocument is the ThemeDocument schema.
+// themeDocument is the ThemeDocument schema. TokensDark is nil if the theme has no
+// colors for the dark scheme.
 type themeDocument struct {
 	ID         string                       `json:"id"`
 	Name       string                       `json:"name,omitempty"`
 	Tokens     map[string]string            `json:"tokens"`
+	TokensDark map[string]string            `json:"tokens_dark,omitempty"`
 	LogoURL    *string                      `json:"logo_url"`
 	LegalLinks []legalLink                  `json:"legal_links"`
 	Languages  []string                     `json:"languages"`

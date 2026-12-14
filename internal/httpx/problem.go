@@ -19,6 +19,13 @@ type FieldError struct {
 	Pointer string `json:"pointer"`
 	Code    string `json:"code"`
 	Detail  string `json:"detail,omitempty"`
+	// Scheme, Pair, Ratio and Required are set only for the code contrast_too_low:
+	// the color scheme, the foreground and background tokens, the contrast ratio of
+	// the pair and the necessary ratio.
+	Scheme   string   `json:"scheme,omitempty"`
+	Pair     []string `json:"pair,omitempty"`
+	Ratio    float64  `json:"ratio,omitempty"`
+	Required float64  `json:"required,omitempty"`
 }
 
 // Problem is a Problem Details object (RFC 9457) with the members code and trace_id.
