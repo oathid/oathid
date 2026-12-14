@@ -216,15 +216,100 @@ paths:
       tags: [session]
       operationId: deleteSession
       summary: Sign out from the current session
-      description: Revokes the session and all its refresh tokens, and removes the session cookie.
+      description: |
+        Revokes the session and all its refresh tokens, and removes the session cookie.
+        In browser mode, send the header `X-OathID-CSRF` with the `csrf_token` of the
+        session. An incorrect value gives `403` with the problem `csrf_invalid`.
       security:
         - sessionCookie: []
         - bearerToken: []
+      parameters:
+        - $ref: '#/components/parameters/SessionCsrfHeader'
       responses:
         '204':
           description: The session is revoked.
         '401':
           $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        default:
+          $ref: '#/components/responses/ProblemDefault'
+  /v1/sessions:
+    get:
+      tags: [session]
+      operationId: listSessions
+      summary: List the sessions of the current identity
+      description: |
+        Returns the active sessions of the identity of the current session, the newest
+        first. A session is active if it is not revoked and not expired. The item of the
+        current session has `current: true`. A browser sends the cookie
+        `__Host-oathid_session`. An app sends an access token of a first-party client in
+        the `Authorization` header.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          description: The `next_cursor` of the previous page.
+          schema:
+            type: string
+            maxLength: 200
+      responses:
+        '200':
+          description: The sessions.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionList'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        default:
+          $ref: '#/components/responses/ProblemDefault'
+  /v1/sessions/{session_id}:
+    delete:
+      tags: [session]
+      operationId: revokeSession
+      summary: Revoke one session of the current identity
+      description: |
+        Revokes the session and all its refresh tokens. The session must be an active
+        session of the identity of the current session. The current session is
+        permitted: then the response also removes the session cookie. A session of a
+        different identity, an unknown session and a session that is not active give
+        the same `404` response. In browser mode, the header `X-OathID-CSRF` with the
+        `csrf_token` of the session is required. Without it or with an incorrect value,
+        the response is `403` with the problem `csrf_invalid`.
+      security:
+        - sessionCookie: []
+        - bearerToken: []
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/SessionCsrfHeader'
+      responses:
+        '204':
+          description: The session is revoked.
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
         default:
           $ref: '#/components/responses/ProblemDefault'
   /v1/theme:
@@ -336,6 +421,24 @@ components:
         type: string
         pattern: '^flw_[0-9A-Za-z]+$'
       example: flw_01JF6R
+    SessionId:
+      name: session_id
+      in: path
+      required: true
+      schema:
+        type: string
+      example: ses_01JF6U
+    SessionCsrfHeader:
+      name: X-OathID-CSRF
+      in: header
+      required: false
+      description: |
+        Browser mode only (the session cookie). The `csrf_token` of `GET /v1/session`.
+        `DELETE /v1/sessions/{session_id}` refuses a request without it.
+        `DELETE /v1/session` refuses an incorrect value, and at this time it accepts a
+        request without the header.
+      schema:
+        type: string
     CsrfHeader:
       name: X-OathID-CSRF
       in: header
@@ -987,6 +1090,12 @@ components:
         acr:
           type: string
           example: urn:oathid:aal2
+        csrf_token:
+          type: string
+          description: |
+            Browser mode only (the session comes from the session cookie). Send it in
+            the header `X-OathID-CSRF` with `DELETE /v1/session` and
+            `DELETE /v1/sessions/{session_id}`. It does not change during the session.
     SessionIdentity:
       type: object
       required: [id, traits, identifiers]
@@ -1010,6 +1119,54 @@ components:
                 type: string
               verified:
                 type: boolean
+    SessionSummary:
+      type: object
+      required: [id, current, authenticated_at, created_at, expires_at, amr, acr, device]
+      properties:
+        id:
+          type: string
+          example: ses_01JF6U
+        current:
+          type: boolean
+          description: True for the session of this request.
+        authenticated_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        amr:
+          type: array
+          items:
+            type: string
+          example: [otp]
+        acr:
+          type: string
+          example: urn:oathid:aal1
+        device:
+          type: object
+          required: [user_agent, ip_address]
+          properties:
+            user_agent:
+              type: [string, 'null']
+              description: The User-Agent header of the request that made the session.
+            ip_address:
+              type: [string, 'null']
+              description: The client IP address of the request that made the session.
+    SessionList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/SessionSummary'
+        next_cursor:
+          type: [string, 'null']
+          description: If `null`, the list has no more items.
     ThemeDocument:
       type: object
       required: [id, tokens]

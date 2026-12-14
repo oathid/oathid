@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oathid/oathid/internal/audit"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/session"
@@ -37,6 +38,8 @@ type sessionResponse struct {
 	ExpiresAt       string          `json:"expires_at"`
 	AMR             []string        `json:"amr"`
 	ACR             string          `json:"acr"`
+	// CSRFToken is set in browser mode only (the session comes from the cookie).
+	CSRFToken string `json:"csrf_token,omitempty"`
 }
 
 // accessClaims are the claims of an access token that the session endpoints read.
@@ -99,6 +102,26 @@ func (e *Engine) currentSession(r *http.Request, t *store.Tenant) (*store.Sessio
 	return e.d.Sessions.FromRequest(r, t)
 }
 
+// checkCSRF protects the state-changing session requests of a browser against CSRF.
+// A request with the session cookie must send the header X-OathID-CSRF with the CSRF
+// token of the session (GET /v1/session gives it). A missing header gives 403
+// csrf_invalid only if required is true. An incorrect value always gives 403
+// csrf_invalid. A request with an Authorization header (a bearer token) skips the
+// check: it does not use the cookie.
+func checkCSRF(r *http.Request, t *store.Tenant, required bool) error {
+	if r.Header.Get("Authorization") != "" {
+		return nil
+	}
+	got := r.Header.Get(csrfHeader)
+	if got == "" && !required {
+		return nil
+	}
+	if !session.CheckCSRF(session.CookieToken(r, t), got) {
+		return httpx.E(httpx.ErrCSRFInvalid, "")
+	}
+	return nil
+}
+
 func (e *Engine) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	t := tenant.FromContext(ctx)
@@ -134,6 +157,9 @@ func (e *Engine) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		AMR:             s.AMR,
 		ACR:             s.ACR,
 	}
+	if r.Header.Get("Authorization") == "" {
+		resp.CSRFToken = session.CSRFToken(session.CookieToken(r, t))
+	}
 	if len(resp.Identity.Traits) == 0 {
 		resp.Identity.Traits = json.RawMessage(`{}`)
 	}
@@ -162,6 +188,14 @@ func (e *Engine) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, err)
 		return
 	}
+	// The released UIs of 0.1 do not send the CSRF header yet. Thus this endpoint
+	// accepts a request without it, but refuses an incorrect value. A later breaking
+	// change sets required to true.
+	if err := checkCSRF(r, t, false); err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	ctx = audit.WithActor(ctx, audit.Actor{Type: audit.ActorIdentity, ID: s.IdentityID, IP: httpx.ClientIP(r)})
 	if err := e.d.Store.Tx(ctx, func(q *store.Q) error {
 		return e.d.Sessions.Revoke(ctx, q, t.ID, s, session.CauseSignOut, nil)
 	}); err != nil {
