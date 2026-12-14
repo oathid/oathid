@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -380,31 +382,116 @@ func (q *Q) ListTenantIDs(ctx context.Context) ([]string, error) {
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// The batches of the cleanup. Tests change these values.
+var (
+	// cleanupBatchSize is the maximum number of rows of one DELETE statement. Thus
+	// the statement holds its locks for a short time and writes a small amount of
+	// WAL.
+	cleanupBatchSize = 1000
+	// cleanupBatchPause is the pause between two batches.
+	cleanupBatchPause = 50 * time.Millisecond
+	// cleanupBatchTimeout is the deadline of one batch. Some conditions have no
+	// index, thus the search of a batch can read all rows of the tenant.
+	cleanupBatchTimeout = 30 * time.Second
+	// cleanupMaxBatches is the maximum number of batches for one table in one run.
+	// The deleted rows stay in the table until the vacuum, and each batch reads them
+	// again. Thus a large backlog takes more than one run, with a vacuum between
+	// the runs.
+	cleanupMaxBatches = 1000
+)
+
+// cleanupStmt is one kind of rows that the cleanup removes: a table and the
+// condition of the rows. The condition can use the parameters $1 and $2.
+type cleanupStmt struct {
+	table, where string
+}
+
+// expiredRows are the rows of a tenant that DeleteExpired removes. $1 is the tenant
+// and $2 is the time of the run.
+var expiredRows = []cleanupStmt{
+	{"flows", `tenant_id = $1 AND expires_at < $2::timestamptz - interval '1 day'`},
+	{"auth_requests", `tenant_id = $1 AND expires_at < $2::timestamptz`},
+	{"risk_signals", `tenant_id = $1 AND at < $2::timestamptz - interval '1 day'`},
+	{"refresh_tokens", `tenant_id = $1 AND expires_at < $2::timestamptz - interval '1 day'`},
+	{"outbox", `tenant_id = $1 AND (delivered_at < $2::timestamptz - interval '7 days' OR failed_at < $2::timestamptz - interval '7 days')`},
+	{"client_assertions", `tenant_id = $1 AND expires_at < $2::timestamptz`},
+	{"devices", `tenant_id = $1 AND (expires_at < $2::timestamptz - interval '1 day' OR revoked_at < $2::timestamptz - interval '1 day')`},
+}
+
 // DeleteExpired removes the expired flows, auth requests, refresh tokens and risk
 // signals of a tenant, and the devices that expired or were revoked more than one
-// day ago. The worker calls it.
+// day ago. The worker calls it on the pool, not in a transaction. It deletes in
+// batches (deleteBatches). An error of one table does not stop the other tables:
+// DeleteExpired returns all errors. When the context ends, it stops and adds the
+// error of the context.
 func (q *Q) DeleteExpired(ctx context.Context, tenantID string, now time.Time) error {
-	stmts := []string{
-		`DELETE FROM flows WHERE tenant_id = $1 AND expires_at < $2::timestamptz - interval '1 day'`,
-		`DELETE FROM auth_requests WHERE tenant_id = $1 AND expires_at < $2::timestamptz`,
-		`DELETE FROM risk_signals WHERE tenant_id = $1 AND at < $2::timestamptz - interval '1 day'`,
-		`DELETE FROM refresh_tokens WHERE tenant_id = $1 AND expires_at < $2::timestamptz - interval '1 day'`,
-		`DELETE FROM outbox WHERE tenant_id = $1 AND (delivered_at < $2::timestamptz - interval '7 days' OR failed_at < $2::timestamptz - interval '7 days')`,
-		`DELETE FROM client_assertions WHERE tenant_id = $1 AND expires_at < $2::timestamptz`,
-		`DELETE FROM devices WHERE tenant_id = $1 AND (expires_at < $2::timestamptz - interval '1 day' OR revoked_at < $2::timestamptz - interval '1 day')`,
-	}
-	for _, s := range stmts {
-		if _, err := q.db.Exec(ctx, s, tenantID, now); err != nil {
-			return err
+	var errs []error
+	for _, c := range expiredRows {
+		if err := q.deleteBatches(ctx, c, tenantID, now); err != nil {
+			if ctx.Err() != nil {
+				return errors.Join(append(errs, ctx.Err())...)
+			}
+			errs = append(errs, fmt.Errorf("cleanup of %s: %w", c.table, err))
 		}
+	}
+	return errors.Join(errs...)
+}
+
+// DeleteExpiredIdempotency removes stored responses that are more than 24 hours old.
+// It deletes in batches (deleteBatches). Call it on the pool, not in a transaction.
+func (q *Q) DeleteExpiredIdempotency(ctx context.Context, now time.Time) error {
+	c := cleanupStmt{"idempotency_keys", `created_at < $1::timestamptz - interval '24 hours'`}
+	if err := q.deleteBatches(ctx, c, now); err != nil {
+		return fmt.Errorf("cleanup of %s: %w", c.table, err)
 	}
 	return nil
 }
 
-// DeleteExpiredIdempotency removes stored responses that are more than 24 hours old.
-func (q *Q) DeleteExpiredIdempotency(ctx context.Context, now time.Time) error {
-	_, err := q.db.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < $1::timestamptz - interval '24 hours'`, now)
-	return err
+// deleteBatches removes the rows of c in batches of cleanupBatchSize rows, with a
+// pause of cleanupBatchPause between two batches. It stops after a batch that finds
+// fewer rows than the batch size, after cleanupMaxBatches batches, or at the end of
+// the context. Each batch has the deadline cleanupBatchTimeout: then pgx cancels the
+// statement. In a transaction, that cancel stops the transaction, thus q must use
+// the pool. args are the parameters of the condition. The batch size is the next
+// parameter.
+//
+// The batch selects the physical row IDs (ctid) of the rows. Thus PostgreSQL finds
+// the rows of the batch with a TID scan, also in a table without a primary key
+// (risk_signals). A row that a different transaction changes during the batch stays.
+// PostgreSQL examines the new version of the row, and the new version has a
+// different ctid. The loop examines the number of rows that the batch found, not the
+// number of deleted rows. Thus such a row does not stop the loop.
+func (q *Q) deleteBatches(ctx context.Context, c cleanupStmt, args ...any) error {
+	size := max(cleanupBatchSize, 1)
+	sql := fmt.Sprintf(`WITH batch AS (SELECT ctid FROM %[1]s WHERE %[2]s LIMIT $%[3]d),
+		deleted AS (DELETE FROM %[1]s WHERE ctid = ANY(ARRAY(SELECT ctid FROM batch)) RETURNING 1)
+		SELECT (SELECT count(*) FROM batch), (SELECT count(*) FROM deleted)`, c.table, c.where, len(args)+1)
+	args = append(args, size)
+	for i := 0; i < cleanupMaxBatches; i++ {
+		if i > 0 {
+			t := time.NewTimer(cleanupBatchPause)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return ctx.Err()
+			case <-t.C:
+			}
+		}
+		var found, deleted int64
+		bctx, cancel := context.WithTimeout(ctx, cleanupBatchTimeout)
+		err := q.db.QueryRow(bctx, sql, args...).Scan(&found, &deleted)
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
+		}
+		if found < int64(size) {
+			return nil
+		}
+	}
+	return nil
 }
 
 // ListOutbox lists the outbox entries of a tenant and a kind, the newest first. Tests
