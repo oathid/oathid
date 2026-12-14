@@ -62,19 +62,19 @@ func buildIdentifier(f *store.Flow, d *flowData, s *step) {
 		ac = "username webauthn"
 	}
 	s.Nodes = append(s.Nodes, inputNode("identifier", "email", true,
-		label{"field.identifier", "Email address"}, map[string]string{"autocomplete": ac}))
+		label{Key: "field.identifier", Text: "Email address"}, map[string]string{"autocomplete": ac}))
 	if f.Type == typeRegistration {
 		s.Nodes = append(s.Nodes, inputNode("name", "text", false,
-			label{"field.name", "Name"}, map[string]string{"autocomplete": "name"}))
+			label{Key: "field.name", Text: "Name"}, map[string]string{"autocomplete": "name"}))
 	}
 	if f.Type == typeSignIn && d.has(methodPasskey) && len(d.PasskeyGetOptions) > 0 {
 		s.Nodes = append(s.Nodes, node{
 			Type: "passkey", Name: "passkey", Ceremony: "get", Mediation: "conditional",
-			Options: d.PasskeyGetOptions, Label: &label{"button.passkey", "Sign in with a passkey"},
+			Options: d.PasskeyGetOptions, Label: &label{Key: "button.passkey", Text: "Sign in with a passkey"},
 		})
 	}
 	if d.has(methodEmailCode) {
-		s.Nodes = append(s.Nodes, buttonNode("method", methodEmailCode, label{"button.email_code", "Email me a code"}))
+		s.Nodes = append(s.Nodes, buttonNode("method", methodEmailCode, label{Key: "button.email_code", Text: "Email me a code"}))
 	}
 }
 
@@ -227,12 +227,12 @@ func (o *op) passkeyLogin(raw json.RawMessage) error {
 	}
 	o.d.IdentityID = ident.ID
 	o.d.Identifier = emailOf(ident)
-	o.addFactor(methodPasskey, []string{"hwk", "user"}, wc.Flags.UserVerified)
+	// The user verification of this assertion counts, not the stored flag of the
+	// credential: go-webauthn keeps that flag true after one verification.
+	uv := parsed.Response.AuthenticatorData.Flags.HasUserVerified()
+	o.addFactor(methodPasskey, webAuthnAMR(uv), uv)
 	o.d.PasskeyGet, o.d.PasskeyGetOptions = nil, nil
-	if err := o.authenticate(ident.ID); err != nil {
-		return err
-	}
-	return o.complete()
+	return o.factorDone()
 }
 
 // emailOf returns the email identifier of the identity, or an empty string.

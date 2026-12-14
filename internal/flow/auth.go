@@ -12,7 +12,8 @@ import (
 
 // factor is one authentication factor that the person completed in the flow.
 type factor struct {
-	// Method is the OathID method: email_code or passkey.
+	// Method is the OathID method: email_code, passkey, security_key, totp or
+	// recovery_code.
 	Method string `json:"method"`
 	// AMR are the RFC 8176 values of the factor.
 	AMR []string `json:"amr"`
@@ -34,40 +35,76 @@ type authState struct {
 // add records a completed factor.
 func (a *authState) add(f factor) { a.Factors = append(a.Factors, f) }
 
-// methods returns the methods of the factors in the sequence of the factors.
+// methods returns the methods of the factors, each method one time, in the
+// sequence of the factors.
 func (a *authState) methods() []string {
 	out := make([]string, 0, len(a.Factors))
 	for _, f := range a.Factors {
-		out = append(out, f.Method)
+		out = appendNew(out, f.Method)
 	}
 	return out
+}
+
+// did tells if the person completed a factor with the method.
+func (a *authState) did(method string) bool {
+	for _, f := range a.Factors {
+		if f.Method == method {
+			return true
+		}
+	}
+	return false
 }
 
 // amr returns the AMR values of the factors, each value one time, in the sequence of
-// the factors.
+// the factors. Two factors of different methods add "mfa".
 func (a *authState) amr() []string {
 	var out []string
-	seen := map[string]bool{}
 	for _, f := range a.Factors {
 		for _, v := range f.AMR {
-			if !seen[v] {
-				seen[v] = true
-				out = append(out, v)
-			}
+			out = appendNew(out, v)
 		}
+	}
+	if len(a.methods()) >= 2 {
+		out = appendNew(out, "mfa")
 	}
 	return out
 }
 
-// acr returns the ACR value that the factors give: AAL2 for a passkey with user
-// verification, else AAL1.
+// acr returns the ACR value that the factors give: AAL2 for a passkey or a security
+// key with user verification, or for two factors of different methods, else AAL1.
 func (a *authState) acr() string {
+	if len(a.methods()) >= 2 {
+		return session.AAL2
+	}
 	for _, f := range a.Factors {
-		if f.Method == methodPasskey && f.UserVerified {
+		if isWebAuthn(f.Method) && f.UserVerified {
 			return session.AAL2
 		}
 	}
 	return session.AAL1
+}
+
+// meets tells if the factors give the ACR value want, or a higher value.
+func (a *authState) meets(want string) bool {
+	return want != session.AAL2 || a.acr() == session.AAL2
+}
+
+// appendNew appends v to list if list does not contain v.
+func appendNew(list []string, v string) []string {
+	for _, x := range list {
+		if x == v {
+			return list
+		}
+	}
+	return append(list, v)
+}
+
+// webAuthnAMR returns the AMR values of a passkey or a security key.
+func webAuthnAMR(userVerified bool) []string {
+	if userVerified {
+		return []string{"hwk", "user"}
+	}
+	return []string{"hwk"}
 }
 
 // authenticated tells if the person completed at least one factor.
@@ -86,7 +123,8 @@ func (o *op) authenticate(identityID string) error {
 		return errors.New("flow: no authentication factor")
 	}
 	s, token, err := o.e.d.Sessions.Create(o.ctx, o.q, o.t, session.CreateParams{
-		IdentityID: identityID, AMR: o.d.Auth.amr(), ACR: o.d.Auth.acr(), ClientID: o.f.ClientID, IP: o.ip, UserAgent: o.r.UserAgent(),
+		IdentityID: identityID, AMR: o.d.Auth.amr(), ACR: o.d.Auth.acr(), Methods: o.d.Auth.methods(),
+		ClientID: o.f.ClientID, IP: o.ip, UserAgent: o.r.UserAgent(),
 	})
 	if err != nil {
 		return err
@@ -153,7 +191,7 @@ func (o *op) complete() error {
 	}
 	f.Result = b
 	f.State, f.Step = stateCompleted, nil
-	d.CodeHash, d.PasskeyGet, d.PasskeyCreate = nil, nil, nil
+	d.CodeHash, d.PasskeyGet, d.PasskeyCreate, d.Pending, d.TOTPEnroll = nil, nil, nil, nil, nil
 	o.dirty = true
 	if err := audit.Write(o.ctx, o.q, o.t.ID, audit.Entry{
 		Action: "flow.completed", TargetType: "flow", TargetID: f.ID,

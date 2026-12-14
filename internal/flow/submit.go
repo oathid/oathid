@@ -182,6 +182,10 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, o.problem)
 		return
 	}
+	if err := e.view(ctx, t, o.f, o.d); err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
 	httpx.WriteJSON(w, o.status, render(o.f, o.d, &o.fb))
 }
 
