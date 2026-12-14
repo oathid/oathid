@@ -36,7 +36,7 @@ var (
 	lblRecoveryCodesSaved = label{Key: "button.recovery_codes_saved", Text: "I saved the codes"}
 	lblUseRecoveryCode    = label{Key: "button.use_recovery_code", Text: "Use a recovery code"}
 	lblRecoveryCode       = label{Key: "field.recovery_code", Text: "Recovery code"}
-	lblBack               = label{Key: "button.back", Text: "Use a different method"}
+	lblBack               = label{Key: "button.use_other_method", Text: "Use a different method"}
 	msgRecoveryCodesShown = message{Key: "info.recovery_codes_shown", Text: "OathID showed the codes one time. If you did not save them, make new codes.", Type: "info"}
 	msgRecoveryCodes      = message{Key: "info.recovery_codes", Text: "Keep these recovery codes in a safe place. Each code works one time.", Type: "info"}
 )
