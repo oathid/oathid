@@ -82,7 +82,7 @@ func (q *Q) EraseIdentity(ctx context.Context, tenantID, identityID, keepFlowID 
 func (q *Q) ListIdentityAuditEvents(ctx context.Context, tenantID, identityID string) ([]*AuditEvent, error) {
 	rows, err := q.db.Query(ctx, `SELECT tenant_id, id, time, action, actor_type, actor_id, target_type, target_id,
 		cause_codes, details, ip_address, trace_id FROM audit_events WHERE tenant_id = $1
-		AND (actor_id = $2 OR target_id = $2 OR details->>'identity_id' = $2) ORDER BY id COLLATE "C"`, tenantID, identityID)
+		AND (actor_id = $2 OR target_id = $2 OR details->>'identity_id' = $2) ORDER BY id`, tenantID, identityID)
 	if err != nil {
 		return nil, err
 	}

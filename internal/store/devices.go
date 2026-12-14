@@ -98,7 +98,7 @@ func (q *Q) RevokeDevice(ctx context.Context, tenantID, id string, at time.Time)
 func (q *Q) RevokeExcessDevices(ctx context.Context, tenantID, identityID, keepID string, keep int, at time.Time) ([]string, error) {
 	rows, err := q.db.Query(ctx, `UPDATE devices SET revoked_at = $4 WHERE tenant_id = $1 AND id IN (
 		SELECT id FROM devices WHERE tenant_id = $1 AND identity_id = $2 AND id <> $5 AND revoked_at IS NULL
-		AND expires_at > $4 ORDER BY last_used_at DESC, id COLLATE "C" DESC OFFSET $3) RETURNING id`,
+		AND expires_at > $4 ORDER BY last_used_at DESC, id DESC OFFSET $3) RETURNING id`,
 		tenantID, identityID, max(keep-1, 0), at, keepID)
 	if err != nil {
 		return nil, err
@@ -111,8 +111,8 @@ func (q *Q) RevokeExcessDevices(ctx context.Context, tenantID, identityID, keepI
 func (q *Q) ListDevices(ctx context.Context, tenantID, identityID string, now time.Time, p Page) ([]*Device, string, error) {
 	p = p.Norm()
 	rows, err := q.db.Query(ctx, `SELECT `+deviceCols+` FROM devices WHERE tenant_id = $1 AND identity_id = $2
-		AND ($3 = '' OR id COLLATE "C" < $3) AND revoked_at IS NULL AND expires_at > $5
-		ORDER BY id COLLATE "C" DESC LIMIT $4`, tenantID, identityID, p.Cursor, p.Limit+1, now)
+		AND ($3 = '' OR id < $3) AND revoked_at IS NULL AND expires_at > $5
+		ORDER BY id DESC LIMIT $4`, tenantID, identityID, p.Cursor, p.Limit+1, now)
 	if err != nil {
 		return nil, "", err
 	}
@@ -140,7 +140,7 @@ func (q *Q) ListDevices(ctx context.Context, tenantID, identityID string, now ti
 // devices that the database keeps, the oldest first. The data export uses it.
 func (q *Q) ListAllDevices(ctx context.Context, tenantID, identityID string) ([]*Device, error) {
 	rows, err := q.db.Query(ctx, `SELECT `+deviceCols+` FROM devices WHERE tenant_id = $1 AND identity_id = $2
-		ORDER BY id COLLATE "C"`, tenantID, identityID)
+		ORDER BY id`, tenantID, identityID)
 	if err != nil {
 		return nil, err
 	}
