@@ -1,0 +1,114 @@
+# Stack of the OpenID conformance job (.github/workflows/ci.yml, job
+# "conformance"). It is for CI and for a local run only. It uses public test
+# secrets. Do not use it in production. scripts/conformance/run.sh starts it.
+#
+# The suite (server, nginx and MongoDB) is the published image of the OpenID
+# Foundation, pinned by digest. The browser of the suite and its back-channel
+# requests go to https://oathid.test: the service "signin" has this name on the
+# network. It serves the sign-in page and sends the other paths to oathid, on
+# the same origin, as the account-ui image does.
+#
+# Ports on the host (loopback only):
+#   8443  the suite (UI and REST API)
+#   8081  the Admin API of oathid
+#   9443  https://oathid.test, for a check from the host
+
+name: oathid-conformance
+
+services:
+  postgres:
+    image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    environment:
+      POSTGRES_USER: oathid
+      POSTGRES_PASSWORD: oathid-conformance-only
+      POSTGRES_DB: oathid
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U oathid -d oathid"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit:v1.35@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+      MP_MAX_MESSAGES: "5000"
+
+  oathid:
+    build:
+      context: ../..
+      dockerfile: deploy/oathid.Dockerfile
+    image: oathid:conformance
+    command: ["serve", "--role=all", "--seed-dev"]
+    environment:
+      OATHID_DATABASE_URL: postgres://oathid:oathid-conformance-only@postgres:5432/oathid?sslmode=disable
+      OATHID_SMTP_URL: smtp://mailpit:1025
+      OATHID_MASTER_KEY_FILE: /run/oathid/master.key
+      OATHID_DEV_ADMIN_KEY: ${OATHID_DEV_ADMIN_KEY:?set OATHID_DEV_ADMIN_KEY}
+    volumes:
+      - ${OATHID_MASTER_KEY:?set OATHID_MASTER_KEY}:/run/oathid/master.key:ro
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  signin:
+    build:
+      context: ../..
+      dockerfile: scripts/conformance/signin.Dockerfile
+    image: oathid-conformance-signin:dev
+    command:
+      - -upstream=http://oathid:8080
+      - -mailpit=http://mailpit:8025
+      - -email=conformance@example.com
+      - -hosts=oathid.test
+      - -add-pkce
+    ports:
+      - "127.0.0.1:9443:443"
+    networks:
+      default:
+        aliases:
+          - oathid.test
+    depends_on:
+      - oathid
+
+  mongodb:
+    image: mongo:6.0.13@sha256:b415b12f638e2685d06c58ab7fb5943577c50fadec6d9340ef67d21aeac72070
+
+  suite:
+    image: registry.gitlab.com/openid/conformance-suite:release-v5.3.5@sha256:576ad9d6ea4230a6d58623a03c17c74e2ae1438cceec252f8721daa53a705961
+    environment:
+      BASE_URL: https://localhost.emobix.co.uk:8443
+      BASE_MTLS_URL: https://localhost.emobix.co.uk:8444
+      MONGODB_HOST: mongodb
+      SPRING_PROFILES_ACTIVE: dev
+      # The suite starts only with values for its own sign-in providers. The
+      # dev profile does not use them.
+      OIDC_GOOGLE_CLIENTID: google-client
+      OIDC_GOOGLE_SECRET: google-secret
+      OIDC_GITLAB_CLIENTID: gitlab-client
+      OIDC_GITLAB_SECRET: gitlab-secret
+    networks:
+      default:
+        aliases:
+          - server
+    depends_on:
+      - mongodb
+
+  # The TLS front of the suite. Its nginx configuration sends the requests to
+  # the host "server": the alias of the service "suite". The alias localhost.emobix.co.uk lets the
+  # browser of the suite open the callback URLs of the suite.
+  nginx:
+    image: registry.gitlab.com/openid/conformance-suite/nginx:release-v5.3.5@sha256:fd5ae05bf2a8f246f600b16a198dd670051bbad44f0b59d903da6e294e02707d
+    ports:
+      - "127.0.0.1:8443:8443"
+    networks:
+      default:
+        aliases:
+          - localhost.emobix.co.uk
+    depends_on:
+      - suite
