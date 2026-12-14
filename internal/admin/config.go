@@ -120,7 +120,11 @@ func (a *API) getSchema(w http.ResponseWriter, r *http.Request) {
 
 // ---- Flow definitions
 
-var flowTypes = map[string]bool{"sign_in": true, "registration": true, "verification": true}
+var flowTypes = map[string]bool{"sign_in": true, "registration": true, "verification": true, "settings": true}
+
+// settingsMethods are the methods of the settings flow: the credentials that a
+// person can manage.
+var settingsMethods = map[string]bool{"passkey": true, "security_key": true, "totp": true, "recovery_code": true}
 
 type flowDefOut struct {
 	Type                string    `json:"type"`
@@ -149,7 +153,7 @@ func flowDefView(d *store.FlowDefinition, t *store.Tenant) flowDefOut {
 func flowType(r *http.Request) (string, error) {
 	ft := chi.URLParam(r, "flow_type")
 	if !flowTypes[ft] {
-		return "", httpx.E(httpx.ErrNotFound, "the flow type must be sign_in, registration or verification")
+		return "", httpx.E(httpx.ErrNotFound, "the flow type must be sign_in, registration, verification or settings")
 	}
 	return ft, nil
 }
@@ -211,7 +215,9 @@ func (a *API) putFlowDefinition(w http.ResponseWriter, r *http.Request) {
 	seen := map[string]bool{}
 	for i, m := range body.Methods {
 		switch {
-		case m != "passkey" && m != "email_code":
+		case ft == "settings" && !settingsMethods[m]:
+			e.add("/methods/"+itoa(i), "invalid_enum", "the value must be passkey, security_key, totp or recovery_code")
+		case ft != "settings" && m != "passkey" && m != "email_code":
 			e.add("/methods/"+itoa(i), "invalid_enum", "the value must be passkey or email_code")
 		case ft == "verification" && m != "email_code":
 			e.add("/methods/"+itoa(i), "not_permitted", "the verification flow permits only email_code")

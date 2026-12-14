@@ -526,6 +526,27 @@ paths:
           $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
+  /tenants/{tenant_id}/identities/{identity_id}/reset-mfa:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/IdentityId'
+    post:
+      tags: [identities]
+      operationId: resetMFA
+      summary: Remove the second factors of an identity
+      description: |
+        Removes the authenticator apps (TOTP), the security keys and the recovery codes
+        of the identity. The passkeys stay, because they are first factors. OathID
+        writes the audit event `identity.mfa_reset` and the event
+        `oathid.credential.removed` for each credential. Roles: `owner`,
+        `tenant_admin` and `support_agent`.
+      responses:
+        '204':
+          description: The second factors are removed.
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
   /tenants/{tenant_id}/schemas:
     parameters:
       - $ref: '#/components/parameters/TenantId'
@@ -603,7 +624,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [sign_in, registration, verification]
+          enum: [sign_in, registration, verification, settings]
     get:
       tags: [flow-definitions]
       operationId: getFlowDefinition
@@ -1320,6 +1341,15 @@ components:
           type: integer
           minimum: 60
           default: 600
+        reauthentication_max_age_seconds:
+          type: integer
+          minimum: 60
+          maximum: 86400
+          default: 900
+          description: |
+            The maximum age of the last authentication of a session for a change of a
+            credential in the `settings` flow. If the session is older, the flow asks
+            for an authentication first.
         email_from:
           type: string
           default: OathID <no-reply@localhost>
@@ -1672,7 +1702,7 @@ components:
           example: crd_01JF6V
         type:
           type: string
-          enum: [passkey]
+          enum: [passkey, security_key, totp, recovery_codes]
         name:
           type: [string, 'null']
         aaguid:
@@ -1785,10 +1815,13 @@ components:
           type: boolean
         methods:
           type: array
-          description: The sign-in methods of the flow, in the sequence of the UI.
+          description: |
+            The sign-in methods of the flow, in the sequence of the UI: `passkey` and
+            `email_code`. For the `settings` flow: the credentials that a person can
+            manage, `passkey`, `security_key`, `totp` and `recovery_code`.
           items:
             type: string
-            enum: [passkey, email_code]
+            enum: [passkey, email_code, security_key, totp, recovery_code]
         registration_enabled:
           type: boolean
           description: '`sign_in` only. If `true`, an unknown identifier starts a registration.'
@@ -1806,7 +1839,7 @@ components:
           properties:
             type:
               type: string
-              enum: [sign_in, registration, verification]
+              enum: [sign_in, registration, verification, settings]
             updated_at:
               type: string
               format: date-time

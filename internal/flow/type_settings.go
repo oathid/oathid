@@ -57,7 +57,22 @@ func (e *Engine) beginSettingsRegistration(t *store.Tenant, d *flowData, creds [
 		}
 		wcs = append(wcs, wc)
 	}
-	return e.beginRegistration(t, d, wcs)
+	// Each set of options has its own error: a failure of one does not hide the
+	// other.
+	var errs []error
+	if d.has(methodSecurityKey) {
+		if err := e.beginSecurityKeyRegistration(t, d, wcs); err != nil {
+			d.SecurityKeyCreate, d.SecurityKeyCreateOptions = nil, nil
+			errs = append(errs, err)
+		}
+	}
+	if d.has(methodPasskey) {
+		if err := e.beginRegistration(t, d, wcs); err != nil {
+			d.PasskeyCreate, d.PasskeyCreateOptions = nil, nil
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // settingsResult returns the result of a completed settings flow: a redirect to the
@@ -148,7 +163,6 @@ func (o *op) toSettings(msg *message) error {
 	o.d.PasskeyGet, o.d.PasskeyGetOptions, o.d.Offer, o.d.MFA = nil, nil, nil, false
 	if err := o.e.beginSettingsRegistration(o.t, o.d, creds); err != nil {
 		slog.WarnContext(o.ctx, "passkey options not available", "tenant", o.t.ID, "err", err)
-		o.d.PasskeyCreate, o.d.PasskeyCreateOptions = nil, nil
 	}
 	next := stepSettings
 	o.f.Step = &next

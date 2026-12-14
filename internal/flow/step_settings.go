@@ -64,36 +64,56 @@ func credentialNodes(c *store.Credential, group string) []node {
 	return []node{text, remove}
 }
 
-// buildSettings adds the nodes of the settings step: the groups passkey and totp,
-// and the done button.
+// buildSettings adds the nodes of the settings step: the groups passkey,
+// security_key, totp and recovery_codes, and the done button.
 func buildSettings(f *store.Flow, d *flowData, s *step) {
 	var creds []*store.Credential
 	if d.settings != nil {
 		creds = d.settings.creds
 	}
-	hasTOTP := false
-	for _, c := range creds {
-		if c.Type == store.CredentialPasskey {
-			s.Nodes = append(s.Nodes, credentialNodes(c, "passkey")...)
+	group := func(typ string) {
+		for _, c := range creds {
+			if c.Type == typ {
+				s.Nodes = append(s.Nodes, credentialNodes(c, typ)...)
+			}
 		}
 	}
-	if d.has(methodPasskey) && len(d.PasskeyCreateOptions) > 0 {
-		l := lblPasskeyCreate
+	createNode := func(name string, opts json.RawMessage, l label) {
 		s.Nodes = append(s.Nodes, node{
-			Type: "passkey", Name: "passkey", Group: "passkey", Ceremony: "create", Mediation: "optional",
-			Options: d.PasskeyCreateOptions, Label: &l,
+			Type: "passkey", Name: name, Group: name, Ceremony: "create", Mediation: "optional", Options: opts, Label: &l,
 		})
 	}
+	group(store.CredentialPasskey)
+	if d.has(methodPasskey) && len(d.PasskeyCreateOptions) > 0 {
+		createNode("passkey", d.PasskeyCreateOptions, lblPasskeyCreate)
+	}
+	group(store.CredentialSecurityKey)
+	if d.has(methodSecurityKey) && len(d.SecurityKeyCreateOptions) > 0 {
+		createNode("security_key", d.SecurityKeyCreateOptions, lblSecurityKeyCreate)
+	}
+	hasTOTP, mfa, recovery, left := false, false, false, 0
 	for _, c := range creds {
-		if c.Type == store.CredentialTOTP {
-			hasTOTP = true
-			s.Nodes = append(s.Nodes, credentialNodes(c, "totp")...)
+		switch c.Type {
+		case store.CredentialTOTP:
+			hasTOTP, mfa = true, true
+		case store.CredentialSecurityKey:
+			mfa = true
+		case store.CredentialRecoveryCodes:
+			recovery = true
+			left += recoveryLeft(c)
 		}
 	}
+	group(store.CredentialTOTP)
 	if d.has(methodTOTP) && !hasTOTP {
 		b := buttonNode("action", "add_totp", lblTOTPAdd)
 		b.Group = "totp"
 		s.Nodes = append(s.Nodes, b)
+	}
+	if d.has(methodRecoveryCode) && (mfa || (recovery && left > 0)) {
+		b := buttonNode("action", "new_recovery_codes", lblRecoveryCodesNew)
+		b.Group = "recovery_codes"
+		s.Nodes = append(s.Nodes,
+			node{Type: "text", Name: "recovery_codes_left", Group: "recovery_codes", Text: recoveryCodesLeftText(left)}, b)
 	}
 	s.Nodes = append(s.Nodes, buttonNode("action", "done", lblDone))
 }
@@ -113,6 +133,10 @@ func handleSettings(o *op, values map[string]json.RawMessage) error {
 			if !o.d.has(methodTOTP) {
 				return invalidValue("action")
 			}
+		case "new_recovery_codes":
+			if !o.d.has(methodRecoveryCode) {
+				return invalidValue("action")
+			}
 		default:
 			return invalidValue("action")
 		}
@@ -124,6 +148,10 @@ func handleSettings(o *op, values map[string]json.RawMessage) error {
 		if !o.d.has(methodPasskey) {
 			return invalidValue("passkey")
 		}
+	} else if _, found := values["security_key"]; found {
+		if !o.d.has(methodSecurityKey) {
+			return invalidValue("security_key")
+		}
 	} else {
 		return invalidValue("action")
 	}
@@ -134,13 +162,26 @@ func handleSettings(o *op, values map[string]json.RawMessage) error {
 // the authentication of the session is recent.
 func applySettings(o *op, values map[string]json.RawMessage) error {
 	if raw, found := values["passkey"]; found {
-		return o.addSettingsPasskey(raw)
+		return o.addSettingsWebAuthn(raw, store.CredentialPasskey)
+	}
+	if raw, found := values["security_key"]; found {
+		return o.addSettingsWebAuthn(raw, store.CredentialSecurityKey)
 	}
 	if cid, ok := str(values, "remove_credential"); ok {
 		return o.removeCredential(cid)
 	}
-	if a, _ := str(values, "action"); a == "add_totp" {
+	switch a, _ := str(values, "action"); a {
+	case "add_totp":
 		return o.startTOTPEnroll()
+	case "new_recovery_codes":
+		m, err := o.loadMethods()
+		if err != nil {
+			return err
+		}
+		if !m.mfa() && m.recoveryLeft == 0 {
+			return invalidValue("action")
+		}
+		return o.makeRecoveryCodes()
 	}
 	return invalidValue("action")
 }
@@ -169,19 +210,25 @@ func (o *op) credentialChanged(added bool, c *store.Credential) error {
 	})
 }
 
-// addSettingsPasskey registers a new passkey of the identity.
-func (o *op) addSettingsPasskey(raw json.RawMessage) error {
+// addSettingsWebAuthn registers a new passkey or a new security key of the
+// identity. The credential keeps the transports of the registration response. The
+// first second factor of the identity also makes the recovery codes.
+func (o *op) addSettingsWebAuthn(raw json.RawMessage, typ string) error {
+	nodeName, sd := "passkey", o.d.PasskeyCreate
+	if typ == store.CredentialSecurityKey {
+		nodeName, sd = "security_key", o.d.SecurityKeyCreate
+	}
 	fail := func(reason error) error {
-		slog.InfoContext(o.ctx, "passkey registration failed", "tenant", o.t.ID, "flow", o.f.ID, "err", reason)
+		slog.InfoContext(o.ctx, "credential registration failed", "tenant", o.t.ID, "flow", o.f.ID, "type", typ, "err", reason)
 		if err := o.toSettings(nil); err != nil {
 			return err
 		}
 		o.status = http.StatusBadRequest
-		o.fb.node("passkey", msgPasskeyInvalid)
+		o.fb.node(nodeName, msgPasskeyInvalid)
 		return nil
 	}
-	if o.d.PasskeyCreate == nil {
-		return fail(errors.New("no passkey session"))
+	if sd == nil {
+		return fail(errors.New("no registration session"))
 	}
 	wa, err := o.e.webAuthn(o.t)
 	if err != nil {
@@ -192,7 +239,7 @@ func (o *op) addSettingsPasskey(raw json.RawMessage) error {
 		return fail(err)
 	}
 	user := &waUser{id: []byte(o.d.IdentityID), name: o.d.Identifier}
-	wc, err := wa.CreateCredential(user, *o.d.PasskeyCreate, parsed)
+	wc, err := wa.CreateCredential(user, *sd, parsed)
 	if err != nil {
 		return fail(err)
 	}
@@ -206,7 +253,7 @@ func (o *op) addSettingsPasskey(raw json.RawMessage) error {
 		return err
 	}
 	c := &store.Credential{
-		TenantID: o.t.ID, ID: id.New(id.Credential), IdentityID: o.d.IdentityID, Type: store.CredentialPasskey,
+		TenantID: o.t.ID, ID: id.New(id.Credential), IdentityID: o.d.IdentityID, Type: typ,
 		WebAuthnID: wc.ID, Data: data,
 	}
 	if err := o.q.CreateCredential(o.ctx, c); err != nil {
@@ -214,6 +261,26 @@ func (o *op) addSettingsPasskey(raw json.RawMessage) error {
 	}
 	if err := o.credentialChanged(true, c); err != nil {
 		return err
+	}
+	return o.secondFactorAdded(typ)
+}
+
+// secondFactorAdded continues after a new credential. After the first second factor
+// (an authenticator app or a security key), the identity gets recovery codes and the
+// flow shows them. Else the flow returns to the settings step.
+func (o *op) secondFactorAdded(typ string) error {
+	if typ == store.CredentialTOTP || typ == store.CredentialSecurityKey {
+		// The row lock of the identity stops a second set from a second flow.
+		if _, err := o.q.GetIdentityForUpdate(o.ctx, o.t.ID, o.d.IdentityID); err != nil {
+			return err
+		}
+		m, err := o.loadMethods()
+		if err != nil {
+			return err
+		}
+		if m.recoveryLeft == 0 && o.d.has(methodRecoveryCode) {
+			return o.makeRecoveryCodes()
+		}
 	}
 	m := msgCredentialAdded
 	return o.toSettings(&m)
@@ -263,6 +330,26 @@ func (o *op) removeCredential(credentialID string) error {
 	}
 	if err := o.credentialChanged(false, target); err != nil {
 		return err
+	}
+	// Without a second factor, MFA is off: the recovery codes go too.
+	secondFactors := 0
+	for _, c := range creds {
+		if c.ID != target.ID && (c.Type == store.CredentialTOTP || c.Type == store.CredentialSecurityKey) {
+			secondFactors++
+		}
+	}
+	if secondFactors == 0 {
+		for _, c := range creds {
+			if c.Type != store.CredentialRecoveryCodes {
+				continue
+			}
+			if err := o.q.DeleteCredential(o.ctx, o.t.ID, o.d.IdentityID, c.ID); err != nil {
+				return err
+			}
+			if err := o.credentialChanged(false, c); err != nil {
+				return err
+			}
+		}
 	}
 	m := msgCredentialGone
 	return o.toSettings(&m)

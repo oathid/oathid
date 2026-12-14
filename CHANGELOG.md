@@ -20,6 +20,25 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
   of the code, with the correct code verifier, can cause the revocation. A code after a
   failed check does not revoke the session.
 
+## [0.4.0] - 2026-12-14
+
+### Added
+
+- Security keys as a second factor. The `settings` flow adds and removes security keys.
+  The steps `second_factor` and `step_up` accept each passkey and security key of the
+  identity, also from a phone with the hybrid transport.
+- Recovery codes: 10 codes, and each code works one time. OathID makes them with the
+  first second factor and on request, and shows them one time. The database keeps only
+  hashes. A new set makes the previous set invalid. Incorrect codes count for each
+  identity. The rule `code_guessing` of the risk policy gives the limit. Then the risk
+  engine blocks the codes of that identity with the cause code `recovery_code_guessing`.
+- The support task "reset MFA" (`POST /admin/v1/tenants/{tenant_id}/identities/{identity_id}/reset-mfa`)
+  removes the authenticator apps, the security keys and the recovery codes of an
+  identity. The passkeys stay.
+- The Admin API tenant field `reauthentication_max_age_seconds` (60 to 86400, default
+  900), and the flow definition of the `settings` flow, with the methods `passkey`,
+  `security_key`, `totp` and `recovery_code`.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added
@@ -131,7 +150,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/oathid/oathid/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/oathid/oathid/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/oathid/oathid/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/oathid/oathid/releases/tag/v0.1.0
