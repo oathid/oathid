@@ -119,16 +119,34 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	ip := httpx.ClientIP(r)
 	// The audit events of the submit get the address of the client.
 	ctx = audit.WithActor(ctx, audit.Actor{Type: audit.ActorAnonymous, IP: ip})
-	dec, err := e.d.Risk.Evaluate(ctx, t, risk.Input{
+	// The code_guessing rule applies to the code submits and to the resends of a code.
+	_, hasCode := req.Values["code"]
+	action, _ := str(req.Values, "action")
+	in := risk.Input{
 		Operation: risk.OpFlowSubmit, IP: ip, Identifier: ident, IdentityID: d.IdentityID, FlowID: f.ID,
-	})
+		CodeResend: *f.Step == stepCode && action == "resend",
+		CodeSubmit: *f.Step == stepCode && hasCode && (action == "" || action == "submit"),
+		// A submit that sends a code to a new address of the identity: the change of
+		// the email address, and its resend.
+		NewAddressCode: (*f.Step == stepSettings && action == "change_email") ||
+			(*f.Step == stepCode && action == "resend" && d.EmailChange.pending()),
+	}
+	if *f.Step == stepCode && d.EmailChange.pending() {
+		// The incorrect codes of a change of the email address count for the identity.
+		in.CodeKey = d.IdentityID
+	}
+	dec, err := e.d.Risk.Evaluate(ctx, t, in)
 	if err != nil {
 		httpx.WriteProblem(w, r, err)
 		return
 	}
 	switch dec.Action {
 	case risk.Block:
-		httpx.WriteProblem(w, r, &httpx.Error{Code: httpx.ErrRateLimited, RetryAfter: blockRetryAfter})
+		var until *time.Time
+		if !dec.Until.IsZero() {
+			until = &dec.Until
+		}
+		httpx.WriteProblem(w, r, rateLimitedUntil(until, time.Now()))
 		return
 	case risk.Delay:
 		if dec.Delay > 0 {
@@ -226,24 +244,19 @@ func (o *op) run(values map[string]json.RawMessage) error {
 	return def.handle(o, values)
 }
 
-// rateLimited returns the problem for a locked identity.
-func (o *op) rateLimited(until *time.Time) *httpx.Error {
+// rateLimited returns the rate_limited problem for a block that ends at until.
+func (o *op) rateLimited(until *time.Time) *httpx.Error { return rateLimitedUntil(until, o.now) }
+
+// rateLimitedUntil returns the rate_limited problem. Retry-After is the time to the
+// end of the block, or blockRetryAfter if the block has no end time.
+func rateLimitedUntil(until *time.Time, now time.Time) *httpx.Error {
 	retry := blockRetryAfter
 	if until != nil {
-		if s := int(math.Ceil(until.Sub(o.now).Seconds())); s > 0 {
+		if s := int(math.Ceil(until.Sub(now).Seconds())); s > 0 {
 			retry = s
 		}
 	}
 	return &httpx.Error{Code: httpx.ErrRateLimited, RetryAfter: retry}
-}
-
-// codeLocked is the problem for an identifier with a lock after code guesses. The
-// lock applies only to email codes: a passkey sign-in stays possible, and the problem
-// code tells the UI to offer it.
-func (o *op) codeLocked(until *time.Time) *httpx.Error {
-	e := o.rateLimited(until)
-	e.Code = httpx.ErrEmailCodeLocked
-	return e
 }
 
 func (o *op) riskInput() risk.Input {

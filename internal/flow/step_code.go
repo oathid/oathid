@@ -117,6 +117,13 @@ func (o *op) issueCode(send bool) error {
 
 // resend makes a new code, at most maxResends times and after resendInterval.
 func (o *op) resend() error {
+	// A block of the source can start after the risk engine evaluated this submit.
+	if until, err := o.e.d.Risk.SourceBlocked(o.ctx, o.q, o.t, o.riskInput()); err != nil || until != nil {
+		if until != nil {
+			o.problem = o.rateLimited(until)
+		}
+		return err
+	}
 	if o.d.Resends >= maxResends || (o.d.CodeSentAt != nil && o.now.Sub(*o.d.CodeSentAt) < resendInterval) {
 		o.status = http.StatusBadRequest
 		o.fb.step = append(o.fb.step, msgResendLimit)
@@ -147,45 +154,43 @@ func (o *op) code(v string) error {
 		o.fb.node("code", msgCodeExpired)
 		return nil
 	}
-	until, err := o.e.d.Risk.IdentifierLocked(o.ctx, o.q, o.t, o.d.Identifier)
-	if err != nil {
+	// The email code ignores a lock of the identity: the risk engine delays the
+	// guesses for an identifier and blocks their source, but it does not lock the
+	// identifier (record 0023). A block of the source can start after the risk engine
+	// evaluated this submit, thus the step examines the block again.
+	if until, err := o.e.d.Risk.SourceBlocked(o.ctx, o.q, o.t, o.riskInput()); err != nil || until != nil {
+		if until != nil {
+			o.problem = o.rateLimited(until)
+		}
 		return err
-	}
-	if o.d.IdentityID != "" {
-		ident, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-		if ident != nil && ident.Locked(o.now) && (until == nil || ident.LockedUntil.After(*until)) {
-			until = ident.LockedUntil
-		}
-	}
-	if until != nil {
-		if err := o.e.d.Risk.Locked(o.ctx, o.q, o.t, o.riskInput()); err != nil {
-			return err
-		}
-		o.problem = o.codeLocked(until)
-		return nil
 	}
 	ok := !o.d.NoCode && len(o.d.CodeHash) > 0 && validCode(v) &&
 		subtle.ConstantTimeCompare(id.Hash(o.f.ID+":"+v), o.d.CodeHash) == 1
 	if !ok {
 		o.d.Attempts++
 		o.dirty = true
-		// The code failures count for each identifier, known or unknown.
+		// The code failures count for each identifier, known or unknown, and for
+		// each source.
 		until, err := o.e.d.Risk.CodeFailure(o.ctx, o.q, o.t, o.riskInput())
 		if err != nil {
 			return err
 		}
+		// After maxCodeAttempts incorrect tries, the code stops: the flow gets the state
+		// failed.
+		failed := o.d.Attempts >= maxCodeAttempts
+		if failed {
+			if err := failFlow(o.ctx, o.q, o.t, o.f, o.d, "too_many_attempts"); err != nil {
+				return err
+			}
+		}
 		if until != nil {
-			o.problem = o.codeLocked(until)
+			o.problem = o.rateLimited(until)
 			return nil
 		}
 		o.status = http.StatusBadRequest
-		if o.d.Attempts >= maxCodeAttempts {
-			return failFlow(o.ctx, o.q, o.t, o.f, o.d, "too_many_attempts")
+		if !failed {
+			o.fb.node("code", msgCodeInvalid)
 		}
-		o.fb.node("code", msgCodeInvalid)
 		return nil
 	}
 

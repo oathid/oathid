@@ -44,6 +44,9 @@ x-oathid-env: &oathid-env
   # http://otel-collector:4318.
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
   OTEL_SERVICE_NAME: oathid
+  # Only the two UI proxies can set X-Forwarded-For (docs/how-to/trusted-proxies.md).
+  # The network "default" below sets their addresses.
+  OATHID_TRUSTED_PROXIES: 172.30.58.10/32,172.30.58.11/32
 
 services:
   postgres:
@@ -124,6 +127,9 @@ services:
     image: oathid-account-ui:dev
     environment:
       OATHID_PUBLIC_UPSTREAM: oathid:8080
+    networks:
+      default:
+        ipv4_address: 172.30.58.10
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -141,6 +147,9 @@ services:
     image: oathid-admin-ui:dev
     environment:
       OATHID_ADMIN_UPSTREAM: oathid:8081
+    networks:
+      default:
+        ipv4_address: 172.30.58.11
     ports:
       - "127.0.0.1:8001:8001"
     depends_on:
@@ -194,6 +203,19 @@ services:
     image: jaegertracing/jaeger:2.23.0
     ports:
       - "127.0.0.1:16686:16686"
+
+# The subnet of the stack. It gives set addresses to the UI proxies, thus
+# OATHID_TRUSTED_PROXIES trusts only these two containers. If the subnet collides
+# with a network on your computer, change it here, at the two proxies and in
+# OATHID_TRUSTED_PROXIES.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.58.0/24
+          # Docker gives the other containers addresses from this range only, thus
+          # no other container gets the address of a UI proxy.
+          ip_range: 172.30.58.128/25
 
 volumes:
   postgres-data:

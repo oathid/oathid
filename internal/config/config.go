@@ -22,6 +22,9 @@ type Config struct {
 	AdminAddr     string
 	DevAdminKey   string
 	LogLevel      string
+	// TrustedProxies is the comma-separated list of the CIDR prefixes of the
+	// proxies that can set X-Forwarded-For. Empty: OathID ignores X-Forwarded-For.
+	TrustedProxies string
 
 	// Role is all, api or worker.
 	Role string
@@ -35,14 +38,15 @@ type Config struct {
 // FromEnv reads the environment.
 func FromEnv() Config {
 	return Config{
-		DatabaseURL:   env("OATHID_DATABASE_URL", "postgres://oathid:oathid@localhost:5432/oathid?sslmode=disable"),
-		SMTPURL:       env("OATHID_SMTP_URL", ""),
-		MasterKeyFile: env("OATHID_MASTER_KEY_FILE", ""),
-		PublicAddr:    env("OATHID_PUBLIC_ADDR", ":8080"),
-		AdminAddr:     env("OATHID_ADMIN_ADDR", ":8081"),
-		DevAdminKey:   env("OATHID_DEV_ADMIN_KEY", ""),
-		LogLevel:      env("OATHID_LOG_LEVEL", "info"),
-		Role:          RoleAll,
+		DatabaseURL:    env("OATHID_DATABASE_URL", "postgres://oathid:oathid@localhost:5432/oathid?sslmode=disable"),
+		SMTPURL:        env("OATHID_SMTP_URL", ""),
+		MasterKeyFile:  env("OATHID_MASTER_KEY_FILE", ""),
+		PublicAddr:     env("OATHID_PUBLIC_ADDR", ":8080"),
+		AdminAddr:      env("OATHID_ADMIN_ADDR", ":8081"),
+		DevAdminKey:    env("OATHID_DEV_ADMIN_KEY", ""),
+		LogLevel:       env("OATHID_LOG_LEVEL", "info"),
+		TrustedProxies: env("OATHID_TRUSTED_PROXIES", ""),
+		Role:           RoleAll,
 	}
 }
 

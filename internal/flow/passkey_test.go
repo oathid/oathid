@@ -182,8 +182,8 @@ func TestPasskeyEnrollAndSignIn(t *testing.T) {
 		t.Fatalf("credentials: %v %v", creds, err)
 	}
 
-	// A lock after code guesses stops email codes for the identity, but not the
-	// passkey sign-in.
+	// A lock of the identity that an earlier release set stops neither the email codes nor
+	// the passkey sign-in (record 0023).
 	until := time.Now().Add(15 * time.Minute)
 	if err := h.s.Q().LockIdentity(context.Background(), h.ten.ID, identityID, until, "code_guessing"); err != nil {
 		t.Fatal(err)
@@ -191,7 +191,7 @@ func TestPasskeyEnrollAndSignIn(t *testing.T) {
 	b3 := h.browser()
 	res = b3.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
 	expectStatus(t, b3.submit(res.body["id"].(string), "identifier", map[string]any{"identifier": "grace@example.com", "method": "email_code"}),
-		http.StatusTooManyRequests, "email_code_locked")
+		http.StatusOK, "")
 
 	// Sign-in with the passkey in a new browser.
 	b2 := h.browser()

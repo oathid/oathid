@@ -1950,7 +1950,14 @@ components:
             - $ref: '#/components/schemas/VelocityRule'
           default: { window_seconds: 300, delay_threshold: 30, block_threshold: 60 }
         identifier_velocity:
-          description: Flow submits for one identifier.
+          description: |
+            Flow submits for one identifier. This rule never blocks a submit that can
+            sign in, because anybody who knows the identifier could then stop the
+            sign-ins of its owner (record 0023). For these submits, the action is
+            `delay` from `delay_threshold`, and also from `block_threshold`. Only the
+            request of the `settings` flow that sends a code to a new email address gets
+            `block` from `block_threshold`. That block protects the owner of the address
+            against emails, and it stops no sign-in.
           allOf:
             - $ref: '#/components/schemas/VelocityRule'
           default: { window_seconds: 900, delay_threshold: 6, block_threshold: 12 }
@@ -1962,12 +1969,24 @@ components:
         code_guessing:
           type: object
           required: [max_failures, lock_seconds]
-          description: After `max_failures` incorrect codes for one identity, the risk engine locks the identity.
+          description: |
+            Incorrect email codes. The rule never locks an identifier (record 0023).
+            After `max_failures` incorrect codes from one IP address in `lock_seconds`,
+            the risk engine blocks the email codes of that IP address for
+            `lock_seconds` (at most one day). After 3 x `max_failures` incorrect codes from one network
+            (the /24 of an IPv4 address, the /64 of an IPv6 address), it blocks the
+            email codes of that network. Then each code submit and each resend of a code
+            from that source gets `429` `rate_limited` with the cause code
+            `code_guessing`. The start of a flow, the identifier step and the other
+            methods stay possible. Other sources stay possible for the same identifier. After 3 incorrect codes for one identifier
+            in `lock_seconds`, each code submit for that identifier gets the action
+            `delay` with the cause code `code_guessing`. The delay is `delay_ms`, and it
+            doubles for each more incorrect code, to a maximum of 10 seconds.
           properties:
             max_failures:
               type: integer
               minimum: 1
-              default: 5
+              default: 10
             lock_seconds:
               type: integer
               minimum: 1
@@ -1977,7 +1996,10 @@ components:
           minimum: 0
           maximum: 10000
           default: 1500
-          description: The time that the action `delay` adds to a response.
+          description: |
+            The time that the action `delay` adds to a response. For incorrect codes
+            for one identifier, the delay starts at this time and doubles (see
+            `code_guessing`).
         updated_at:
           type: string
           format: date-time

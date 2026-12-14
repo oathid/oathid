@@ -210,7 +210,9 @@ type VelocityRule struct {
 	BlockThreshold int `json:"block_threshold"`
 }
 
-// CodeGuessingRule locks an identity after incorrect codes.
+// CodeGuessingRule limits the guesses of codes. After MaxFailures incorrect email
+// codes from one IP address in LockSeconds, the risk engine blocks that IP address
+// for LockSeconds. It never locks an identifier (record 0023).
 type CodeGuessingRule struct {
 	MaxFailures int `json:"max_failures"`
 	LockSeconds int `json:"lock_seconds"`
@@ -231,7 +233,7 @@ func DefaultRiskPolicy() RiskPolicyDoc {
 		IPVelocity:         VelocityRule{WindowSeconds: 300, DelayThreshold: 30, BlockThreshold: 60},
 		IdentifierVelocity: VelocityRule{WindowSeconds: 900, DelayThreshold: 6, BlockThreshold: 12},
 		IPIdentifiers:      VelocityRule{WindowSeconds: 600, DelayThreshold: 5, BlockThreshold: 10},
-		CodeGuessing:       CodeGuessingRule{MaxFailures: 5, LockSeconds: 900},
+		CodeGuessing:       CodeGuessingRule{MaxFailures: 10, LockSeconds: 900},
 		DelayMS:            1500,
 	}
 }

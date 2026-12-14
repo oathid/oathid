@@ -480,8 +480,13 @@ components:
     Problem429:
       description: |
         Problem `rate_limited`: the risk engine or a rate limit stopped the request.
-        Problem `email_code_locked`: too many incorrect codes for the identifier. The
-        email-code method is locked for it, and a passkey sign-in stays possible.
+        After too many incorrect email codes from one source, the risk engine blocks
+        the code submits and the resends of a code from that source (cause code
+        `code_guessing`). Other sources stay possible for the same identifier.
+        Problem `email_code_locked`: the releases with the source block of issue #14
+        (see CHANGELOG.md) do not send it, because their risk engine does not lock the
+        email codes of an identifier. The code stays, because UIs of earlier releases
+        know it.
       headers:
         Retry-After:
           schema:

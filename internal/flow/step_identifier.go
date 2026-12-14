@@ -106,27 +106,8 @@ func (o *op) identifier(raw, name string) error {
 	default:
 		return err
 	}
-	// A lock after code guesses applies to the identifier, for a known and an unknown
-	// identifier alike. Thus the response does not tell which accounts exist.
-	until, err := o.e.d.Risk.IdentifierLocked(o.ctx, o.q, o.t, email)
-	if err != nil {
-		return err
-	}
-	if ident != nil && ident.Locked(o.now) && (until == nil || ident.LockedUntil.After(*until)) {
-		until = ident.LockedUntil
-	}
-	if until != nil {
-		in := o.riskInput()
-		in.Identifier = email
-		if ident != nil {
-			in.IdentityID = ident.ID
-		}
-		if err := o.e.d.Risk.Locked(o.ctx, o.q, o.t, in); err != nil {
-			return err
-		}
-		o.problem = o.codeLocked(until)
-		return nil
-	}
+	// No lock stops the email codes of an identifier (record 0023). Thus the response
+	// is the same for a known and an unknown identifier.
 	o.d.Identifier = email
 	send := false
 	switch {
@@ -193,8 +174,7 @@ func (o *op) passkeyLogin(raw json.RawMessage) error {
 			lookupErr = err
 			return nil, errors.New("unknown identity")
 		}
-		// A lock after code guesses applies only to email codes, thus a person with
-		// a passkey is never locked out.
+		// No lock of the risk engine stops a passkey sign-in.
 		if i.State != "active" {
 			return nil, errors.New("the identity cannot sign in")
 		}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -67,6 +68,8 @@ type App struct {
 	Build telemetry.BuildInfo
 	// metrics has the collectors that read the store.
 	metrics *prometheus.Registry
+	// trusted are the proxies that can set X-Forwarded-For.
+	trusted []netip.Prefix
 }
 
 // BuildInfo identifies the binary: the values of main.version, main.commit and
@@ -79,7 +82,11 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	if cfg.SeedDev || cfg.Dev {
 		fallback = tenant.DevSlug
 	}
-	a := &App{Cfg: cfg, Store: s, Keys: km, Build: BuildInfo{Version: "dev", Commit: "none", Date: "unknown"}}
+	trusted, err := httpx.ParseTrustedProxies(cfg.TrustedProxies)
+	if err != nil {
+		return nil, fmt.Errorf("OATHID_TRUSTED_PROXIES: %w", err)
+	}
+	a := &App{Cfg: cfg, Store: s, Keys: km, Build: BuildInfo{Version: "dev", Commit: "none", Date: "unknown"}, trusted: trusted}
 	a.metrics = telemetry.NewRegistry(s, func() telemetry.BuildInfo { return a.Build })
 	a.Tenants = tenant.NewResolver(s, fallback)
 	a.Sessions = session.New(s)
@@ -116,7 +123,7 @@ func (a *App) publicRouter() chi.Router {
 	// The tenant and CORS middlewares run at the root, thus a CORS preflight request
 	// gets its answer also for a path that has no OPTIONS route. Trace runs before
 	// Recover, thus the problem of a panic has the trace ID.
-	r.Use(httpx.Trace, httpx.Recover, metricsMiddleware("public"), a.tenantUnlessHealth, a.Tenants.CORS)
+	r.Use(httpx.ClientAddress(a.trusted), httpx.Trace, httpx.Recover, metricsMiddleware("public"), a.tenantUnlessHealth, a.Tenants.CORS)
 	r.NotFound(httpx.NotFound)
 	r.MethodNotAllowed(httpx.MethodNotAllowed)
 	a.healthRoutes(r)
@@ -142,7 +149,7 @@ func (a *App) AdminHandler() http.Handler { return a.adminRouter() }
 
 func (a *App) adminRouter() chi.Router {
 	r := chi.NewRouter()
-	r.Use(httpx.Trace, httpx.Recover, metricsMiddleware("admin"))
+	r.Use(httpx.ClientAddress(a.trusted), httpx.Trace, httpx.Recover, metricsMiddleware("admin"))
 	r.NotFound(httpx.NotFound)
 	r.MethodNotAllowed(httpx.MethodNotAllowed)
 	a.healthRoutes(r)

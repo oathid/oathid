@@ -4,6 +4,9 @@ package risk
 
 import (
 	"context"
+	"math"
+	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/oathid/oathid/internal/audit"
@@ -44,7 +47,32 @@ const (
 	sigIPSubmit         = "ip_submit"
 	sigIdentifierSubmit = "identifier_submit"
 	sigIPIdentifier     = "ip_identifier"
-	sigCodeFailure      = "code_failure"
+	// sigCodeFailure is an incorrect email code for an identifier. These signals
+	// give the delay for the identifier.
+	sigCodeFailure = "code_failure"
+	// The incorrect email codes from one source, and the blocks of that source.
+	sigCodeFailureIP      = "code_failure_ip"
+	sigCodeFailureNetwork = "code_failure_network"
+	sigCodeBlockIP        = "code_block_ip"
+	sigCodeBlockNetwork   = "code_block_network"
+)
+
+// The numbers of the code_guessing rule that the policy does not give.
+const (
+	// networkFactor multiplies max_failures for the block of a network.
+	networkFactor = 3
+	// freeCodeFailures is the number of incorrect codes for an identifier in the
+	// window that add no delay.
+	freeCodeFailures = 2
+	// maxCodeDelay is the maximum delay for an identifier. It stays below the usual
+	// timeouts of proxies and clients, thus the owner gets a response.
+	maxCodeDelay = 10 * time.Second
+	// blockSearch is the age of the oldest block signal that the engine reads. The
+	// cleanup removes signals after one day.
+	blockSearch = 24 * time.Hour
+	// blockLayout is the layout of the end of a block in the value of a block signal.
+	// The values have one length, thus they compare as text in time sequence.
+	blockLayout = "2006-01-02T15:04:05.000000000Z"
 )
 
 // factorSignals are the kinds of signals of incorrect second-factor codes, by cause
@@ -62,6 +90,18 @@ type Input struct {
 	IdentityID string
 	FlowID     string
 	SessionID  string
+	// CodeSubmit tells that the submit sends an email code for the identifier.
+	CodeSubmit bool
+	// CodeResend tells that the submit requests a new email code.
+	CodeResend bool
+	// CodeKey is the key of the incorrect codes of the submit, if it is not the
+	// identifier: for example the identity of a change of the email address.
+	CodeKey string
+	// NewAddressCode tells that the submit sends a code to a new address of the
+	// identity (the change of the email address). The rule identifier_velocity can
+	// block it: the block protects the owner of that address against emails, and it
+	// stops no sign-in.
+	NewAddressCode bool
 }
 
 // Decision is the result of one evaluation.
@@ -69,6 +109,8 @@ type Decision struct {
 	Action     string
 	CauseCodes []string
 	Delay      time.Duration
+	// Until is the end of a block of the source after incorrect codes, or zero.
+	Until time.Time
 }
 
 // Engine is the risk engine.
@@ -94,10 +136,23 @@ func (d *Decision) add(action, cause string) {
 	if action == Allow {
 		return
 	}
-	d.CauseCodes = append(d.CauseCodes, cause)
+	if !slices.Contains(d.CauseCodes, cause) {
+		d.CauseCodes = append(d.CauseCodes, cause)
+	}
 	if rank(action) > rank(d.Action) {
 		d.Action = action
 	}
+}
+
+// identifierAction limits the action of a rule for one identifier to delay. A rule
+// for one identifier never blocks a submit that can sign in, because anybody who
+// knows the identifier can then stop all sign-ins of its owner (record 0023). A
+// submit that sends a code to a new address of an identity can get block.
+func identifierAction(a string, in Input) string {
+	if a == Block && !in.NewAddressCode {
+		return Delay
+	}
+	return a
 }
 
 func velocity(r store.VelocityRule, n int) string {
@@ -156,17 +211,169 @@ func (e *Engine) Evaluate(ctx context.Context, t *store.Tenant, in Input) (Decis
 			if err != nil {
 				return err
 			}
-			d.add(velocity(p.IdentifierVelocity, n), CauseIdentifierVelocity)
+			d.add(identifierAction(velocity(p.IdentifierVelocity, n), in), CauseIdentifierVelocity)
 		}
-		if d.Action == Allow {
+		velocityDelay := d.Action == Delay
+		codeDelay, err := e.codeGuessing(ctx, q, t, p, in, now, &d)
+		if err != nil {
+			return err
+		}
+		switch d.Action {
+		case Allow:
 			return nil
-		}
-		if d.Action == Delay {
-			d.Delay = time.Duration(p.DelayMS) * time.Millisecond
+		case Delay:
+			d.Delay = codeDelay
+			if base := time.Duration(p.DelayMS) * time.Millisecond; velocityDelay && base > d.Delay {
+				d.Delay = base
+			}
 		}
 		return e.record(ctx, q, t.ID, in, d, nil)
 	})
 	return d, err
+}
+
+// codeGuessing applies the code_guessing rule to a submit. A code submit or a resend
+// from a source with a block after incorrect codes gets block. The block does not
+// apply to other submits: the start of a flow, the identifier step, passkeys and
+// other methods stay possible. A code submit for an identifier with incorrect codes
+// in the window gets delay, and the function returns the delay.
+func (e *Engine) codeGuessing(ctx context.Context, q *store.Q, t *store.Tenant, p store.RiskPolicyDoc, in Input, now time.Time, d *Decision) (time.Duration, error) {
+	rule := p.CodeGuessing
+	if rule.MaxFailures <= 0 {
+		return 0, nil
+	}
+	window := codeWindow(rule)
+	if in.CodeSubmit || in.CodeResend {
+		until, err := sourceBlock(ctx, q, t, in.IP, rule, now)
+		if err != nil {
+			return 0, err
+		}
+		if !until.IsZero() {
+			d.add(Block, CauseCodeGuessing)
+			d.Until = until
+		}
+	}
+	key := failureKey(in)
+	if !in.CodeSubmit || key == "" {
+		return 0, nil
+	}
+	n, err := q.CountRiskSignals(ctx, t.ID, sigCodeFailure, key, now.Add(-window))
+	if err != nil {
+		return 0, err
+	}
+	delay, ok := CodeDelay(n, time.Duration(p.DelayMS)*time.Millisecond)
+	if ok {
+		d.add(Delay, CauseCodeGuessing)
+	}
+	return delay, nil
+}
+
+// sourceBlock returns the end of the block of the source of an IP address after
+// incorrect codes, or zero if the source has no block. A block signal keeps the end
+// of the block. Thus a subsequent change of lock_seconds does not change a block.
+func sourceBlock(ctx context.Context, q *store.Q, t *store.Tenant, ip string, rule store.CodeGuessingRule, now time.Time) (time.Time, error) {
+	var until time.Time
+	for _, src := range sources(ip, rule.MaxFailures) {
+		v, ok, err := q.MaxRiskSignalValue(ctx, t.ID, src.block, src.key, now.Add(-blockSearch))
+		if err != nil {
+			return time.Time{}, err
+		}
+		if !ok {
+			continue
+		}
+		end, err := time.Parse(blockLayout, v)
+		if err != nil {
+			continue
+		}
+		if end.After(now) && end.After(until) {
+			until = end
+		}
+	}
+	return until, nil
+}
+
+// SourceBlocked tells if the source of a code submit has a block after incorrect
+// codes. The flow calls it in its transaction, immediately before the code check.
+// Thus a submit that the risk engine evaluated before the block started gets no code
+// check.
+// A blocked submit records a block decision with the cause code code_guessing. It
+// returns the end of the block, or nil. Call it in a transaction.
+func (e *Engine) SourceBlocked(ctx context.Context, q *store.Q, t *store.Tenant, in Input) (*time.Time, error) {
+	rule, _, err := e.codeRule(ctx, q, t)
+	if err != nil || rule.MaxFailures <= 0 {
+		return nil, err
+	}
+	until, err := sourceBlock(ctx, q, t, in.IP, rule, e.now().UTC())
+	if err != nil || until.IsZero() {
+		return nil, err
+	}
+	in.Operation = OpFlowSubmit
+	if err := e.record(ctx, q, t.ID, in, Decision{Action: Block, CauseCodes: []string{CauseCodeGuessing}, Until: until}, nil); err != nil {
+		return nil, err
+	}
+	return &until, nil
+}
+
+// CodeDelay returns the delay of a code submit for an identifier with n incorrect
+// codes in the window. Up to freeCodeFailures incorrect codes, no delay applies.
+// After one more incorrect code, the delay is base. It doubles for each more
+// incorrect code, to maxCodeDelay. The second
+// result is false if no delay applies.
+func CodeDelay(n int, base time.Duration) (time.Duration, bool) {
+	if n <= freeCodeFailures {
+		return 0, false
+	}
+	if base <= 0 {
+		return 0, true
+	}
+	delay := base
+	for i := freeCodeFailures + 1; i < n && delay < maxCodeDelay; i++ {
+		delay *= 2
+	}
+	return min(delay, maxCodeDelay), true
+}
+
+// source is one source of code submits: an IP address or its network.
+type source struct {
+	failure, block, key string
+	threshold           int
+}
+
+// sources returns the sources of an IP address: the address and its network (the
+// /24 of an IPv4 address, the /64 of an IPv6 address). The network gets a higher
+// threshold, because more persons can share it.
+func sources(ip string, maxFailures int) []source {
+	if ip == "" {
+		return nil
+	}
+	out := []source{{failure: sigCodeFailureIP, block: sigCodeBlockIP, key: ip, threshold: maxFailures}}
+	if n := network(ip); n != "" {
+		threshold := math.MaxInt
+		if maxFailures <= math.MaxInt/networkFactor {
+			threshold = networkFactor * maxFailures
+		}
+		out = append(out, source{failure: sigCodeFailureNetwork, block: sigCodeBlockNetwork, key: n, threshold: threshold})
+	}
+	return out
+}
+
+// network returns the network of an IP address: the /24 of an IPv4 address, the
+// /64 of an IPv6 address, or an empty string.
+func network(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ""
+	}
+	a = a.Unmap().WithZone("")
+	bits := 64
+	if a.Is4() {
+		bits = 24
+	}
+	pfx, err := a.Prefix(bits)
+	if err != nil {
+		return ""
+	}
+	return pfx.String()
 }
 
 // record writes the audit event and the oathid.risk.decision event of a decision.
@@ -182,6 +389,9 @@ func (e *Engine) record(ctx context.Context, q *store.Q, tenantID string, in Inp
 	details := map[string]any{"action": d.Action, "operation": op}
 	if lockedUntil != nil {
 		details["locked_until"] = lockedUntil.Format(time.RFC3339)
+	}
+	if d.Action == Block && !d.Until.IsZero() {
+		details["blocked_until"] = d.Until.UTC().Format(time.RFC3339)
 	}
 	if err := audit.Write(ctx, q, tenantID, audit.Entry{
 		Action: "risk.decision", TargetType: target, TargetID: targetID, CauseCodes: d.CauseCodes, Details: details,
@@ -206,96 +416,87 @@ func nilIfEmpty(s string) any {
 	return s
 }
 
+// codeWindow returns the window of the code_guessing rule. It is also the time of
+// a block.
+func codeWindow(rule store.CodeGuessingRule) time.Duration {
+	if rule.LockSeconds <= 0 {
+		return 15 * time.Minute
+	}
+	return time.Duration(rule.LockSeconds) * time.Second
+}
+
 func (e *Engine) codeRule(ctx context.Context, q *store.Q, t *store.Tenant) (store.CodeGuessingRule, time.Duration, error) {
 	pol, err := q.GetRiskPolicy(ctx, t.ID)
 	if err != nil {
 		return store.CodeGuessingRule{}, 0, err
 	}
 	rule := pol.Policy.CodeGuessing
-	lock := time.Duration(rule.LockSeconds) * time.Second
-	if lock <= 0 {
-		lock = 15 * time.Minute
-	}
-	return rule, lock, nil
+	return rule, codeWindow(rule), nil
 }
 
-// failureKey is the key of the code failures: the normalized identifier. Thus a known
-// and an unknown identifier get the same responses, and the responses do not tell
-// which accounts exist.
+// failureKey is the key of the code failures of an identifier: the normalized
+// identifier. Thus a known and an unknown identifier get the same responses, and the
+// responses do not tell which accounts exist.
 func failureKey(in Input) string {
+	if in.CodeKey != "" {
+		return in.CodeKey
+	}
 	if in.Identifier != "" {
 		return in.Identifier
 	}
 	return in.IdentityID
 }
 
-// CodeFailure records an incorrect code for an identifier. After the maximum number
-// of failures in the lock window, it returns the end of the lock, and it locks the
-// identity if the identifier belongs to one. Call it in a transaction.
+// CodeFailure records an incorrect email code for an identifier and its source.
+// The code failures of an identifier add a delay to its next code submits, but they
+// never lock the identifier (record 0023). After max_failures incorrect codes from
+// one IP address in the window (networkFactor times as many from one network), the
+// email-code submits of the source get a block for the window. Then CodeFailure records a block decision with
+// the cause code code_guessing and returns the end of the block. Other sources for
+// the same identifier stay possible. Call it in a transaction.
 func (e *Engine) CodeFailure(ctx context.Context, q *store.Q, t *store.Tenant, in Input) (*time.Time, error) {
-	key := failureKey(in)
-	if key == "" {
-		return nil, nil
-	}
 	now := e.now().UTC()
-	rule, lock, err := e.codeRule(ctx, q, t)
+	rule, window, err := e.codeRule(ctx, q, t)
 	if err != nil || rule.MaxFailures <= 0 {
 		return nil, err
 	}
-	if err := q.InsertRiskSignal(ctx, t.ID, sigCodeFailure, key, in.FlowID, now); err != nil {
-		return nil, err
-	}
-	n, err := q.CountRiskSignals(ctx, t.ID, sigCodeFailure, key, now.Add(-lock))
-	if err != nil {
-		return nil, err
-	}
-	if n < rule.MaxFailures {
-		return nil, nil
-	}
-	until := now.Add(lock)
-	if in.IdentityID != "" {
-		if err := q.LockIdentity(ctx, t.ID, in.IdentityID, until, CauseCodeGuessing); err != nil {
+	if key := failureKey(in); key != "" {
+		if err := q.InsertRiskSignal(ctx, t.ID, sigCodeFailure, key, in.FlowID, now); err != nil {
 			return nil, err
 		}
 	}
-	in.Operation = OpFlowSubmit
-	if err := e.record(ctx, q, t.ID, in, Decision{Action: Block, CauseCodes: []string{CauseCodeGuessing}}, &until); err != nil {
-		return nil, err
+	blocked := false
+	// The cleanup removes signals after one day, thus a block lasts at most one day.
+	until := now.Add(min(window, blockSearch))
+	for _, src := range sources(in.IP, rule.MaxFailures) {
+		if err := q.InsertRiskSignal(ctx, t.ID, src.failure, src.key, in.FlowID, now); err != nil {
+			return nil, err
+		}
+		n, err := q.CountRiskSignals(ctx, t.ID, src.failure, src.key, now.Add(-window))
+		if err != nil {
+			return nil, err
+		}
+		if n < src.threshold {
+			continue
+		}
+		if err := q.InsertRiskSignal(ctx, t.ID, src.block, src.key, until.UTC().Format(blockLayout), now); err != nil {
+			return nil, err
+		}
+		blocked = true
 	}
-	return &until, nil
-}
-
-// IdentifierLocked returns the end of the lock of an identifier after code guesses,
-// or nil. It applies also to an identifier without an identity.
-func (e *Engine) IdentifierLocked(ctx context.Context, q *store.Q, t *store.Tenant, identifier string) (*time.Time, error) {
-	if identifier == "" {
+	if !blocked {
 		return nil, nil
 	}
-	now := e.now().UTC()
-	rule, lock, err := e.codeRule(ctx, q, t)
-	if err != nil || rule.MaxFailures <= 0 {
+	in.Operation = OpFlowSubmit
+	if err := e.record(ctx, q, t.ID, in, Decision{Action: Block, CauseCodes: []string{CauseCodeGuessing}, Until: until}, nil); err != nil {
 		return nil, err
 	}
-	n, err := q.CountRiskSignals(ctx, t.ID, sigCodeFailure, identifier, now.Add(-lock))
-	if err != nil || n < rule.MaxFailures {
-		return nil, err
-	}
-	latest, ok, err := q.LatestRiskSignal(ctx, t.ID, sigCodeFailure, identifier, now.Add(-lock))
-	if err != nil || !ok {
-		return nil, err
-	}
-	until := latest.Add(lock)
 	return &until, nil
-}
-
-// Locked records a submit for a locked identity: a block with the cause code
-// identity_locked. Call it in a transaction.
-func (e *Engine) Locked(ctx context.Context, q *store.Q, t *store.Tenant, in Input) error {
-	return e.record(ctx, q, t.ID, in, Decision{Action: Block, CauseCodes: []string{CauseIdentityLocked}}, nil)
 }
 
 // Unlock removes the lock of an identity, the code failures of its identifiers and
-// the incorrect second-factor codes of the identity.
+// the incorrect second-factor codes of the identity. Thus it also removes the delays
+// of its identifiers. It does not remove the block of a source.
 // Call it in a transaction.
 func (e *Engine) Unlock(ctx context.Context, q *store.Q, tenantID, identityID string) error {
 	if err := q.UnlockIdentity(ctx, tenantID, identityID); err != nil {

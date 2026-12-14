@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/oathid/oathid/internal/store"
 )
@@ -386,45 +386,74 @@ func TestSettingsEmailChangeTaken(t *testing.T) {
 	}
 }
 
+// TestSettingsEmailChangeGuessing applies the rules of issue #14 to the code of a
+// change of the email address: the code stops after 5 incorrect tries, the incorrect
+// codes add a delay for the identity, and 10 incorrect codes from one source block
+// the code submits of that source. No lock stops the identity or the address.
 func TestSettingsEmailChangeGuessing(t *testing.T) {
 	h := newHarness(t)
 	h.createIdentity("ada@example.com")
 	h.createIdentity("victim@example.com")
 	b := h.browser()
+	b.ip = "203.0.113.9"
 	signInEmail(t, h, b, "ada@example.com")
 	identityID := identityIDOf(t, b)
-	flowID, _ := startSettings(t, b)
-	expectStatus(t, b.submit(flowID, "settings", map[string]any{"action": "change_email", "email": "victim@example.com"}), http.StatusOK, "")
-	code := h.newestEmail().Code
-	wrong := "000000"
-	if code == wrong {
-		wrong = "111111"
+	guess := func() (string, string, result) {
+		t.Helper()
+		flowID, _ := startSettings(t, b)
+		expectStatus(t, b.submit(flowID, "settings", map[string]any{"action": "change_email", "email": "victim@example.com"}), http.StatusOK, "")
+		code := h.newestEmail().Code
+		wrong := "000000"
+		if code == wrong {
+			wrong = "111111"
+		}
+		var res result
+		for i := 0; i < maxCodeAttempts; i++ {
+			res = b.submit(flowID, "code", map[string]any{"code": wrong})
+			if i < maxCodeAttempts-1 {
+				expectStatus(t, res, http.StatusBadRequest, "")
+			}
+		}
+		return flowID, code, res
 	}
-	// The incorrect codes count for the identity that sends them.
-	var res result
-	for i := 0; i < h.maxCodeFailures(); i++ {
-		res = b.submit(flowID, "code", map[string]any{"code": wrong})
+	// The first code stops after 5 incorrect tries: the flow gets the state failed.
+	flowID, code, res := guess()
+	expectStatus(t, res, http.StatusBadRequest, "")
+	if res.body["state"] != "failed" {
+		t.Fatalf("flow after 5 incorrect codes: %s", res.raw)
 	}
-	expectStatus(t, res, http.StatusTooManyRequests, "email_code_locked")
-	expectStatus(t, b.submit(flowID, "code", map[string]any{"code": code}), http.StatusTooManyRequests, "email_code_locked")
+	expectStatus(t, b.submit(flowID, "code", map[string]any{"code": code}), http.StatusConflict, "flow_not_active")
+	// The incorrect codes count for the identity that sends them: a delay with the
+	// cause code code_guessing.
+	delays := 0
+	for _, ev := range h.auditEvents("risk.decision", identityID) {
+		var det struct{ Action string }
+		if err := json.Unmarshal(ev.Details, &det); err != nil {
+			t.Fatal(err)
+		}
+		if det.Action == "delay" && slices.Contains(ev.CauseCodes, "code_guessing") {
+			delays++
+		}
+	}
+	if delays == 0 {
+		t.Fatal("no delay decision with code_guessing for the identity")
+	}
+	// The 10th incorrect code from the source blocks the code submits of the source.
+	flowID, code, res = guess()
+	expectStatus(t, res, http.StatusTooManyRequests, "rate_limited")
 	if h.traitsOf(identityID)["email"] != "ada@example.com" {
 		t.Fatal("a guess changed the address")
 	}
-	found := false
-	for _, ev := range h.auditEvents("risk.decision", identityID) {
-		for _, c := range ev.CauseCodes {
-			found = found || c == "code_guessing"
-		}
-	}
-	if !found {
-		t.Fatal("no risk.decision audit event with code_guessing")
-	}
 	ident, err := h.s.Q().GetIdentity(context.Background(), h.ten.ID, identityID)
-	if err != nil || !ident.Locked(time.Now()) {
-		t.Fatalf("the identity that guessed is not locked: %+v %v", ident, err)
+	if err != nil || ident.LockedUntil != nil {
+		t.Fatalf("the identity that guessed has a lock: %+v %v", ident, err)
 	}
-	// The guesses do not lock the address of the other person.
+	// The guesses do not lock the address of the other person, and the identity that
+	// guessed signs in from a different source.
 	signInEmail(t, h, h.browser(), "victim@example.com")
+	other := h.browser()
+	other.ip = "198.51.100.20"
+	signInEmail(t, h, other, "ada@example.com")
 }
 
 // TestSettingsEmailChangeVelocity makes sure that the velocity rules count a change of
