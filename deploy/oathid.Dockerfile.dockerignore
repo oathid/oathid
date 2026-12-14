@@ -5,6 +5,8 @@
 !go.sum
 !cmd/
 !internal/
+!module/
+!ext/
 !migrations/
 !api/
 !docs/errors/

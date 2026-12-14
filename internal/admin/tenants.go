@@ -2,9 +2,11 @@ package admin
 
 import (
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/oathid/oathid/internal/i18n"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/tenant"
+	"github.com/oathid/oathid/module"
 )
 
 var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,62}$`)
@@ -34,6 +37,12 @@ type settingsDoc struct {
 	Locales                       []string           `json:"locales,omitempty"`
 	WebAuthn                      store.WebAuthnConf `json:"webauthn"`
 	Hooks                         store.HookSettings `json:"hooks"`
+	// Modules selects a module for each slot of the interface catalog.
+	Modules map[string]string `json:"modules,omitempty"`
+	// stored holds the stored modules of the tenant for an update. The validation
+	// does not examine a module that does not change: thus a tenant whose module is
+	// not in the binary stays editable.
+	stored map[string]string
 }
 
 // maxLocales is the maximum number of locales of a tenant.
@@ -66,6 +75,7 @@ func settingsDocOf(s store.TenantSettings) settingsDoc {
 		Locales:                       s.Locales,
 		WebAuthn:                      s.WebAuthn,
 		Hooks:                         s.Hooks,
+		Modules:                       s.Modules,
 	}
 }
 
@@ -82,6 +92,7 @@ func (d settingsDoc) store() store.TenantSettings {
 		Locales:                       d.Locales,
 		WebAuthn:                      d.WebAuthn,
 		Hooks:                         d.Hooks,
+		Modules:                       d.Modules,
 	}
 }
 
@@ -110,6 +121,7 @@ func (d *settingsDoc) validate(e *fieldErrs) {
 		e.add("/settings/email_from", "too_long", "")
 	}
 	d.validateLocales(e)
+	d.validateModules(e)
 	for i, o := range d.WebAuthn.Origins {
 		if !isOrigin(o) {
 			e.add("/settings/webauthn/origins/"+itoa(i), "invalid_origin", "an origin has a scheme, a host and an optional port")
@@ -147,6 +159,38 @@ func (d *settingsDoc) validate(e *fieldErrs) {
 			e.add(p+"/secret", "invalid", "the secret must be whsec_ and at least 16 bytes in standard Base64")
 		}
 	}
+}
+
+// validateModules does a check of the module of each slot: the slot is in the
+// catalog, the binary has the module, and the module implements the interface of
+// the slot.
+func (d *settingsDoc) validateModules(e *fieldErrs) {
+	slots := make([]string, 0, len(d.Modules))
+	for slot := range d.Modules {
+		slots = append(slots, slot)
+	}
+	sort.Strings(slots)
+	for _, slot := range slots {
+		if prev, ok := d.stored[slot]; ok && prev == d.Modules[slot] {
+			continue
+		}
+		p := "/settings/modules/" + pointerToken(slot)
+		err := module.Check(slot, d.Modules[slot])
+		switch {
+		case err == nil:
+		case errors.Is(err, module.ErrUnknownSlot):
+			e.add(p, "invalid", "the slot does not exist: the slots are "+strings.Join(module.Slots(), ", "))
+		case errors.Is(err, module.ErrUnknownModule):
+			e.add(p, "not_found", "this binary has no module with this ID")
+		default:
+			e.add(p, "invalid", "the module does not implement "+strings.Join(module.SlotInterfaces(slot), " or "))
+		}
+	}
+}
+
+// pointerToken escapes a member name for a JSON Pointer (RFC 6901).
+func pointerToken(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "~", "~0"), "/", "~1")
 }
 
 // validateLocales does a check of the locale settings. It sets each valid tag to its
@@ -298,6 +342,7 @@ type settingsOut struct {
 	Locales                       []string           `json:"locales"`
 	WebAuthn                      store.WebAuthnConf `json:"webauthn"`
 	Hooks                         hooksOut           `json:"hooks"`
+	Modules                       map[string]string  `json:"modules"`
 }
 
 type tenantOut struct {
@@ -327,6 +372,18 @@ func hookView(c *store.HookConfig) *hookOut {
 	return o
 }
 
+// modulesView returns the module of each slot: the module of the setting, or the
+// built-in module of the slot.
+func modulesView(mods map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, slot := range module.Slots() {
+		if id := module.Selected(mods, slot); id != "" {
+			out[slot] = id
+		}
+	}
+	return out
+}
+
 func secs(d time.Duration) int { return int(d / time.Second) }
 
 func tenantView(t *store.Tenant) tenantOut {
@@ -349,6 +406,7 @@ func tenantView(t *store.Tenant) tenantOut {
 				AfterRegistration:  hookView(s.Hooks.AfterRegistration),
 				BeforeToken:        hookView(s.Hooks.BeforeToken),
 			},
+			Modules: modulesView(s.Modules),
 		},
 		CreatedAt: utc(t.CreatedAt), UpdatedAt: utc(t.UpdatedAt),
 	}
@@ -450,8 +508,15 @@ func (a *API) updateTenant(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		d.Slug = cur.Slug
+		d.Settings.stored = cur.Settings.Modules
 		if err := d.validate(false); err != nil {
 			return err
+		}
+		// The keys of the tenant stay in the key driver that made them. A change of
+		// the driver must have a transition of the keys, which OathID does not have.
+		if was, now := module.Selected(cur.Settings.Modules, module.SlotKeyDriver), module.Selected(d.Settings.Modules, module.SlotKeyDriver); was != now {
+			return httpx.Invalid(httpx.FieldError{Pointer: "/settings/modules/" + module.SlotKeyDriver, Code: "not_permitted",
+				Detail: "the key driver of a tenant cannot change after the creation of the tenant"})
 		}
 		t = cur
 		t.Name, t.Domain, t.Issuer, t.UIURL, t.Settings = d.Name, d.Domain, d.Issuer, d.UIURL, d.Settings.store()

@@ -1,5 +1,6 @@
-// Package keys makes, rotates and uses the signing keys of each tenant. The open
-// core encrypts private keys with a master key from a file.
+// Package keys makes, rotates and uses the signing keys of each tenant. The key
+// driver of the tenant (keys.Driver/v1) keeps the private keys. The built-in driver
+// keys.local encrypts the private keys with a master key from a file.
 package keys
 
 import (

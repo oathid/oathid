@@ -34,6 +34,10 @@ type TenantSettings struct {
 	Locales                       []string     `json:"locales,omitempty"`
 	WebAuthn                      WebAuthnConf `json:"webauthn"`
 	Hooks                         HookSettings `json:"hooks"`
+	// Modules selects a module for each slot of the interface catalog: the slot name
+	// to the module ID, for example "keys.driver" to "keys.local". A slot without a
+	// value uses its built-in module.
+	Modules map[string]string `json:"modules,omitempty"`
 }
 
 // WebAuthnConf is the WebAuthn relying party of a tenant.

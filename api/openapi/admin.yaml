@@ -1750,6 +1750,28 @@ components:
               example: [http://localhost:8000]
         hooks:
           $ref: '#/components/schemas/HookSettings'
+        modules:
+          type: object
+          description: |
+            The module of each slot of the interface catalog: the slot name to the
+            module ID. A slot without a value uses its built-in module. A response
+            gives each slot with its module. `docs/reference/interface-catalog.md`
+            lists the slots and their interfaces.
+
+            The module must be in the binary and implement the interface of the
+            slot. The key driver (`keys.driver`) of a tenant cannot change after the
+            creation of the tenant. Else the response is `validation_failed` with
+            the pointer `/settings/modules/<slot>` and one of these codes:
+
+            - `not_found`: the binary has no module with the ID.
+            - `invalid`: the slot does not exist, or the module implements a
+              different interface.
+            - `not_permitted`: the request changes the key driver.
+          additionalProperties:
+            type: string
+            maxLength: 100
+          example:
+            keys.driver: keys.local
     HookSettings:
       type: object
       description: The hooks of the tenant. `api/openapi/hooks.yaml` gives the request and response bodies.

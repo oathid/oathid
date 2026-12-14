@@ -32,6 +32,7 @@ import (
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/telemetry"
 	"github.com/oathid/oathid/internal/tenant"
+	"github.com/oathid/oathid/module"
 )
 
 // SetupLogging sets JSON logs on stderr with the level. The logs have the trace,
@@ -358,6 +359,10 @@ func Run(ctx context.Context, cfg config.Config, build BuildInfo) error {
 	}
 	app.Build = build
 	slog.InfoContext(ctx, "OathID starting", "version", build.Version, "commit", build.Commit, "role", cfg.Role)
+	// A module of a deprecated interface works for one more minor release only.
+	for _, w := range module.Warnings() {
+		slog.WarnContext(ctx, w)
+	}
 
 	errc := make(chan error, 3)
 	var servers []*http.Server

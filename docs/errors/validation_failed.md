@@ -21,6 +21,10 @@ One or more fields of the request do not obey the schema of the API. The `errors
   4.5. The border of an input and the focus ring need 3.
 - A color token of a theme is not in the form `#rgb` or `#rrggbb`. The field error has
   the code `color_format`.
+- A module of `settings.modules` of a tenant is not in the binary, or it does not
+  implement the interface of its slot. The
+  [interface catalog](../reference/interface-catalog.md) gives the codes of the field
+  errors.
 
 ## What to do
 
