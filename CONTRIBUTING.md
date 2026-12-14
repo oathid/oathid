@@ -24,9 +24,11 @@ OpenAPI documents in `api/openapi/`.
 
 ## Repositories
 
-This repository holds the Go server only: `cmd/`, `internal/`, `migrations/`,
-`api/openapi/`, `docs/`, `deploy/` and `.github/`. It contains no Node.js tooling. Its
-hooks and CI scripts use Go or POSIX shell.
+This repository holds the Go server only: `cmd/`, `internal/`, `module/`, `ext/`,
+`migrations/`, `api/openapi/`, `docs/`, `deploy/` and `.github/`. It contains no Node.js
+tooling. Its hooks and CI scripts use Go or POSIX shell. The packages in `module/` and
+`ext/` are public: they are the [interface catalog](docs/reference/interface-catalog.md)
+for the modules in other Go modules.
 
 The TypeScript flow SDK, the web components, the first-party UIs, the sample app and
 the end-to-end gates are in the repository `oathid/sdk-node`. A change of the API must have

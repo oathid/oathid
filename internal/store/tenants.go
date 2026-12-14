@@ -47,6 +47,22 @@ func (q *Q) GetTenant(ctx context.Context, id string) (*Tenant, error) {
 	return scanTenant(q.db.QueryRow(ctx, `SELECT `+tenantCols+` FROM tenants WHERE id = $1`, id))
 }
 
+// GetTenantModules reads settings.modules of a tenant: the module of each slot of
+// the interface catalog. A slot without a value uses its built-in module.
+func (q *Q) GetTenantModules(ctx context.Context, id string) (map[string]string, error) {
+	var raw []byte
+	if err := q.db.QueryRow(ctx, `SELECT settings->'modules' FROM tenants WHERE id = $1`, id).Scan(&raw); err != nil {
+		return nil, mapErr(err)
+	}
+	var mods map[string]string
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &mods); err != nil {
+			return nil, err
+		}
+	}
+	return mods, nil
+}
+
 // GetTenantBySlug reads a tenant by slug.
 func (q *Q) GetTenantBySlug(ctx context.Context, slug string) (*Tenant, error) {
 	return scanTenant(q.db.QueryRow(ctx, `SELECT `+tenantCols+` FROM tenants WHERE slug = $1`, slug))

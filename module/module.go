@@ -1,0 +1,244 @@
+// Package module is the registry of the modules of OathID at compile time, as in
+// Caddy (record 0011).
+//
+// A module is Go code in the process that implements one interface of the catalog,
+// for example keys.Driver/v1. OathID never loads code at runtime. To add a module,
+// make a custom binary that imports the package of the module. The package registers
+// the module from an init function:
+//
+//	func init() {
+//		module.Register(module.KeyDriverV1, module.Info[keys.Driver]{
+//			ID:      "keys.acme",
+//			CoreAPI: module.CoreAPIv1_0,
+//			New:     newDriver,
+//		})
+//	}
+//
+// The member settings.modules of a tenant selects a module for a slot by its module
+// ID, for example {"keys.driver": "keys.acme"}. The reference page of the interface
+// catalog (docs/reference/interface-catalog.md) lists the interfaces, their slots and
+// their built-in modules.
+package module
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"sort"
+	"sync"
+)
+
+// APIVersion is a version of the core API: this package, the Context and the
+// interfaces of the catalog. A module cannot make an APIVersion: it uses one of the
+// CoreAPI variables, for example CoreAPIv1_0.
+//
+// A core has a variable for each core API version that it supports. If a newer
+// version is necessary for a module, an older core does not have its variable. Then
+// the Go compiler stops the build of the binary with this message:
+//
+//	undefined: module.CoreAPIv1_1
+//
+// In a new major version of the core API, the core removes the variables of the
+// previous major version. Then the build of a module for the previous major version
+// stops in the same way.
+type APIVersion struct {
+	major, minor int
+}
+
+// The core API versions of this core.
+var (
+	// CoreAPIv1_0 is the core API version 1.0: the registry and the interfaces
+	// keys.Driver/v1, intelligence.Source/v1, audit.Sink/v1 and
+	// replication.Replicator/v1.
+	CoreAPIv1_0 = APIVersion{major: 1, minor: 0}
+)
+
+// CoreAPI returns the newest core API version of this core.
+func CoreAPI() APIVersion { return CoreAPIv1_0 }
+
+// Major returns the major version.
+func (v APIVersion) Major() int { return v.major }
+
+// Minor returns the minor version.
+func (v APIVersion) Minor() int { return v.minor }
+
+// String returns the version as "1.0".
+func (v APIVersion) String() string { return fmt.Sprintf("%d.%d", v.major, v.minor) }
+
+// IsZero tells if v is the zero value, which is not a version.
+func (v APIVersion) IsZero() bool { return v == APIVersion{} }
+
+// Less tells if v is older than w.
+func (v APIVersion) Less(w APIVersion) bool {
+	if v.major != w.major {
+		return v.major < w.major
+	}
+	return v.minor < w.minor
+}
+
+// Context is the environment of a module when the core makes an instance of it.
+type Context struct {
+	context.Context
+	// Logger writes the logs of the module. The logs must not contain personal data
+	// or secrets.
+	Logger *slog.Logger
+}
+
+// Info is the registration of a module. T is the Go interface of the interface of
+// the catalog that the module implements, for example keys.Driver.
+type Info[T any] struct {
+	// ID is the module ID: words of lowercase letters, digits and "_", with a "."
+	// between two words, for example "keys.acme". The ID is unique in a binary.
+	ID string
+	// CoreAPI is the core API version that is necessary for the module. Use one of
+	// the CoreAPI variables. It must not be older than the version that added the
+	// interface.
+	CoreAPI APIVersion
+	// New makes an instance of the module. The core calls it one time for each
+	// process, when it first needs the module.
+	New func(Context) (T, error)
+}
+
+// Entry gives the data of a registered module.
+type Entry struct {
+	// ID is the module ID, for example "keys.local".
+	ID string
+	// Interface is the ID of the interface that the module implements, for example
+	// "keys.Driver/v1".
+	Interface string
+	// CoreAPI is the core API version that is necessary for the module.
+	CoreAPI APIVersion
+}
+
+type registered struct {
+	Entry
+	newAny func(Context) (any, error)
+}
+
+var (
+	mu      sync.RWMutex
+	modules = map[string]*registered{}
+)
+
+var idRe = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
+
+// maxIDLength is the maximum length of a module ID.
+const maxIDLength = 100
+
+// ValidID tells if id has the form of a module ID.
+func ValidID(id string) bool { return len(id) <= maxIDLength && idRe.MatchString(id) }
+
+// Register adds a module to the registry. Call it from an init function. It panics
+// if the registration is not correct, or if a module with the same ID is in the
+// registry. Thus a binary with an incorrect module does not start.
+func Register[T any](iface *Interface[T], m Info[T]) {
+	if iface == nil {
+		panic("module: Register: the interface is nil")
+	}
+	if !ValidID(m.ID) {
+		panic(fmt.Sprintf("module: Register: %q is not a valid module ID", m.ID))
+	}
+	if m.New == nil {
+		panic(fmt.Sprintf("module: Register: the module %s has no New function", m.ID))
+	}
+	if m.CoreAPI.IsZero() {
+		panic(fmt.Sprintf("module: Register: the module %s does not give its core API version", m.ID))
+	}
+	if m.CoreAPI.Less(iface.info.Since) {
+		panic(fmt.Sprintf("module: Register: the module %s implements %s, which needs core API %s or newer: the module gives %s",
+			m.ID, iface.info.ID, iface.info.Since, m.CoreAPI))
+	}
+	newT := m.New
+	r := &registered{
+		Entry:  Entry{ID: m.ID, Interface: iface.info.ID, CoreAPI: m.CoreAPI},
+		newAny: func(c Context) (any, error) { return newT(c) },
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if _, dup := modules[m.ID]; dup {
+		panic(fmt.Sprintf("module: Register: the module %s is already registered", m.ID))
+	}
+	modules[m.ID] = r
+}
+
+// Get returns the registered module with the ID.
+func Get(id string) (Entry, bool) {
+	mu.RLock()
+	defer mu.RUnlock()
+	r, ok := modules[id]
+	if !ok {
+		return Entry{}, false
+	}
+	return r.Entry, true
+}
+
+// List returns the registered modules in the sequence of their IDs.
+func List() []Entry {
+	mu.RLock()
+	out := make([]Entry, 0, len(modules))
+	for _, r := range modules {
+		out = append(out, r.Entry)
+	}
+	mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// The errors of New and Check.
+var (
+	// ErrUnknownModule tells that the binary has no module with the ID.
+	ErrUnknownModule = errors.New("module: the binary has no module with this ID")
+	// ErrWrongInterface tells that the module does not implement the interface.
+	ErrWrongInterface = errors.New("module: the module does not implement the interface")
+	// ErrUnknownSlot tells that the catalog has no slot with the name.
+	ErrUnknownSlot = errors.New("module: the catalog has no slot with this name")
+)
+
+// New makes an instance of the module with the ID. The module must implement the
+// interface.
+func New[T any](iface *Interface[T], id string, c Context) (T, error) {
+	var zero T
+	mu.RLock()
+	r, ok := modules[id]
+	mu.RUnlock()
+	if !ok {
+		return zero, fmt.Errorf("%w: %s", ErrUnknownModule, id)
+	}
+	if r.Interface != iface.info.ID {
+		return zero, fmt.Errorf("%w: the module %s implements %s, not %s", ErrWrongInterface, id, r.Interface, iface.info.ID)
+	}
+	if c.Context == nil {
+		c.Context = context.Background()
+	}
+	if c.Logger == nil {
+		c.Logger = slog.Default()
+	}
+	c.Logger = c.Logger.With("module", id)
+	v, err := r.newAny(c)
+	if err != nil {
+		return zero, fmt.Errorf("module: make the module %s: %w", id, err)
+	}
+	// Register makes sure that the New function of the module returns a T. A nil
+	// value is not an instance.
+	t, ok := v.(T)
+	if !ok {
+		return zero, fmt.Errorf("module: the module %s gave no instance", id)
+	}
+	return t, nil
+}
+
+// Warnings returns a warning for each registered module that implements a
+// deprecated interface. The build of a custom binary and the start of the server
+// show them.
+func Warnings() []string {
+	var out []string
+	for _, e := range List() {
+		info, ok := LookupInterface(e.Interface)
+		if ok && info.Deprecated != "" {
+			out = append(out, fmt.Sprintf("the module %s implements %s, which is deprecated: %s", e.ID, e.Interface, info.Deprecated))
+		}
+	}
+	return out
+}

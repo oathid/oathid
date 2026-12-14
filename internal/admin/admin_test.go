@@ -28,6 +28,7 @@ type harness struct {
 	t       *testing.T
 	s       *store.Store
 	h       http.Handler
+	km      *keys.Manager
 	owner   string
 	ownerID string
 }
@@ -43,7 +44,7 @@ func newHarness(t *testing.T) *harness {
 	r.Use(httpx.Trace)
 	r.NotFound(httpx.NotFound)
 	r.Route("/admin/v1", func(r chi.Router) { api.Routes(r) })
-	h := &harness{t: t, s: s, h: r}
+	h := &harness{t: t, s: s, h: r, km: km}
 	h.owner, h.ownerID = h.key(admin.RoleOwner, nil)
 	return h
 }

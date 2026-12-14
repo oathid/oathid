@@ -289,7 +289,7 @@ jobs:
           # if it changes the server or the files of this job.
           run=true
           if [ "$EVENT" = pull_request ]; then
-            pattern='^(internal/|cmd/|migrations/|go\.mod$|go\.sum$|deploy/oathid\.Dockerfile|scripts/conformance/|\.github/workflows/ci\.yml$)'
+            pattern='^(internal/|cmd/|module/|ext/|migrations/|go\.mod$|go\.sum$|deploy/oathid\.Dockerfile|scripts/conformance/|\.github/workflows/ci\.yml$)'
             if ! git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -Eq "$pattern"; then
               run=false
               echo "The pull request does not change the server or the conformance job. The suite does not run."

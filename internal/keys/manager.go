@@ -7,28 +7,33 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/cryptosigner"
 
+	extkeys "github.com/oathid/oathid/ext/keys"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/store"
 )
 
-// Key is a signing key of a tenant with its private key.
+// Key is a signing key of a tenant.
 type Key struct {
-	KID       string
-	Alg       jose.SignatureAlgorithm
-	State     string
+	KID   string
+	Alg   jose.SignatureAlgorithm
+	State string
+	// Private is the signer of the private key. Only a key from Current has it.
 	Private   crypto.Signer
 	Public    jose.JSONWebKey
 	CreatedAt time.Time
 	Activated *time.Time
+	// handle is the handle of the private key in the key driver of the tenant.
+	handle []byte
 }
 
 // ID returns the key ID. Key implements the key interfaces of zitadel/oidc.
@@ -76,9 +81,13 @@ type tenantKeys struct {
 	loaded  time.Time
 	current map[jose.SignatureAlgorithm]*Key
 	all     []*Key
+	// signers are the signers of the current keys, by key ID. The manager gets a
+	// signer from the key driver when it first signs with the key.
+	signers map[string]crypto.Signer
 }
 
-// Manager makes, rotates and uses the signing keys.
+// Manager makes, rotates and uses the signing keys. The key driver of each tenant
+// keeps the private keys (keys.Driver/v1).
 type Manager struct {
 	store *store.Store
 	mk    *MasterKey
@@ -86,11 +95,16 @@ type Manager struct {
 
 	mu    sync.Mutex
 	cache map[string]*tenantKeys
+
+	// dmu protects drivers: the instance of each key driver, by module ID.
+	dmu     sync.Mutex
+	drivers map[string]*driverSlot
 }
 
 // NewManager makes a key manager.
 func NewManager(s *store.Store, mk *MasterKey) *Manager {
-	return &Manager{store: s, mk: mk, ttl: 30 * time.Second, cache: map[string]*tenantKeys{}}
+	return &Manager{store: s, mk: mk, ttl: 30 * time.Second, cache: map[string]*tenantKeys{},
+		drivers: map[string]*driverSlot{}}
 }
 
 // MasterKey returns the master key, for secrets of other modules.
@@ -111,17 +125,18 @@ func generate(alg jose.SignatureAlgorithm) (crypto.Signer, error) {
 	return nil, fmt.Errorf("keys: the algorithm %s is not supported", alg)
 }
 
-func (m *Manager) newKey(ctx context.Context, q *store.Q, tenantID string, alg jose.SignatureAlgorithm, state string, now time.Time) error {
-	priv, err := generate(alg)
-	if err != nil {
-		return err
-	}
+// newKey makes a key with the driver d and adds it with q. The store keeps the
+// handle of the driver in the column of the encrypted private key.
+func (m *Manager) newKey(ctx context.Context, q *store.Q, d extkeys.Driver, tenantID string, alg jose.SignatureAlgorithm, state string, now time.Time) error {
 	kid := id.New(id.SigningKey)
-	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	g, err := d.Generate(ctx, extkeys.Key{TenantID: tenantID, ID: kid, Algorithm: extkeys.Algorithm(alg)})
 	if err != nil {
+		return fmt.Errorf("%w: make a %s key: %w", ErrDriver, alg, err)
+	}
+	if err := checkGenerated(alg, g); err != nil {
 		return err
 	}
-	pub := jose.JSONWebKey{Key: priv.Public(), KeyID: kid, Algorithm: string(alg), Use: "sig"}
+	pub := jose.JSONWebKey{Key: g.Public, KeyID: kid, Algorithm: string(alg), Use: "sig"}
 	pubJSON, err := pub.MarshalJSON()
 	if err != nil {
 		return err
@@ -131,7 +146,7 @@ func (m *Manager) newKey(ctx context.Context, q *store.Q, tenantID string, alg j
 		KID:           kid,
 		Alg:           string(alg),
 		State:         state,
-		PrivateKeyEnc: m.mk.Seal(der, tenantID+":"+kid),
+		PrivateKeyEnc: g.Handle,
 		PublicJWK:     pubJSON,
 	}
 	if state == store.KeyCurrent {
@@ -164,6 +179,17 @@ func (m *Manager) ensure(ctx context.Context, q *store.Q, tenantID string) (bool
 	}
 	now := time.Now().UTC()
 	changed := false
+	// The driver of the tenant, only if a key is necessary.
+	var d extkeys.Driver
+	newKey := func(alg jose.SignatureAlgorithm, state string) error {
+		if d == nil {
+			var err error
+			if d, err = m.driver(ctx, q, tenantID); err != nil {
+				return err
+			}
+		}
+		return m.newKey(ctx, q, d, tenantID, alg, state, now)
+	}
 	// The order is important: release 0.1 signs with its oldest current key, thus
 	// OathID makes the RS256 keys before the ES256 keys.
 	for _, alg := range Algorithms {
@@ -176,13 +202,13 @@ func (m *Manager) ensure(ctx context.Context, q *store.Q, tenantID string) (bool
 			changed = true
 		}
 		if current == "" {
-			if err := m.newKey(ctx, q, tenantID, alg, store.KeyCurrent, now); err != nil {
+			if err := newKey(alg, store.KeyCurrent); err != nil {
 				return false, err
 			}
 			changed = true
 		}
 		if next == "" {
-			if err := m.newKey(ctx, q, tenantID, alg, store.KeyNext, now); err != nil {
+			if err := newKey(alg, store.KeyNext); err != nil {
 				return false, err
 			}
 			changed = true
@@ -209,6 +235,12 @@ func (m *Manager) EnsureAll(ctx context.Context) (int, error) {
 			changed, err = m.ensure(ctx, q, tid)
 			return err
 		})
+		if errors.Is(err, ErrDriver) {
+			// The key driver of one tenant does not stop the keys of the other
+			// tenants.
+			slog.WarnContext(ctx, "keys: the key driver of a tenant failed", "tenant", tid, "err", err)
+			continue
+		}
 		if err != nil {
 			return n, fmt.Errorf("keys: make the keys of tenant %s: %w", tid, err)
 		}
@@ -271,26 +303,16 @@ func (m *Manager) load(ctx context.Context, tenantID string) (*tenantKeys, error
 	if err != nil {
 		return nil, err
 	}
-	tk = &tenantKeys{loaded: time.Now(), current: map[jose.SignatureAlgorithm]*Key{}}
+	// The public keys come from the store. Thus the JWKS and the checks of the
+	// signatures do not use the key driver.
+	tk = &tenantKeys{loaded: time.Now(), current: map[jose.SignatureAlgorithm]*Key{}, signers: map[string]crypto.Signer{}}
 	for _, r := range rows {
-		der, err := m.mk.Open(r.PrivateKeyEnc, tenantID+":"+r.KID)
-		if err != nil {
-			return nil, fmt.Errorf("keys: decrypt key %s: %w", r.KID, err)
-		}
-		pk, err := x509.ParsePKCS8PrivateKey(der)
-		if err != nil {
-			return nil, err
-		}
-		signer, ok := pk.(crypto.Signer)
-		if !ok {
-			return nil, errors.New("keys: the private key is not a signer")
-		}
 		var pub jose.JSONWebKey
 		if err := json.Unmarshal(r.PublicJWK, &pub); err != nil {
 			return nil, err
 		}
-		k := &Key{KID: r.KID, Alg: jose.SignatureAlgorithm(r.Alg), State: r.State, Private: signer, Public: pub,
-			CreatedAt: r.CreatedAt, Activated: r.ActivatedAt}
+		k := &Key{KID: r.KID, Alg: jose.SignatureAlgorithm(r.Alg), State: r.State, Public: pub,
+			CreatedAt: r.CreatedAt, Activated: r.ActivatedAt, handle: r.PrivateKeyEnc}
 		tk.all = append(tk.all, k)
 		// The rows are in the order of creation, the newest first. If an algorithm
 		// has two current keys, the oldest key applies, as in release 0.1.
@@ -304,7 +326,8 @@ func (m *Manager) load(ctx context.Context, tenantID string) (*tenantKeys, error
 	return tk, nil
 }
 
-// Current returns the current signing key of the tenant for the algorithm.
+// Current returns the current signing key of the tenant for the algorithm, with
+// the signer of its private key.
 func (m *Manager) Current(ctx context.Context, tenantID string, alg jose.SignatureAlgorithm) (*Key, error) {
 	tk, err := m.load(ctx, tenantID)
 	if err != nil {
@@ -314,7 +337,39 @@ func (m *Manager) Current(ctx context.Context, tenantID string, alg jose.Signatu
 	if k == nil {
 		return nil, ErrNoKey
 	}
-	return k, nil
+	s, err := m.signer(ctx, tenantID, tk, k)
+	if err != nil {
+		return nil, err
+	}
+	out := *k
+	out.Private = s
+	return &out, nil
+}
+
+// signer returns the signer of the key k from the key driver of the tenant.
+func (m *Manager) signer(ctx context.Context, tenantID string, tk *tenantKeys, k *Key) (crypto.Signer, error) {
+	m.mu.Lock()
+	s := tk.signers[k.KID]
+	m.mu.Unlock()
+	if s != nil {
+		return s, nil
+	}
+	d, err := m.driver(ctx, m.store.Q(), tenantID)
+	if err != nil {
+		return nil, err
+	}
+	s, err = d.Signer(ctx, extkeys.Key{TenantID: tenantID, ID: k.KID, Algorithm: extkeys.Algorithm(k.Alg)}, k.handle)
+	if err != nil {
+		return nil, fmt.Errorf("%w: open key %s: %w", ErrDriver, k.KID, err)
+	}
+	// The signer must have the key of the JWKS. Else the clients refuse the tokens.
+	if isNil(s) || !samePublic(s, k.Public.Key) {
+		return nil, fmt.Errorf("%w: the driver gave a signer that does not match key %s", ErrDriver, k.KID)
+	}
+	m.mu.Lock()
+	tk.signers[k.KID] = s
+	m.mu.Unlock()
+	return s, nil
 }
 
 // Published returns the next, the current and the previous keys of the tenant, for
@@ -358,7 +413,7 @@ func (m *Manager) Sign(ctx context.Context, tenantID string, alg jose.SignatureA
 		return "", err
 	}
 	opts := (&jose.SignerOptions{}).WithType(jose.ContentType(typ))
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: k.Alg, Key: jose.JSONWebKey{Key: k.Private, KeyID: k.KID}}, opts)
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: k.Alg, Key: jose.JSONWebKey{Key: signingKey(k.Private), KeyID: k.KID}}, opts)
 	if err != nil {
 		return "", err
 	}
@@ -367,6 +422,17 @@ func (m *Manager) Sign(ctx context.Context, tenantID string, alg jose.SignatureA
 		return "", err
 	}
 	return obj.CompactSerialize()
+}
+
+// signingKey returns the key for go-jose. go-jose signs with an RSA or an ECDSA
+// private key itself. A different signer, for example of an HSM, signs through the
+// crypto.Signer interface.
+func signingKey(s crypto.Signer) any {
+	switch s.(type) {
+	case *rsa.PrivateKey, *ecdsa.PrivateKey:
+		return s
+	}
+	return cryptosigner.Opaque(s)
 }
 
 // ErrInvalidToken tells that the signature of a token is not valid.
