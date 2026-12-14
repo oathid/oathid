@@ -20,9 +20,12 @@
 #       - "## [Unreleased]" is missing, or it has a line that is not a
 #         subsection heading of Keep a Changelog or a list item.
 #       The range starts at the merge base of <base> and <head>. If the range
-#       has a release commit "docs(changelog): release x.y.z", it starts at
-#       the newest release commit: that commit moved the fragments and the
-#       entries of the commits before it to a released section.
+#       has a release commit, it starts at the newest release commit: that
+#       commit moved the fragments and the entries of the commits before it to
+#       a released section. A release commit has the subject
+#       "docs(changelog): release x.y.z" and the author of the release
+#       workflow (RELEASE_AUTHOR). A commit of a person with that subject is
+#       not a release commit.
 #   changelog.sh release <x.y.z> <yyyy-mm-dd>
 #       Moves the entries of "## [Unreleased]" and all fragments to
 #       "## [x.y.z] - yyyy-mm-dd", in the order of Keep a Changelog. Deletes
@@ -38,6 +41,8 @@
 # for TRANSITION).
 #
 # The variable CHANGELOG gives the path of the file (default CHANGELOG.md).
+# The variable RELEASE_AUTHOR gives the email of the author of the release
+# commits (default: the email of github-actions[bot]).
 # The variable FRAGMENTS gives the directory of the fragments (default
 # changelog.d). Run the script from the root of the repository. The commit
 # "docs(changelog): release x.y.z" of the release workflow is not a feat, fix
@@ -46,6 +51,7 @@ set -eu
 
 file=${CHANGELOG:-CHANGELOG.md}
 dir=${FRAGMENTS:-changelog.d}
+release_author=${RELEASE_AUTHOR:-41898282+github-actions[bot]@users.noreply.github.com}
 sections="added changed deprecated removed fixed security"
 name_pattern='^(added|changed|deprecated|removed|fixed|security)-[a-z0-9]+(-[a-z0-9]+)*\.md$'
 
@@ -93,9 +99,10 @@ valid_unreleased() {
 }
 
 # Fails if the text of a fragment (stdin) is not one or more list items.
-# Empty lines after the last item are permitted.
+# Empty lines after the last item are permitted. Windows line ends are not.
 valid_fragment_text() {
   awk '
+    /\r$/ { bad = 1 }
     /^[[:space:]]*$/ { if (items) gap = 1; else bad = 1; next }
     gap { bad = 1 }
     /^- [^[:space:]]/ { items++; next }
@@ -141,8 +148,10 @@ check() {
   # A release commit in the range moved the fragments and the entries of the
   # commits before it to a released section. Thus the range starts at the
   # newest release commit, if there is one.
-  from=$(git log --topo-order --format='%H %s' "$merge_base..$head" |
-    awk '$2 == "docs(changelog):" && $3 == "release" { print $1; exit }')
+  from=$(git log --topo-order --format='%H %ae %s' "$merge_base..$head" |
+    awk -v author="$release_author" '
+      $2 == author && $3 == "docs(changelog):" && $4 == "release" && $5 ~ /^[0-9]+\.[0-9]+\.[0-9]+/ && NF == 5 { print $1; exit }
+    ')
   [ -n "$from" ] || from=$merge_base
   errors=0
 

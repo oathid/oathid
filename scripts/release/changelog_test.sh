@@ -72,7 +72,7 @@ change_old_entry() {
 release_commit() {
   "$script" release "$1" 2026-12-14 >/dev/null 2>&1 || true
   git add -A CHANGELOG.md changelog.d
-  git commit -q --allow-empty -m "docs(changelog): release $1"
+  git commit -q --allow-empty --author "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>" -m "docs(changelog): release $1"
 }
 
 expect() {
@@ -146,7 +146,7 @@ setup
 feat_with_fragment added-a-thing.md "- One item.\n  The next line of the item.\n- A second item.\n\n"
 expect pass "a fragment with two items, a next line and empty lines at the end passes" "$script" check "$base" HEAD
 
-for text in "### Added\n\n- A new item." "A new item." "-A new item." "- One item.\n\n- A second item." "\n- A new item." ""; do
+for text in "- A new item.\r" "### Added\n\n- A new item." "A new item." "-A new item." "- One item.\n\n- A second item." "\n- A new item." ""; do
   setup
   fragment added-correct.md "- A correct item."
   feat_with_fragment added-a-thing.md "$text"
@@ -210,6 +210,13 @@ feat_with_fragment added-a-thing.md
 before_release=$(git rev-parse HEAD)
 release_commit 0.2.0
 expect pass "a range with only the release commit passes" "$script" check "$before_release" HEAD
+
+setup
+commit "feat: add a thing"
+change_old_entry
+git commit -q -am "docs: change an old entry"
+git commit -q --allow-empty -m "docs(changelog): release 0.2.0"
+expect fail "a release subject from a person does not start the range" "$script" check "$base" HEAD
 
 setup
 feat_with_fragment added-a-thing.md
