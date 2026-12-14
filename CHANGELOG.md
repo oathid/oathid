@@ -9,6 +9,17 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-14
+
+### Added
+
+- `api/vectors/` contains the contract test vectors of the Flow API. All SDKs run them in
+  their unit tests. The vectors give a flow object for each step of each flow type, each
+  problem code and the requests of native mode. They also give PKCE, base64url and
+  WebAuthn values, and the step-up challenge of RFC 9470. `go run ./scripts/vectors`
+  makes them from `api/openapi/flow.yaml` and the step builders of the server. CI stops
+  if they are not current.
+
 ## [0.9.2] - 2026-12-14
 
 ### Fixed
@@ -486,7 +497,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/oathid/oathid/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/oathid/oathid/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/oathid/oathid/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/oathid/oathid/compare/v0.8.0...v0.9.0
