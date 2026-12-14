@@ -9,6 +9,24 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-14
+
+### Added
+
+- A tenant can let customers sign in with a password. Passwords are off by default: add
+  the method `password` to the `sign_in` or `registration` flow definition. The new
+  steps are `password` and `password_create`. A new customer sets a password after the
+  code to the new email address. The `recovery` flow shows the step `password_create`
+  (the password reset). The `settings` flow sets, changes and removes the password.
+- OathID keeps each password as an Argon2id hash in the PHC string format. It
+  normalizes each password with Unicode NFKC. The tenant value `password_min_length`
+  (8 to 64, default 15) gives the minimum length. The maximum length is 128
+  characters. OathID refuses a password that contains the email address of the
+  customer.
+- The risk engine adds the cause codes `password_guessing` and `password_spraying`.
+  Incorrect passwords for one identifier add a delay. Incorrect passwords from one
+  source block the password submits of that source with `429 rate_limited`.
+
 ## [0.14.0] - 2026-12-14
 
 ### Added
@@ -597,7 +615,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/oathid/oathid/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/oathid/oathid/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/oathid/oathid/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/oathid/oathid/compare/v0.12.0...v0.13.0
