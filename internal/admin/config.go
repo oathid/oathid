@@ -15,6 +15,7 @@ import (
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/store"
+	"github.com/oathid/oathid/internal/theme"
 )
 
 // ---- Identity schemas
@@ -276,11 +277,13 @@ type legalLink struct {
 	URL  string `json:"url"`
 }
 
-// themeDoc is the write form of a theme.
+// themeDoc is the write form of a theme. TokensDark is nil if the theme has no
+// colors for the dark scheme.
 type themeDoc struct {
 	Name       string                       `json:"name"`
 	ClientID   *string                      `json:"client_id"`
 	Tokens     map[string]string            `json:"tokens"`
+	TokensDark map[string]string            `json:"tokens_dark,omitempty"`
 	LogoURL    *string                      `json:"logo_url"`
 	LegalLinks []legalLink                  `json:"legal_links"`
 	Languages  []string                     `json:"languages"`
@@ -290,6 +293,7 @@ type themeDoc struct {
 // themeStored is the document column of a theme.
 type themeStored struct {
 	Tokens     map[string]string            `json:"tokens"`
+	TokensDark map[string]string            `json:"tokens_dark,omitempty"`
 	LogoURL    *string                      `json:"logo_url"`
 	LegalLinks []legalLink                  `json:"legal_links"`
 	Languages  []string                     `json:"languages"`
@@ -314,8 +318,8 @@ func (d *themeDoc) norm() {
 func themeDocOf(t *store.Theme) themeDoc {
 	var s themeStored
 	_ = json.Unmarshal(t.Document, &s)
-	d := themeDoc{Name: t.Name, ClientID: t.ClientID, Tokens: s.Tokens, LogoURL: s.LogoURL, LegalLinks: s.LegalLinks,
-		Languages: s.Languages, Texts: s.Texts}
+	d := themeDoc{Name: t.Name, ClientID: t.ClientID, Tokens: s.Tokens, TokensDark: s.TokensDark, LogoURL: s.LogoURL,
+		LegalLinks: s.LegalLinks, Languages: s.Languages, Texts: s.Texts}
 	d.norm()
 	return d
 }
@@ -348,6 +352,8 @@ func (d *themeDoc) validate(r *http.Request, q *store.Q, tenantID string) error 
 		}
 	}
 	d.norm()
+	// The colors must have the contrast of WCAG 2.2 level AA (record 0023).
+	e = append(e, theme.Check(d.Tokens, d.TokensDark)...)
 	if d.ClientID != nil {
 		if _, err := q.GetClient(r.Context(), tenantID, *d.ClientID); errors.Is(err, store.ErrNotFound) {
 			e.add("/client_id", "not_found", "the client does not exist")
@@ -359,7 +365,8 @@ func (d *themeDoc) validate(r *http.Request, q *store.Q, tenantID string) error 
 }
 
 func (d *themeDoc) apply(t *store.Theme) error {
-	doc, err := json.Marshal(themeStored{Tokens: d.Tokens, LogoURL: d.LogoURL, LegalLinks: d.LegalLinks, Languages: d.Languages, Texts: d.Texts})
+	doc, err := json.Marshal(themeStored{Tokens: d.Tokens, TokensDark: d.TokensDark, LogoURL: d.LogoURL, LegalLinks: d.LegalLinks,
+		Languages: d.Languages, Texts: d.Texts})
 	if err != nil {
 		return err
 	}

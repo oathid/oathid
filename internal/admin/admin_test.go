@@ -449,6 +449,61 @@ func TestClients(t *testing.T) {
 	h.expect(h.do("GET", base+"/cli_spa", h.owner, nil), 404, "not_found")
 }
 
+// TestClientSigningAlgorithm: id_token_signed_response_alg accepts RS256 and ES256.
+// RS256 is the default. The Admin API refuses other values.
+func TestClientSigningAlgorithm(t *testing.T) {
+	h := newHarness(t)
+	tid := h.tenant("algs")
+	base := "/tenants/" + tid + "/clients"
+	machine := func(extra map[string]any) map[string]any {
+		b := map[string]any{"name": "Machine", "token_endpoint_auth_method": "client_secret_basic",
+			"grant_types": []string{"client_credentials"}}
+		for k, v := range extra {
+			b[k] = v
+		}
+		return b
+	}
+	r := h.do("POST", base, h.owner, machine(nil))
+	h.expect(r, 201, "")
+	c := r.m(t)
+	if c["id_token_signed_response_alg"] != "RS256" {
+		t.Fatalf("default %v", c)
+	}
+	cid := c["id"].(string)
+	r = h.do("POST", base, h.owner, machine(map[string]any{"id_token_signed_response_alg": "ES256"}))
+	h.expect(r, 201, "")
+	if got := r.m(t)["id_token_signed_response_alg"]; got != "ES256" {
+		t.Fatalf("created with ES256: %v", got)
+	}
+	stored, err := h.s.Q().GetClient(context.Background(), tid, cid)
+	if err != nil || stored.IDTokenAlg != "RS256" {
+		t.Fatalf("stored %+v %v", stored, err)
+	}
+	// A merge patch changes the algorithm, and a GET shows it.
+	r = h.do("PATCH", base+"/"+cid, h.owner, map[string]any{"id_token_signed_response_alg": "ES256"}, "If-Match", `"v1"`)
+	h.expect(r, 200, "")
+	r = h.do("GET", base+"/"+cid, h.owner, nil)
+	h.expect(r, 200, "")
+	if got := r.m(t)["id_token_signed_response_alg"]; got != "ES256" {
+		t.Fatalf("after patch: %v", got)
+	}
+	for _, alg := range []string{"HS256", "none", "ES384", "RS512", "PS256", "EdDSA", "es256", "rs256", " ES256"} {
+		r = h.do("POST", base, h.owner, machine(map[string]any{"id_token_signed_response_alg": alg}))
+		h.expect(r, 400, "validation_failed")
+		var p httpx.Problem
+		r.decode(t, &p)
+		if len(p.Errors) != 1 || p.Errors[0].Pointer != "/id_token_signed_response_alg" || p.Errors[0].Code != "invalid_enum" {
+			t.Fatalf("%q: errors %s", alg, r.body)
+		}
+		r = h.do("PATCH", base+"/"+cid, h.owner, map[string]any{"id_token_signed_response_alg": alg}, "If-Match", `"v2"`)
+		h.expect(r, 400, "validation_failed")
+	}
+	stored, _ = h.s.Q().GetClient(context.Background(), tid, cid)
+	if stored.IDTokenAlg != "ES256" {
+		t.Fatalf("stored after refused patches: %q", stored.IDTokenAlg)
+	}
+}
+
 func TestIdentities(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -746,26 +801,44 @@ func TestConfiguration(t *testing.T) {
 		Data []map[string]any `json:"data"`
 	}
 	h.do("GET", base+"/keys", h.owner, nil).decode(t, &keyList)
-	if len(keyList.Data) != 2 {
+	// A current key and a next key of each algorithm.
+	if len(keyList.Data) != 4 {
 		t.Fatalf("keys %+v", keyList)
 	}
-	current := ""
+	nextKID := map[string]string{} // by algorithm
 	for _, k := range keyList.Data {
 		if _, ok := k["public_jwk"].(map[string]any)["d"]; ok {
 			t.Fatal("the key list shows a private key")
 		}
 		if k["state"] == "next" {
-			current = k["kid"].(string)
+			nextKID[k["alg"].(string)] = k["kid"].(string)
 		}
+	}
+	if nextKID["RS256"] == "" || nextKID["ES256"] == "" {
+		t.Fatalf("keys %+v", keyList)
 	}
 	r = h.do("POST", base+"/keys/rotate", h.owner, nil)
 	h.expect(r, 200, "")
 	r.decode(t, &keyList)
 	states := map[string]string{}
+	count := map[string]int{}
 	for _, k := range keyList.Data {
 		states[k["kid"].(string)] = k["state"].(string)
+		count[k["alg"].(string)+":"+k["state"].(string)]++
 	}
-	if len(keyList.Data) != 3 || states[current] != "current" {
+	// The rotation changes the keys of the two algorithms.
+	if len(keyList.Data) != 6 || states[nextKID["RS256"]] != "current" || states[nextKID["ES256"]] != "current" {
+		t.Fatalf("keys after rotation %+v", keyList)
+	}
+	for _, alg := range []string{"RS256", "ES256"} {
+		for _, st := range []string{"next", "current", "previous"} {
+			if count[alg+":"+st] != 1 {
+				t.Fatalf("keys after rotation: %s %s: %d", alg, st, count[alg+":"+st])
+			}
+		}
+	}
+	h.do("GET", base+"/keys", h.owner, nil).decode(t, &keyList)
+	if len(keyList.Data) != 6 {
 		t.Fatalf("keys after rotation %+v", keyList)
 	}
 }

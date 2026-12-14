@@ -36,11 +36,11 @@ func TestMigrateAndSeed(t *testing.T) {
 	if _, err := s.Q().GetAPIKeyByHash(ctx, id.Hash("oak_devkey")); err != nil {
 		t.Fatal(err)
 	}
-	k, err := km.Current(ctx, tn.ID)
+	k, err := km.Current(ctx, tn.ID, keys.DefaultAlg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, err := km.Sign(ctx, tn.ID, "at+jwt", map[string]any{"sub": "x"})
+	tok, err := km.Sign(ctx, tn.ID, keys.DefaultAlg, "at+jwt", map[string]any{"sub": "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestMigrateAndSeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k2, _ := km.Current(ctx, tn.ID)
+	k2, _ := km.Current(ctx, tn.ID, keys.DefaultAlg)
 	if k2.KID == k.KID {
 		t.Fatal("rotation did not change the current key")
 	}
@@ -63,8 +63,9 @@ func TestMigrateAndSeed(t *testing.T) {
 	if err := km.Verify(ctx, tn.ID, tok, "at+jwt", &claims); err != nil {
 		t.Fatal(err)
 	}
+	// The next, the current and the previous key of each algorithm.
 	set, _ := km.JWKS(ctx, tn.ID)
-	if len(set.Keys) != 3 {
-		t.Fatalf("JWKS has %d keys, want 3", len(set.Keys))
+	if len(set.Keys) != 6 {
+		t.Fatalf("JWKS has %d keys, want 6", len(set.Keys))
 	}
 }

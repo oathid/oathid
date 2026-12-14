@@ -16,6 +16,7 @@ import (
 	"github.com/oathid/oathid/internal/audit"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/id"
+	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/store"
 )
 
@@ -115,9 +116,9 @@ func (d *clientDoc) validate(ctx context.Context, q *store.Q, tenantID string, c
 		}
 	}
 	if d.IDTokenAlg == "" {
-		d.IDTokenAlg = "RS256"
-	} else if d.IDTokenAlg != "RS256" {
-		e.add("/id_token_signed_response_alg", "invalid_enum", "the value must be RS256")
+		d.IDTokenAlg = string(keys.DefaultAlg)
+	} else if !keys.Supported(d.IDTokenAlg) {
+		e.add("/id_token_signed_response_alg", "invalid_enum", "the value must be "+strings.Join(keys.AlgorithmNames(), " or "))
 	}
 	if isNull(d.JWKS) {
 		d.JWKS = nil

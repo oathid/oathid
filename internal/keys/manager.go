@@ -3,6 +3,8 @@ package keys
 import (
 	"context"
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -44,9 +46,35 @@ func (k *Key) Use() string { return "sig" }
 // Key returns the private key for signing.
 func (k *Key) Key() any { return k.Private }
 
+// Algorithms are the signing algorithms of the tenant keys. Each tenant has a
+// current, a next and a previous key for each algorithm.
+var Algorithms = []jose.SignatureAlgorithm{jose.RS256, jose.ES256}
+
+// DefaultAlg is the algorithm of a client that does not select an algorithm.
+const DefaultAlg = jose.RS256
+
+// Supported tells if alg is one of the Algorithms.
+func Supported(alg string) bool {
+	for _, a := range Algorithms {
+		if string(a) == alg {
+			return true
+		}
+	}
+	return false
+}
+
+// AlgorithmNames returns the names of the Algorithms.
+func AlgorithmNames() []string {
+	out := make([]string, 0, len(Algorithms))
+	for _, a := range Algorithms {
+		out = append(out, string(a))
+	}
+	return out
+}
+
 type tenantKeys struct {
 	loaded  time.Time
-	current *Key
+	current map[jose.SignatureAlgorithm]*Key
 	all     []*Key
 }
 
@@ -68,11 +96,23 @@ func NewManager(s *store.Store, mk *MasterKey) *Manager {
 // MasterKey returns the master key, for secrets of other modules.
 func (m *Manager) MasterKey() *MasterKey { return m.mk }
 
-// ErrNoKey tells that the tenant has no current signing key.
+// ErrNoKey tells that the tenant has no current signing key for the algorithm.
 var ErrNoKey = errors.New("keys: the tenant has no current signing key")
 
-func (m *Manager) newKey(ctx context.Context, q *store.Q, tenantID, state string, now time.Time) error {
-	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+// generate makes a private key for the algorithm: RSA 2048 for RS256, P-256 for
+// ES256.
+func generate(alg jose.SignatureAlgorithm) (crypto.Signer, error) {
+	switch alg {
+	case jose.RS256:
+		return rsa.GenerateKey(rand.Reader, 2048)
+	case jose.ES256:
+		return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	}
+	return nil, fmt.Errorf("keys: the algorithm %s is not supported", alg)
+}
+
+func (m *Manager) newKey(ctx context.Context, q *store.Q, tenantID string, alg jose.SignatureAlgorithm, state string, now time.Time) error {
+	priv, err := generate(alg)
 	if err != nil {
 		return err
 	}
@@ -81,7 +121,7 @@ func (m *Manager) newKey(ctx context.Context, q *store.Q, tenantID, state string
 	if err != nil {
 		return err
 	}
-	pub := jose.JSONWebKey{Key: &priv.PublicKey, KeyID: kid, Algorithm: string(jose.RS256), Use: "sig"}
+	pub := jose.JSONWebKey{Key: priv.Public(), KeyID: kid, Algorithm: string(alg), Use: "sig"}
 	pubJSON, err := pub.MarshalJSON()
 	if err != nil {
 		return err
@@ -89,7 +129,7 @@ func (m *Manager) newKey(ctx context.Context, q *store.Q, tenantID, state string
 	k := &store.SigningKey{
 		TenantID:      tenantID,
 		KID:           kid,
-		Alg:           string(jose.RS256),
+		Alg:           string(alg),
 		State:         state,
 		PrivateKeyEnc: m.mk.Seal(der, tenantID+":"+kid),
 		PublicJWK:     pubJSON,
@@ -100,38 +140,90 @@ func (m *Manager) newKey(ctx context.Context, q *store.Q, tenantID, state string
 	return q.CreateSigningKey(ctx, k)
 }
 
-// Ensure makes a current key and a next key for the tenant if they do not exist.
-// Call it in a transaction.
+// Ensure makes a current key and a next key of each algorithm for the tenant if
+// they do not exist. If an algorithm has a next key and no current key, the next
+// key becomes current, because it is in the JWKS. Call Ensure in a
+// transaction. A lock in the database makes it safe for more than one process.
 func (m *Manager) Ensure(ctx context.Context, q *store.Q, tenantID string) error {
+	_, err := m.ensure(ctx, q, tenantID)
+	return err
+}
+
+// ensure is Ensure. It tells if it changed a key.
+func (m *Manager) ensure(ctx context.Context, q *store.Q, tenantID string) (bool, error) {
 	if err := q.LockSigningKeys(ctx, tenantID); err != nil {
-		return err
+		return false, err
 	}
 	ks, err := q.ListSigningKeys(ctx, tenantID)
 	if err != nil {
-		return err
+		return false, err
 	}
-	hasCurrent, hasNext := false, false
+	has := map[string]string{} // algorithm and state to key ID
 	for _, k := range ks {
-		hasCurrent = hasCurrent || k.State == store.KeyCurrent
-		hasNext = hasNext || k.State == store.KeyNext
+		has[k.Alg+":"+k.State] = k.KID
 	}
 	now := time.Now().UTC()
-	if !hasCurrent {
-		if err := m.newKey(ctx, q, tenantID, store.KeyCurrent, now); err != nil {
-			return err
+	changed := false
+	// The order is important: release 0.1 signs with its oldest current key, thus
+	// OathID makes the RS256 keys before the ES256 keys.
+	for _, alg := range Algorithms {
+		current, next := has[string(alg)+":"+store.KeyCurrent], has[string(alg)+":"+store.KeyNext]
+		if current == "" && next != "" {
+			if err := q.SetSigningKeyState(ctx, tenantID, next, store.KeyCurrent, now); err != nil {
+				return false, err
+			}
+			current, next = next, ""
+			changed = true
 		}
-	}
-	if !hasNext {
-		if err := m.newKey(ctx, q, tenantID, store.KeyNext, now); err != nil {
-			return err
+		if current == "" {
+			if err := m.newKey(ctx, q, tenantID, alg, store.KeyCurrent, now); err != nil {
+				return false, err
+			}
+			changed = true
+		}
+		if next == "" {
+			if err := m.newKey(ctx, q, tenantID, alg, store.KeyNext, now); err != nil {
+				return false, err
+			}
+			changed = true
 		}
 	}
 	m.Invalidate(tenantID)
-	return nil
+	return changed, nil
 }
 
-// Rotate makes the next key current, the current key previous, and a new next key.
-// The previous key before the rotation becomes retired. Call it in a transaction.
+// EnsureAll does Ensure for each tenant that does not have a current key and a next
+// key of each algorithm. An example is a tenant from release 0.1, which has no
+// ES256 keys. Each process calls it at the start, and the worker calls it at an
+// interval. It returns the number of tenants that got changed keys.
+func (m *Manager) EnsureAll(ctx context.Context) (int, error) {
+	ids, err := m.store.Q().ListTenantsWithoutKeys(ctx, AlgorithmNames())
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, tid := range ids {
+		changed := false
+		err := m.store.Tx(ctx, func(q *store.Q) error {
+			var err error
+			changed, err = m.ensure(ctx, q, tid)
+			return err
+		})
+		if err != nil {
+			return n, fmt.Errorf("keys: make the keys of tenant %s: %w", tid, err)
+		}
+		// The cache can hold the keys of a read before the commit.
+		m.Invalidate(tid)
+		if changed {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// Rotate changes the state of the keys of each algorithm: the next key becomes
+// current, the current key becomes previous, and the previous key becomes retired.
+// Then it makes a new next key of each algorithm. Call it in a transaction.
 func (m *Manager) Rotate(ctx context.Context, q *store.Q, tenantID string) error {
 	if err := q.LockSigningKeys(ctx, tenantID); err != nil {
 		return err
@@ -179,7 +271,7 @@ func (m *Manager) load(ctx context.Context, tenantID string) (*tenantKeys, error
 	if err != nil {
 		return nil, err
 	}
-	tk = &tenantKeys{loaded: time.Now()}
+	tk = &tenantKeys{loaded: time.Now(), current: map[jose.SignatureAlgorithm]*Key{}}
 	for _, r := range rows {
 		der, err := m.mk.Open(r.PrivateKeyEnc, tenantID+":"+r.KID)
 		if err != nil {
@@ -200,8 +292,10 @@ func (m *Manager) load(ctx context.Context, tenantID string) (*tenantKeys, error
 		k := &Key{KID: r.KID, Alg: jose.SignatureAlgorithm(r.Alg), State: r.State, Private: signer, Public: pub,
 			CreatedAt: r.CreatedAt, Activated: r.ActivatedAt}
 		tk.all = append(tk.all, k)
+		// The rows are in the order of creation, the newest first. If an algorithm
+		// has two current keys, the oldest key applies, as in release 0.1.
 		if r.State == store.KeyCurrent {
-			tk.current = k
+			tk.current[k.Alg] = k
 		}
 	}
 	m.mu.Lock()
@@ -210,19 +304,21 @@ func (m *Manager) load(ctx context.Context, tenantID string) (*tenantKeys, error
 	return tk, nil
 }
 
-// Current returns the current signing key of the tenant.
-func (m *Manager) Current(ctx context.Context, tenantID string) (*Key, error) {
+// Current returns the current signing key of the tenant for the algorithm.
+func (m *Manager) Current(ctx context.Context, tenantID string, alg jose.SignatureAlgorithm) (*Key, error) {
 	tk, err := m.load(ctx, tenantID)
 	if err != nil {
 		return nil, err
 	}
-	if tk.current == nil {
+	k := tk.current[alg]
+	if k == nil {
 		return nil, ErrNoKey
 	}
-	return tk.current, nil
+	return k, nil
 }
 
-// Published returns the next, the current and the previous keys of the tenant.
+// Published returns the next, the current and the previous keys of the tenant, for
+// each algorithm.
 func (m *Manager) Published(ctx context.Context, tenantID string) ([]*Key, error) {
 	tk, err := m.load(ctx, tenantID)
 	if err != nil {
@@ -244,10 +340,16 @@ func (m *Manager) JWKS(ctx context.Context, tenantID string) (jose.JSONWebKeySet
 	return set, nil
 }
 
-// Sign signs the claims as a JWT with the current key of the tenant. typ is the
-// "typ" header, for example "JWT" or "at+jwt".
-func (m *Manager) Sign(ctx context.Context, tenantID, typ string, claims any) (string, error) {
-	k, err := m.Current(ctx, tenantID)
+// Sign signs the claims as a JWT with the current key of the tenant for the
+// algorithm. typ is the "typ" header: for example "JWT" or "at+jwt".
+func (m *Manager) Sign(ctx context.Context, tenantID string, alg jose.SignatureAlgorithm, typ string, claims any) (string, error) {
+	k, err := m.Current(ctx, tenantID, alg)
+	if errors.Is(err, ErrNoKey) {
+		// The cache can be older than the keys that a different process made. Read
+		// the keys again.
+		m.Invalidate(tenantID)
+		k, err = m.Current(ctx, tenantID, alg)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -291,6 +393,10 @@ func (m *Manager) Verify(ctx context.Context, tenantID, token, typ string, out a
 	for _, k := range ks {
 		if k.KID != h.KeyID {
 			continue
+		}
+		// The algorithm of the header must be the algorithm of the key.
+		if jose.SignatureAlgorithm(h.Algorithm) != k.Alg {
+			return ErrInvalidToken
 		}
 		payload, err := jws.Verify(k.Public.Key)
 		if err != nil {

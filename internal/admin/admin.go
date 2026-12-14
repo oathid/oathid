@@ -118,6 +118,8 @@ func (a *API) Routes(r chi.Router) {
 			r.With(all).Get("/audit-events", a.listAuditEvents)
 		})
 
+		r.With(owner).Get("/audit-events", a.listInstallAuditEvents)
+
 		r.With(owner).Get("/api-keys", a.listAPIKeys)
 		r.With(owner, a.idempotent).Post("/api-keys", a.createAPIKey)
 		r.With(owner).Delete("/api-keys/{key_id}", a.revokeAPIKey)

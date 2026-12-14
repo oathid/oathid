@@ -159,11 +159,12 @@ func scanKey(row pgx.Row) (*SigningKey, error) {
 	return &k, nil
 }
 
-// CreateSigningKey inserts a signing key.
+// CreateSigningKey adds a signing key. clock_timestamp() gives each key of a
+// transaction a different creation time, thus the order of creation is clear.
 func (q *Q) CreateSigningKey(ctx context.Context, k *SigningKey) error {
 	got, err := scanKey(q.db.QueryRow(ctx, `INSERT INTO signing_keys (tenant_id, kid, alg, state, private_key_enc, public_jwk,
-		activated_at) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING `+keyCols, k.TenantID, k.KID, k.Alg, k.State, k.PrivateKeyEnc,
-		[]byte(k.PublicJWK), k.ActivatedAt))
+		activated_at, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,clock_timestamp()) RETURNING `+keyCols, k.TenantID, k.KID, k.Alg,
+		k.State, k.PrivateKeyEnc, []byte(k.PublicJWK), k.ActivatedAt))
 	if err != nil {
 		return err
 	}
@@ -188,6 +189,19 @@ func (q *Q) ListSigningKeys(ctx context.Context, tenantID string) ([]*SigningKey
 		out = append(out, k)
 	}
 	return out, rows.Err()
+}
+
+// ListTenantsWithoutKeys lists the tenants that do not have a current key and a
+// next key for each of the algorithms.
+func (q *Q) ListTenantsWithoutKeys(ctx context.Context, algs []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, `SELECT t.id FROM tenants t WHERE EXISTS (
+		SELECT 1 FROM unnest($1::text[]) AS a(alg) CROSS JOIN unnest(ARRAY['current', 'next']) AS s(state)
+		WHERE NOT EXISTS (SELECT 1 FROM signing_keys k WHERE k.tenant_id = t.id AND k.alg = a.alg AND k.state = s.state))
+		ORDER BY t.id COLLATE "C"`, algs)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // SetSigningKeyState changes the state of a signing key.

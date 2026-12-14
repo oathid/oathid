@@ -19,6 +19,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
+	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/tenant"
 )
 
@@ -324,7 +325,7 @@ func TestSampleAPIValidatesAccessTokens(t *testing.T) {
 		return c
 	}
 	sign := func(typ string, c map[string]any) string {
-		s, err := e.km.Sign(ctx, e.tn.ID, typ, c)
+		s, err := e.km.Sign(ctx, e.tn.ID, keys.DefaultAlg, typ, c)
 		if err != nil {
 			t.Fatal(err)
 		}

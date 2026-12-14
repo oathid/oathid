@@ -999,36 +999,49 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
-        - name: actor
+        - $ref: '#/components/parameters/AuditActor'
+        - $ref: '#/components/parameters/AuditTarget'
+        - $ref: '#/components/parameters/AuditAction'
+        - $ref: '#/components/parameters/AuditSince'
+        - $ref: '#/components/parameters/AuditUntil'
+      responses:
+        '200':
+          description: A page of audit events.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventList'
+        '4XX':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /audit-events:
+    get:
+      tags: [audit]
+      operationId: listInstallAuditEvents
+      summary: List the audit events without a tenant
+      description: |
+        Only the role `owner` can use this endpoint. The list has the audit events that
+        have no tenant, for example `api_key.created` and `api_key.revoked`. The
+        parameter `tenant_id` selects the events of one tenant in their place. For a
+        deleted tenant, only the event `tenant.deleted` stays. The newest events come
+        first.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: tenant_id
           in: query
           required: false
-          description: The ID of the actor, for example `key_01JF6Y` or `idn_01JF6T`.
+          description: List the events of this tenant in place of the events without a tenant.
           schema:
             type: string
-        - name: target
-          in: query
-          required: false
-          description: The ID of the target resource.
-          schema:
-            type: string
-        - name: action
-          in: query
-          required: false
-          description: The action, for example `identity.created` or `risk.decision`.
-          schema:
-            type: string
-        - name: since
-          in: query
-          required: false
-          schema:
-            type: string
-            format: date-time
-        - name: until
-          in: query
-          required: false
-          schema:
-            type: string
-            format: date-time
+            maxLength: 200
+          example: ten_01JF6P
+        - $ref: '#/components/parameters/AuditActor'
+        - $ref: '#/components/parameters/AuditTarget'
+        - $ref: '#/components/parameters/AuditAction'
+        - $ref: '#/components/parameters/AuditSince'
+        - $ref: '#/components/parameters/AuditUntil'
       responses:
         '200':
           description: A page of audit events.
@@ -1159,6 +1172,43 @@ components:
       required: false
       schema:
         type: string
+    AuditActor:
+      name: actor
+      in: query
+      required: false
+      description: The ID of the actor, for example `key_01JF6Y` or `idn_01JF6T`.
+      schema:
+        type: string
+    AuditTarget:
+      name: target
+      in: query
+      required: false
+      description: The ID of the target resource.
+      schema:
+        type: string
+    AuditAction:
+      name: action
+      in: query
+      required: false
+      description: The action, for example `identity.created` or `risk.decision`.
+      schema:
+        type: string
+    AuditSince:
+      name: since
+      in: query
+      required: false
+      description: Only the events at this time or later.
+      schema:
+        type: string
+        format: date-time
+    AuditUntil:
+      name: until
+      in: query
+      required: false
+      description: Only the events before this time.
+      schema:
+        type: string
+        format: date-time
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -1218,8 +1268,31 @@ components:
                 example: /traits/email
               code:
                 type: string
+                description: |
+                  The code of the field error. A theme can get `contrast_too_low`
+                  and `color_format`.
               detail:
                 type: string
+              scheme:
+                type: string
+                enum: [light, dark]
+                description: For `contrast_too_low`, the color scheme of the pair.
+              pair:
+                type: array
+                description: For `contrast_too_low`, the foreground token and the background token.
+                items:
+                  type: string
+                minItems: 2
+                maxItems: 2
+                example: [color-muted, color-surface]
+              ratio:
+                type: number
+                description: For `contrast_too_low`, the contrast ratio of the pair, truncated to two decimals.
+                example: 3.2
+              required:
+                type: number
+                description: For `contrast_too_low`, the necessary contrast ratio (4.5 for text, 3 for other parts).
+                example: 4.5
     NextCursor:
       type: [string, 'null']
       description: If `null`, the list has no more items.
@@ -1437,8 +1510,12 @@ components:
           additionalProperties: true
         id_token_signed_response_alg:
           type: string
-          enum: [RS256]
+          enum: [RS256, ES256]
           default: RS256
+          description: |
+            The algorithm of the ID tokens and of the access tokens of the client.
+            OathID signs them with the current tenant key of this algorithm. RS256
+            uses an RSA key. ES256 uses an EC key on the curve P-256.
         theme_id:
           type: [string, 'null']
     ClientCreate:
@@ -1743,6 +1820,21 @@ components:
           description: If `null`, the theme is the default theme of the tenant.
         tokens:
           type: object
+          description: |
+            Design tokens, for the light color scheme and for the tokens that are not
+            colors. Each color token of the UIs must be `#rgb` or `#rrggbb`. Each
+            color pair must have the contrast of WCAG 2.2 level AA. A token that is
+            not set has the built-in value of the UI.
+          additionalProperties:
+            type: string
+        tokens_dark:
+          type: [object, 'null']
+          description: |
+            Optional. The color tokens for the dark color scheme, with the same names
+            as `tokens`. The same rules apply. A token that is not set has the
+            built-in dark value of the UI. `null` or an empty object is the same as
+            no dark set. Send `null` in an update to remove the set. A theme without
+            a dark set has no `tokens_dark` member.
           additionalProperties:
             type: string
         logo_url:
@@ -1865,7 +1957,7 @@ components:
           type: string
         alg:
           type: string
-          enum: [RS256]
+          enum: [RS256, ES256]
         state:
           type: string
           enum: [next, current, previous, retired]

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/oathid/oathid/internal/hooks"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/id"
+	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/risk"
 	"github.com/oathid/oathid/internal/session"
 	"github.com/oathid/oathid/internal/store"
@@ -457,9 +459,26 @@ func (p *Provider) newRefreshToken(ctx context.Context, q *store.Q, t *store.Ten
 	return tok, nil
 }
 
+// signingAlg returns the algorithm of the tokens of the client: the value of its
+// field id_token_signed_response_alg, else RS256.
+func signingAlg(c *store.Client) (jose.SignatureAlgorithm, error) {
+	switch {
+	case c.IDTokenAlg == "":
+		return keys.DefaultAlg, nil
+	case keys.Supported(c.IDTokenAlg):
+		return jose.SignatureAlgorithm(c.IDTokenAlg), nil
+	}
+	return "", fmt.Errorf("oidc: the client %s has the signing algorithm %q, which OathID does not support", c.ID, c.IDTokenAlg)
+}
+
 // sign calls the before_token hook and signs the access token (RFC 9068) and, with
-// the scope openid, the ID token.
+// the scope openid, the ID token. The algorithm of the client applies to the two
+// tokens.
 func (p *Provider) sign(ctx context.Context, t *store.Tenant, g grant) (tokens, error) {
+	alg, err := signingAlg(g.Client)
+	if err != nil {
+		return tokens{}, err
+	}
 	now := p.now().UTC()
 	ttl := t.Settings.AccessTokenTTL()
 	at := map[string]any{
@@ -508,7 +527,7 @@ func (p *Provider) sign(ctx context.Context, t *store.Tenant, g grant) (tokens, 
 		}
 	}
 	addMissing(at, extra.AccessTokenClaims)
-	accessToken, err := p.d.Keys.Sign(ctx, t.ID, "at+jwt", at)
+	accessToken, err := p.d.Keys.Sign(ctx, t.ID, alg, "at+jwt", at)
 	if err != nil {
 		return tokens{}, err
 	}
@@ -516,7 +535,7 @@ func (p *Provider) sign(ctx context.Context, t *store.Tenant, g grant) (tokens, 
 	if g.Identity == nil || !slices.Contains(g.Scopes, oidc.ScopeOpenID) {
 		return out, nil
 	}
-	atHash, err := oidc.ClaimHash(accessToken, jose.RS256)
+	atHash, err := oidc.ClaimHash(accessToken, alg)
 	if err != nil {
 		return tokens{}, err
 	}
@@ -542,7 +561,7 @@ func (p *Provider) sign(ctx context.Context, t *store.Tenant, g grant) (tokens, 
 	}
 	addMissing(idt, userClaims(g.Identity, g.Scopes))
 	addMissing(idt, extra.IDTokenClaims)
-	if out.IDToken, err = p.d.Keys.Sign(ctx, t.ID, "JWT", idt); err != nil {
+	if out.IDToken, err = p.d.Keys.Sign(ctx, t.ID, alg, "JWT", idt); err != nil {
 		return tokens{}, err
 	}
 	return out, nil

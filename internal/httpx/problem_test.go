@@ -110,3 +110,19 @@ func TestClientIP(t *testing.T) {
 		t.Fatalf("public peer must not trust X-Forwarded-For: %s", got)
 	}
 }
+
+// TestFieldErrorJSON makes sure that the members of contrast_too_low occur only
+// when they are set. Other field errors keep the form of release 0.1.
+func TestFieldErrorJSON(t *testing.T) {
+	b, err := json.Marshal(FieldError{Pointer: "/name", Code: "required"})
+	if err != nil || string(b) != `{"pointer":"/name","code":"required"}` {
+		t.Fatalf("field error %s %v", b, err)
+	}
+	b, err = json.Marshal(FieldError{Pointer: "/tokens/color-muted", Code: "contrast_too_low", Detail: "d", Scheme: "light",
+		Pair: []string{"color-muted", "color-surface"}, Ratio: 3.2, Required: 4.5})
+	want := `{"pointer":"/tokens/color-muted","code":"contrast_too_low","detail":"d","scheme":"light",` +
+		`"pair":["color-muted","color-surface"],"ratio":3.2,"required":4.5}`
+	if err != nil || string(b) != want {
+		t.Fatalf("contrast field error %s %v", b, err)
+	}
+}
