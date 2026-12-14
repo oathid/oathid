@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "kind": "pkce",
+  "description": "PKCE S256 challenges (RFC 7636), with the example of appendix B.",
+  "vectors": [
+    {
+      "id": "pkce.rfc7636",
+      "description": "The example of RFC 7636, appendix B.",
+      "verifier_octets": "7418dfb49799e0254ffa607dd8adbbba16d4254d69d6bff05b58055853848d79",
+      "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+      "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+      "code_challenge_method": "S256"
+    },
+    {
+      "id": "pkce.octets",
+      "description": "The 32 octets 0x00 to 0x1f.",
+      "verifier_octets": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "code_verifier": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "code_challenge": "6oZqdX5MOLq_qBJ8vppAnT4fk6AP8UiP9zX8-Rev_9A",
+      "code_challenge_method": "S256"
+    },
+    {
+      "id": "pkce.minimum",
+      "description": "A verifier of the minimum length, 43 characters, with each unreserved punctuation character.",
+      "code_verifier": "abcdefghijklmnopqrstuvwxyz-._~0123456789ABC",
+      "code_challenge": "PTbY68GpkbobJX_JGhfmpQYjYXIM0ERc5-Y3SM4Yxws",
+      "code_challenge_method": "S256"
+    },
+    {
+      "id": "pkce.maximum",
+      "description": "A verifier of the maximum length, 128 characters.",
+      "code_verifier": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+      "code_challenge": "Gn88msbRKQ0wmy6Kms0RzrR4ZXFo3OGDewwvI9C7qZg",
+      "code_challenge_method": "S256"
+    }
+  ]
+}

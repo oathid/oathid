@@ -1,0 +1,5449 @@
+{
+  "format": 1,
+  "kind": "response",
+  "description": "Flow objects from the step builders of the server: each step of each flow type, and the completed and ended flows.",
+  "vectors": [
+    {
+      "id": "sign_in.native.identifier",
+      "description": "The start response of a native sign-in: the identifier, a passkey with conditional mediation and the email code. It has the flow token.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "step": {
+            "name": "identifier",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "input_type": "email",
+                "required": true,
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "ceremony": "get",
+                "mediation": "conditional",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "timeout": 300000,
+                  "rpId": "localhost",
+                  "userVerification": "preferred"
+                },
+                "label": {
+                  "key": "button.passkey",
+                  "text": "Sign in with a passkey"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "value": "email_code",
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.browser.identifier",
+      "description": "The start response of a browser sign-in. It has the CSRF token and no flow token.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "browser",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": "http://localhost:3000/account",
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": {
+            "name": "identifier",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "input_type": "email",
+                "required": true,
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "ceremony": "get",
+                "mediation": "conditional",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "timeout": 300000,
+                  "rpId": "localhost",
+                  "userVerification": "preferred"
+                },
+                "label": {
+                  "key": "button.passkey",
+                  "text": "Sign in with a passkey"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "value": "email_code",
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "browser",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.native.code",
+      "description": "The email code step, with the masked address in the context of the text node.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "code",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "text": {
+                  "key": "info.code_sent",
+                  "text": "We sent a code to {address}.",
+                  "type": "info",
+                  "context": {
+                    "address": "a...@example.com"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "input_type": "code",
+                "required": true,
+                "label": {
+                  "key": "field.code",
+                  "text": "Code"
+                },
+                "attributes": {
+                  "autocomplete": "one-time-code",
+                  "inputmode": "numeric",
+                  "maxlength": "6",
+                  "pattern": "[0-9]{6}"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "resend",
+                "label": {
+                  "key": "button.resend",
+                  "text": "Send a new code"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "code",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.native.code.invalid",
+      "description": "A submit with an incorrect code: status 400 with the flow, and the message on the node code.",
+      "source": "flow_api",
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "code",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "text": {
+                  "key": "info.code_sent",
+                  "text": "We sent a code to {address}.",
+                  "type": "info",
+                  "context": {
+                    "address": "a...@example.com"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "input_type": "code",
+                "required": true,
+                "label": {
+                  "key": "field.code",
+                  "text": "Code"
+                },
+                "attributes": {
+                  "autocomplete": "one-time-code",
+                  "inputmode": "numeric",
+                  "maxlength": "6",
+                  "pattern": "[0-9]{6}"
+                },
+                "messages": [
+                  {
+                    "key": "error.code_invalid",
+                    "text": "The code is not correct.",
+                    "type": "error"
+                  }
+                ]
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "resend",
+                "label": {
+                  "key": "button.resend",
+                  "text": "Send a new code"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "code",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "group": null,
+                "messages": [
+                  "error.code_invalid"
+                ]
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.native.code.resend_wait",
+      "description": "A resend during the wait for the identifier: a step message with the minutes in its context.",
+      "source": "flow_api",
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "code",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "text": {
+                  "key": "info.code_sent",
+                  "text": "We sent a code to {address}.",
+                  "type": "info",
+                  "context": {
+                    "address": "a...@example.com"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "input_type": "code",
+                "required": true,
+                "label": {
+                  "key": "field.code",
+                  "text": "Code"
+                },
+                "attributes": {
+                  "autocomplete": "one-time-code",
+                  "inputmode": "numeric",
+                  "maxlength": "6",
+                  "pattern": "[0-9]{6}"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "resend",
+                "label": {
+                  "key": "button.resend",
+                  "text": "Send a new code"
+                },
+                "messages": []
+              }
+            ],
+            "messages": [
+              {
+                "key": "error.resend_limit",
+                "text": "You cannot get a new code now. Try again later.",
+                "type": "error",
+                "context": {
+                  "minutes": 4
+                }
+              }
+            ]
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "code",
+            "messages": [
+              "error.resend_limit"
+            ],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.native.passkey_enroll",
+      "description": "The offer of a new passkey after the sign-in, with the creation options.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "passkey_enroll",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "passkey_offer",
+                "text": {
+                  "key": "info.passkey_offer",
+                  "text": "Add a passkey to sign in faster next time.",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "ceremony": "create",
+                "mediation": "optional",
+                "options": {
+                  "rp": {
+                    "name": "OathID",
+                    "id": "localhost"
+                  },
+                  "user": {
+                    "name": "ada@example.com",
+                    "displayName": "ada@example.com",
+                    "id": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF"
+                  },
+                  "challenge": "MDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk8",
+                  "pubKeyCredParams": [
+                    {
+                      "type": "public-key",
+                      "alg": -7
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -35
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -36
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -257
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -258
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -259
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -37
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -38
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -39
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -8
+                    }
+                  ],
+                  "timeout": 300000,
+                  "excludeCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "authenticatorSelection": {
+                    "requireResidentKey": true,
+                    "residentKey": "required",
+                    "userVerification": "preferred"
+                  }
+                },
+                "label": {
+                  "key": "button.passkey_create",
+                  "text": "Add a passkey"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "skip",
+                "label": {
+                  "key": "button.skip",
+                  "text": "Not now"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "passkey_enroll",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "passkey_offer",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.native.second_factor",
+      "description": "The second factor: four methods, each in its own group.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "second_factor",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "second_factor_intro",
+                "text": {
+                  "key": "info.second_factor",
+                  "text": "Confirm the sign-in with a second method.",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "ceremony": "get",
+                "mediation": "optional",
+                "options": {
+                  "challenge": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+                  "timeout": 300000,
+                  "rpId": "localhost",
+                  "allowCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "userVerification": "preferred"
+                },
+                "label": {
+                  "key": "button.security_key",
+                  "text": "Use a passkey or a security key"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "totp_code",
+                "group": "totp",
+                "input_type": "code",
+                "required": false,
+                "label": {
+                  "key": "field.totp_code",
+                  "text": "Code from the authenticator app"
+                },
+                "attributes": {
+                  "autocomplete": "one-time-code",
+                  "inputmode": "numeric",
+                  "maxlength": "6",
+                  "pattern": "[0-9]{6}"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "totp",
+                "value": "totp",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "email",
+                "value": "email_code",
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "recovery_code",
+                "value": "recovery_code",
+                "label": {
+                  "key": "button.use_recovery_code",
+                  "text": "Use a recovery code"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "second_factor",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "second_factor_intro",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "totp_code",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "email",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "recovery_code",
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.native.second_factor.unavailable",
+      "description": "No method gives the requested acr value: only the text node and the cancel button.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "second_factor",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "step_up_unavailable",
+                "text": {
+                  "key": "error.acr_unavailable",
+                  "text": "You cannot confirm the sign-in at the level that the app asks for. Add a passkey or an authenticator app in your account settings.",
+                  "type": "error"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "cancel",
+                "label": {
+                  "key": "button.cancel",
+                  "text": "Cancel"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "second_factor",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "step_up_unavailable",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.native.recovery_code",
+      "description": "The input of a recovery code.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "recovery_code",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "recovery_code",
+                "input_type": "text",
+                "required": true,
+                "label": {
+                  "key": "field.recovery_code",
+                  "text": "Recovery code"
+                },
+                "attributes": {
+                  "autocapitalize": "none",
+                  "autocomplete": "one-time-code",
+                  "maxlength": "19",
+                  "spellcheck": "false"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "back",
+                "label": {
+                  "key": "button.use_other_method",
+                  "text": "Use a different method"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "recovery_code",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "recovery_code",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.browser.consent",
+      "description": "The consent of a client without the first-party flag: one text node for each scope.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "browser",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": "http://localhost:3000/account",
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": {
+            "name": "consent",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "consent_request",
+                "text": {
+                  "key": "info.consent_request",
+                  "text": "{client_name} wants access to your account.",
+                  "type": "info",
+                  "context": {
+                    "client_id": "cli_sample",
+                    "client_name": "Partner shop"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "scope.openid",
+                "text": {
+                  "key": "scope.openid",
+                  "text": "Your account ID",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "scope.email",
+                "text": {
+                  "key": "scope.email",
+                  "text": "Your email address",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "scope.offline_access",
+                "text": {
+                  "key": "scope.offline_access",
+                  "text": "Access when you do not use the app",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "accept",
+                "label": {
+                  "key": "button.accept",
+                  "text": "Allow"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "deny",
+                "label": {
+                  "key": "button.deny",
+                  "text": "Deny"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "browser",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": {
+            "name": "consent",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "consent_request",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "scope.openid",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "scope.email",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "scope.offline_access",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.native.completed",
+      "description": "A completed native sign-in: the result authorization_code.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "completed",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": null,
+          "result": {
+            "code": "Y29kZS1zYW1wbGUtMDAx",
+            "state": "af0ifjsldkj",
+            "type": "authorization_code"
+          }
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "completed",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": null,
+          "result": "authorization_code"
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.browser.completed",
+      "description": "A completed browser sign-in: the result session.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "browser",
+          "state": "completed",
+          "client_id": "cli_sample",
+          "return_to": "http://localhost:3000/account",
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": null,
+          "result": {
+            "redirect_to": "http://localhost:3000/account",
+            "session_id": "ses_01KCQ0Z4G8V6M3T9R2B7N5W1XF",
+            "type": "session"
+          }
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "browser",
+          "state": "completed",
+          "flow_token": null,
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": null,
+          "result": "session"
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.browser.completed.authorize",
+      "description": "A completed sign-in of the authorize endpoint: the result redirect.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "browser",
+          "state": "completed",
+          "client_id": "cli_sample",
+          "return_to": "http://localhost:3000/account",
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": null,
+          "result": {
+            "redirect_to": "http://localhost:8000/oauth2/authorize?request_id=arq_01KCQ0Z4G8V6M3T9R2B7N5W1XM",
+            "type": "redirect"
+          }
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "browser",
+          "state": "completed",
+          "flow_token": null,
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": null,
+          "result": "redirect"
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.native.failed",
+      "description": "A failed flow, for example after a cancel: no step and no result.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "failed",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": null,
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "failed",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": null,
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "sign_in.native.expired",
+      "description": "An expired flow: no step and no result.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "expired",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": null,
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "expired",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": null,
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "registration.native.identifier",
+      "description": "The start response of a registration: the identifier and the optional name.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "registration",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "step": {
+            "name": "identifier",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "input_type": "email",
+                "required": true,
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "attributes": {
+                  "autocomplete": "email"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "name",
+                "input_type": "text",
+                "required": false,
+                "label": {
+                  "key": "field.name",
+                  "text": "Name"
+                },
+                "attributes": {
+                  "autocomplete": "name"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "value": "email_code",
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "registration",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "name",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "registration.native.code",
+      "description": "The email code step of a registration.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "registration",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "code",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "text": {
+                  "key": "info.code_sent",
+                  "text": "We sent a code to {address}.",
+                  "type": "info",
+                  "context": {
+                    "address": "a...@example.com"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "input_type": "code",
+                "required": true,
+                "label": {
+                  "key": "field.code",
+                  "text": "Code"
+                },
+                "attributes": {
+                  "autocomplete": "one-time-code",
+                  "inputmode": "numeric",
+                  "maxlength": "6",
+                  "pattern": "[0-9]{6}"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "resend",
+                "label": {
+                  "key": "button.resend",
+                  "text": "Send a new code"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "registration",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "code",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "registration.native.passkey_enroll",
+      "description": "The offer of a passkey after a registration.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "registration",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "passkey_enroll",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "passkey_offer",
+                "text": {
+                  "key": "info.passkey_offer",
+                  "text": "Add a passkey to sign in faster next time.",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "ceremony": "create",
+                "mediation": "optional",
+                "options": {
+                  "rp": {
+                    "name": "OathID",
+                    "id": "localhost"
+                  },
+                  "user": {
+                    "name": "ada@example.com",
+                    "displayName": "ada@example.com",
+                    "id": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF"
+                  },
+                  "challenge": "MDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk8",
+                  "pubKeyCredParams": [
+                    {
+                      "type": "public-key",
+                      "alg": -7
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -35
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -36
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -257
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -258
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -259
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -37
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -38
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -39
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -8
+                    }
+                  ],
+                  "timeout": 300000,
+                  "excludeCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "authenticatorSelection": {
+                    "requireResidentKey": true,
+                    "residentKey": "required",
+                    "userVerification": "preferred"
+                  }
+                },
+                "label": {
+                  "key": "button.passkey_create",
+                  "text": "Add a passkey"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "skip",
+                "label": {
+                  "key": "button.skip",
+                  "text": "Not now"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "registration",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "passkey_enroll",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "passkey_offer",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "verification.native.identifier",
+      "description": "The start response of a verification of an email address.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "verification",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "step": {
+            "name": "identifier",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "input_type": "email",
+                "required": true,
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "attributes": {
+                  "autocomplete": "email"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "value": "email_code",
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "verification",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "verification.native.code",
+      "description": "The email code step of a verification.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "verification",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "code",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "text": {
+                  "key": "info.code_sent",
+                  "text": "We sent a code to {address}.",
+                  "type": "info",
+                  "context": {
+                    "address": "a...@example.com"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "input_type": "code",
+                "required": true,
+                "label": {
+                  "key": "field.code",
+                  "text": "Code"
+                },
+                "attributes": {
+                  "autocomplete": "one-time-code",
+                  "inputmode": "numeric",
+                  "maxlength": "6",
+                  "pattern": "[0-9]{6}"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "resend",
+                "label": {
+                  "key": "button.resend",
+                  "text": "Send a new code"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "verification",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "code",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "verification.native.completed",
+      "description": "A completed verification in native mode: the result redirect with redirect_to null.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "verification",
+          "mode": "native",
+          "state": "completed",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": null,
+          "result": {
+            "redirect_to": null,
+            "type": "redirect"
+          }
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "verification",
+          "mode": "native",
+          "state": "completed",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": null,
+          "result": "redirect"
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "recovery.native.identifier",
+      "description": "The start response of a recovery: the email code and the recovery code.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "recovery",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "step": {
+            "name": "identifier",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "input_type": "email",
+                "required": true,
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "attributes": {
+                  "autocomplete": "email"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "value": "email_code",
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "value": "recovery_code",
+                "label": {
+                  "key": "button.use_recovery_code",
+                  "text": "Use a recovery code"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "recovery",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "recovery.native.code",
+      "description": "The email code step of a recovery.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "recovery",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "code",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "text": {
+                  "key": "info.code_sent",
+                  "text": "We sent a code to {address}.",
+                  "type": "info",
+                  "context": {
+                    "address": "a...@example.com"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "input_type": "code",
+                "required": true,
+                "label": {
+                  "key": "field.code",
+                  "text": "Code"
+                },
+                "attributes": {
+                  "autocomplete": "one-time-code",
+                  "inputmode": "numeric",
+                  "maxlength": "6",
+                  "pattern": "[0-9]{6}"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "resend",
+                "label": {
+                  "key": "button.resend",
+                  "text": "Send a new code"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "recovery",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "code",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "recovery.native.recovery_code",
+      "description": "The input of a recovery code in a recovery.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "recovery",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "recovery_code",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "recovery_code",
+                "input_type": "text",
+                "required": true,
+                "label": {
+                  "key": "field.recovery_code",
+                  "text": "Recovery code"
+                },
+                "attributes": {
+                  "autocapitalize": "none",
+                  "autocomplete": "one-time-code",
+                  "maxlength": "19",
+                  "spellcheck": "false"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "back",
+                "label": {
+                  "key": "button.use_other_method",
+                  "text": "Use a different method"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "recovery",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "recovery_code",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "recovery_code",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "recovery.native.second_factor",
+      "description": "The second factor after the email code of a recovery.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "recovery",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "second_factor",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "second_factor_intro",
+                "text": {
+                  "key": "info.second_factor",
+                  "text": "Confirm the sign-in with a second method.",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "ceremony": "get",
+                "mediation": "optional",
+                "options": {
+                  "challenge": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+                  "timeout": 300000,
+                  "rpId": "localhost",
+                  "allowCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "userVerification": "preferred"
+                },
+                "label": {
+                  "key": "button.security_key",
+                  "text": "Use a passkey or a security key"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "totp_code",
+                "group": "totp",
+                "input_type": "code",
+                "required": false,
+                "label": {
+                  "key": "field.totp_code",
+                  "text": "Code from the authenticator app"
+                },
+                "attributes": {
+                  "autocomplete": "one-time-code",
+                  "inputmode": "numeric",
+                  "maxlength": "6",
+                  "pattern": "[0-9]{6}"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "totp",
+                "value": "totp",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "email",
+                "value": "email_code",
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "recovery_code",
+                "value": "recovery_code",
+                "label": {
+                  "key": "button.use_recovery_code",
+                  "text": "Use a recovery code"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "recovery",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "second_factor",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "second_factor_intro",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "totp_code",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "email",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "recovery_code",
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "recovery.native.passkey_enroll",
+      "description": "The offer of a new passkey after a recovery.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "recovery",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "passkey_enroll",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "passkey_offer",
+                "text": {
+                  "key": "info.recovery_passkey_offer",
+                  "text": "Your account is recovered. Add a passkey to sign in next time.",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "ceremony": "create",
+                "mediation": "optional",
+                "options": {
+                  "rp": {
+                    "name": "OathID",
+                    "id": "localhost"
+                  },
+                  "user": {
+                    "name": "ada@example.com",
+                    "displayName": "ada@example.com",
+                    "id": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF"
+                  },
+                  "challenge": "MDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk8",
+                  "pubKeyCredParams": [
+                    {
+                      "type": "public-key",
+                      "alg": -7
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -35
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -36
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -257
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -258
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -259
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -37
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -38
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -39
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -8
+                    }
+                  ],
+                  "timeout": 300000,
+                  "excludeCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "authenticatorSelection": {
+                    "requireResidentKey": true,
+                    "residentKey": "required",
+                    "userVerification": "preferred"
+                  }
+                },
+                "label": {
+                  "key": "button.passkey_create",
+                  "text": "Add a passkey"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "skip",
+                "label": {
+                  "key": "button.skip",
+                  "text": "Not now"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "recovery",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "passkey_enroll",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "passkey_offer",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "settings.native.settings",
+      "description": "The start response of a settings flow: all groups, with the credentials, the consents and the creation options.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "step": {
+            "name": "settings",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "traits.name",
+                "group": "profile",
+                "input_type": "text",
+                "required": false,
+                "value": "Ada Lovelace",
+                "label": {
+                  "key": "field.name",
+                  "text": "Name"
+                },
+                "attributes": {
+                  "autocomplete": "name"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "profile",
+                "value": "save_profile",
+                "label": {
+                  "key": "button.save",
+                  "text": "Save"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "email",
+                "group": "email",
+                "input_type": "email",
+                "required": true,
+                "value": "ada@example.com",
+                "label": {
+                  "key": "field.new_email",
+                  "text": "New email address"
+                },
+                "attributes": {
+                  "autocomplete": "email"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "email",
+                "value": "change_email",
+                "label": {
+                  "key": "button.change_email",
+                  "text": "Change the email address"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                "group": "passkey",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-11-14T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                    "last_used_at": "2026-12-14T08:00:00Z",
+                    "name": "Passkey",
+                    "type": "passkey"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "passkey",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "ceremony": "create",
+                "mediation": "optional",
+                "options": {
+                  "rp": {
+                    "name": "OathID",
+                    "id": "localhost"
+                  },
+                  "user": {
+                    "name": "ada@example.com",
+                    "displayName": "ada@example.com",
+                    "id": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF"
+                  },
+                  "challenge": "MDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk8",
+                  "pubKeyCredParams": [
+                    {
+                      "type": "public-key",
+                      "alg": -7
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -35
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -36
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -257
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -258
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -259
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -37
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -38
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -39
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -8
+                    }
+                  ],
+                  "timeout": 300000,
+                  "excludeCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "authenticatorSelection": {
+                    "requireResidentKey": true,
+                    "residentKey": "required",
+                    "userVerification": "preferred"
+                  }
+                },
+                "label": {
+                  "key": "button.passkey_create",
+                  "text": "Add a passkey"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                "group": "security_key",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-11-14T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                    "last_used_at": "2026-12-14T08:00:00Z",
+                    "name": "Security key",
+                    "type": "security_key"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "security_key",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "security_key",
+                "group": "security_key",
+                "ceremony": "create",
+                "mediation": "optional",
+                "options": {
+                  "rp": {
+                    "name": "OathID",
+                    "id": "localhost"
+                  },
+                  "user": {
+                    "name": "ada@example.com",
+                    "displayName": "ada@example.com",
+                    "id": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF"
+                  },
+                  "challenge": "UFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm8",
+                  "pubKeyCredParams": [
+                    {
+                      "type": "public-key",
+                      "alg": -7
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -35
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -36
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -257
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -258
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -259
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -37
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -38
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -39
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -8
+                    }
+                  ],
+                  "timeout": 120000,
+                  "excludeCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "authenticatorSelection": {
+                    "requireResidentKey": false,
+                    "residentKey": "discouraged",
+                    "userVerification": "discouraged"
+                  }
+                },
+                "label": {
+                  "key": "button.security_key_create",
+                  "text": "Add a security key"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                "group": "totp",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-12-07T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                    "last_used_at": null,
+                    "name": "Phone",
+                    "type": "totp"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "totp",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "recovery_codes_left",
+                "group": "recovery_codes",
+                "text": {
+                  "key": "info.recovery_codes_left",
+                  "text": "{count} recovery codes are left.",
+                  "type": "info",
+                  "context": {
+                    "count": 2
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "recovery_codes",
+                "value": "new_recovery_codes",
+                "label": {
+                  "key": "button.recovery_codes_new",
+                  "text": "Make new recovery codes"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "consent.cli_partner",
+                "group": "consent",
+                "text": {
+                  "key": "info.consent",
+                  "text": "{client_name} has access to: {scopes}",
+                  "type": "info",
+                  "context": {
+                    "client_id": "cli_partner",
+                    "client_name": "Partner shop",
+                    "granted_at": "2026-12-11T09:00:00Z",
+                    "scopes": [
+                      "openid",
+                      "email"
+                    ]
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "revoke_consent",
+                "group": "consent",
+                "value": "cli_partner",
+                "label": {
+                  "key": "button.revoke",
+                  "text": "Revoke"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "delete_info",
+                "group": "delete",
+                "text": {
+                  "key": "info.delete_account",
+                  "text": "You can delete your account and all its data.",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "delete",
+                "value": "delete_account",
+                "label": {
+                  "key": "button.delete_account",
+                  "text": "Delete the account"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "done",
+                "label": {
+                  "key": "button.done",
+                  "text": "Done"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "settings",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "traits.name",
+                "group": "profile",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "profile",
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "email",
+                "group": "email",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "email",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                "group": "security_key",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "security_key",
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "security_key",
+                "group": "security_key",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "recovery_codes_left",
+                "group": "recovery_codes",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "recovery_codes",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "consent.cli_partner",
+                "group": "consent",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "revoke_consent",
+                "group": "consent",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "delete_info",
+                "group": "delete",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "delete",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "settings.native.settings.saved",
+      "description": "The settings step after a change: a step message of the type success.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "settings",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "traits.name",
+                "group": "profile",
+                "input_type": "text",
+                "required": false,
+                "value": "Ada Lovelace",
+                "label": {
+                  "key": "field.name",
+                  "text": "Name"
+                },
+                "attributes": {
+                  "autocomplete": "name"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "profile",
+                "value": "save_profile",
+                "label": {
+                  "key": "button.save",
+                  "text": "Save"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "email",
+                "group": "email",
+                "input_type": "email",
+                "required": true,
+                "value": "ada@example.com",
+                "label": {
+                  "key": "field.new_email",
+                  "text": "New email address"
+                },
+                "attributes": {
+                  "autocomplete": "email"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "email",
+                "value": "change_email",
+                "label": {
+                  "key": "button.change_email",
+                  "text": "Change the email address"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                "group": "passkey",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-11-14T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                    "last_used_at": "2026-12-14T08:00:00Z",
+                    "name": "Passkey",
+                    "type": "passkey"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "passkey",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "ceremony": "create",
+                "mediation": "optional",
+                "options": {
+                  "rp": {
+                    "name": "OathID",
+                    "id": "localhost"
+                  },
+                  "user": {
+                    "name": "ada@example.com",
+                    "displayName": "ada@example.com",
+                    "id": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF"
+                  },
+                  "challenge": "MDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk8",
+                  "pubKeyCredParams": [
+                    {
+                      "type": "public-key",
+                      "alg": -7
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -35
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -36
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -257
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -258
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -259
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -37
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -38
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -39
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -8
+                    }
+                  ],
+                  "timeout": 300000,
+                  "excludeCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "authenticatorSelection": {
+                    "requireResidentKey": true,
+                    "residentKey": "required",
+                    "userVerification": "preferred"
+                  }
+                },
+                "label": {
+                  "key": "button.passkey_create",
+                  "text": "Add a passkey"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                "group": "security_key",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-11-14T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                    "last_used_at": "2026-12-14T08:00:00Z",
+                    "name": "Security key",
+                    "type": "security_key"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "security_key",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "security_key",
+                "group": "security_key",
+                "ceremony": "create",
+                "mediation": "optional",
+                "options": {
+                  "rp": {
+                    "name": "OathID",
+                    "id": "localhost"
+                  },
+                  "user": {
+                    "name": "ada@example.com",
+                    "displayName": "ada@example.com",
+                    "id": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF"
+                  },
+                  "challenge": "UFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm8",
+                  "pubKeyCredParams": [
+                    {
+                      "type": "public-key",
+                      "alg": -7
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -35
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -36
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -257
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -258
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -259
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -37
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -38
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -39
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -8
+                    }
+                  ],
+                  "timeout": 120000,
+                  "excludeCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "authenticatorSelection": {
+                    "requireResidentKey": false,
+                    "residentKey": "discouraged",
+                    "userVerification": "discouraged"
+                  }
+                },
+                "label": {
+                  "key": "button.security_key_create",
+                  "text": "Add a security key"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                "group": "totp",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-12-07T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                    "last_used_at": null,
+                    "name": "Phone",
+                    "type": "totp"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "totp",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "recovery_codes_left",
+                "group": "recovery_codes",
+                "text": {
+                  "key": "info.recovery_codes_left",
+                  "text": "{count} recovery codes are left.",
+                  "type": "info",
+                  "context": {
+                    "count": 2
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "recovery_codes",
+                "value": "new_recovery_codes",
+                "label": {
+                  "key": "button.recovery_codes_new",
+                  "text": "Make new recovery codes"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "consent.cli_partner",
+                "group": "consent",
+                "text": {
+                  "key": "info.consent",
+                  "text": "{client_name} has access to: {scopes}",
+                  "type": "info",
+                  "context": {
+                    "client_id": "cli_partner",
+                    "client_name": "Partner shop",
+                    "granted_at": "2026-12-11T09:00:00Z",
+                    "scopes": [
+                      "openid",
+                      "email"
+                    ]
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "revoke_consent",
+                "group": "consent",
+                "value": "cli_partner",
+                "label": {
+                  "key": "button.revoke",
+                  "text": "Revoke"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "delete_info",
+                "group": "delete",
+                "text": {
+                  "key": "info.delete_account",
+                  "text": "You can delete your account and all its data.",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "delete",
+                "value": "delete_account",
+                "label": {
+                  "key": "button.delete_account",
+                  "text": "Delete the account"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "done",
+                "label": {
+                  "key": "button.done",
+                  "text": "Done"
+                },
+                "messages": []
+              }
+            ],
+            "messages": [
+              {
+                "key": "success.profile_saved",
+                "text": "The profile is saved.",
+                "type": "success"
+              }
+            ]
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "settings",
+            "messages": [
+              "success.profile_saved"
+            ],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "traits.name",
+                "group": "profile",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "profile",
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "email",
+                "group": "email",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "email",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                "group": "security_key",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "security_key",
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "security_key",
+                "group": "security_key",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "recovery_codes_left",
+                "group": "recovery_codes",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "recovery_codes",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "consent.cli_partner",
+                "group": "consent",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "revoke_consent",
+                "group": "consent",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "delete_info",
+                "group": "delete",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "delete",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "settings.native.step_up",
+      "description": "A recent authentication before a change of a credential.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "step_up",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "step_up_intro",
+                "text": {
+                  "key": "info.step_up",
+                  "text": "Confirm that it is you to continue.",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "ceremony": "get",
+                "mediation": "optional",
+                "options": {
+                  "challenge": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+                  "timeout": 300000,
+                  "rpId": "localhost",
+                  "allowCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "userVerification": "preferred"
+                },
+                "label": {
+                  "key": "button.security_key",
+                  "text": "Use a passkey or a security key"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "totp_code",
+                "group": "totp",
+                "input_type": "code",
+                "required": false,
+                "label": {
+                  "key": "field.totp_code",
+                  "text": "Code from the authenticator app"
+                },
+                "attributes": {
+                  "autocomplete": "one-time-code",
+                  "inputmode": "numeric",
+                  "maxlength": "6",
+                  "pattern": "[0-9]{6}"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "totp",
+                "value": "totp",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "email",
+                "value": "email_code",
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "recovery_code",
+                "value": "recovery_code",
+                "label": {
+                  "key": "button.use_recovery_code",
+                  "text": "Use a recovery code"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "cancel",
+                "label": {
+                  "key": "button.back_to_app",
+                  "text": "Back to the app"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "step_up",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "step_up_intro",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "totp_code",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "email",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "recovery_code",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "settings.native.totp_enroll",
+      "description": "The new authenticator app: an image node with the QR code and the key as text.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "totp_enroll",
+            "nodes": [
+              {
+                "type": "image",
+                "name": "totp_qr",
+                "value": "MBQWEY3EMVTGO2DJNJVWY3LON5YHC4TT",
+                "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEAEAAAAAApiSv5AAAKW0lEQVR4nOyabWrtSAxES8Pb/5Y1YCZx3pVSVsdOwtBH+WNKH30DRjrI/SdT2Mb2z9sDLwAvAC8ALwAvAC8AL8BWL8Cftwcp4u3pjnVQGTGL6zIyZ5pUvd4iLgLMX6arl+k06eveU7tjmXQAOsB/HQAIBAKBQCAQCNwcAg8I7CFhZhEz6IiYVcl0mlS1iPrkLfMioNTrTlvPODWpeqeWeREwPIMRwAhgBOw8AoBAIBAIBAJfIPAKHGYgErEad8fWf8tUO58kp3UW0cqmis+QVjMy6QB0ANMBgEAgEAgEAoFAILCHwGcsoiJJp/3Wb5Gcdqeez5Bc7rQeHYAOcKMDAIFAIBAIBAKBQOB3QmBmBaDMr+NRV6XL9baeMa2XWZ+mp2W2Mh2ADvA9HQAIBAKBQCAQCAQCewj8WSTxyBRR46SqRcy0zqZxPuPUpK9Xmdp6Bh2ADvDeAYBAIBAIBAKBQCDwIwSuQ8wduwNAP5HbxX2fJlXtjOu8dAA6wI0OAAQCgUAgEAgEbg6BBwR2qPF95hFn+lsyaz1pNffOb45YPWOaK7lcOgAd4JEOwAvAC8ALwAvAC7DtCxAdknTa1DKrvF5l/bQIp92pLLl6Pi6zatKsiuQqTy2TDkAHMB0ACAQCgUAgEAjcHAIPCOxQI7NqnWW63KlFrNaLeBE+ifN/0zMyq9ZZ5qeuy8o+zp82rUcHoAO8dwAgEAgEAoFAIHBzCDwgcIoQEa1cciNWvZLLkGrutF6my5WqV6pxPleqcVObnhHhMqRVLyOAEcAI2HsEcCeQO4HcCeRO4HEnsPuL6MDBad7rkSTCZazXk5x3mhsx03yVO7k+w+fSAegAtgMAgUAgEAgEAoFA4EcIjKhYEeHipFlG5/Vx0iwuwmX4OG8+N/NF+Ctumtt5fVyE80ozLyOAEcAI2HsEAIFAIBAIBB4QeOKCtw4rMl2cty5uWtnHSS5XqlV+wjLruVOtM5/ReekAdID3DsCdQO4EcieQO4HcCdz8TuBxJ7CziCpnzuK6DB8nzapI7hf4OJ/hq0S8CH/9TTMynbeLk2aVu9wI52UEMAIYAXuPADaBbALZBLIJPDaBkgMH780s0kWV9dyIr1fpvOtxmTVjWi+iPkkuzluXcWo+gw5AB3jvAEAgEAgEAoFAIBD4EQI7wLgTN7X107x2Pkk1TprFZVZNqt6p1lWWqtadJs0yTo0OQAewHYDPwXwO5nMwn4P5HMzn4I+fgyMcYEjVK7m4dZue672dRXzqusz1VTKrt9Ok6pVq3DS3y+isj2MEMAIYATuPADaBbALZBLIJPDaBHSScWmfeK9V6XW7nnVa5U9l7uyqnJlXvVOuqdHFTb1e50+gAdICmA7AJZBPIJpBNIJvAzTeBxyawQwhvXYbXpOqVXJy37gyvPWMRVV4/18dFvAiXf5mrZzACGAGMgL1HAJtANoFsAtkEHpvATAcOHiYiVqt0XqlqEU6TqreziE9dP1Ql4om49SqZTmMEMAIYAXuPACAQCAQCgcADAqUOElY1bx2SdN7OeoiZedcznrb1X9Bp63b1XzICGAGMgJ1HABAIBAKBQOALBEa8CP/7v4hVb2b19hg1q+zrec1bF9dViaheRgAjgBGw9wjgTiB3ArkTyJ3AlzuBUocLNa7zdnHPWGatnOnOnWZILu7U7ljmOLScm/lEHB2ADtB0ADaBbALZBLIJZBO4+Sbw2ARmVqyQnNZ5OxDxlbsMyWV03kznlZzX/4LMJ6p0GU+f5itLXS4jgBHACPjFEfAvO2eU2zoWw1Bq/4vmAMZ7k6JSGd0knfnwUX4MUdRtgUA6cAzDADDA/8sAQCAQ+BcCq3bgUJXUKap6XVW/sk9z0qkqpTopee2U23aZYtvFfl1lAjABhgkABAKBQCAQCATeHAIvCDyHmAw2E5y849h2mRyTKr3exU51j5yU1EcuR9WTgkOvzQRgAvyZADwTyDOBPBPIM4E8E3jzZwKvZwLfAQy753Jkh/0t8fRTtTtjykmn6jaqTr1VqcDudfaun80EYAK0CQAEAoFAIBAIBN4cAi8InHDhkZN2ag57TP+Hn/wfnXs/3WXbryrVVW37sQJYAayAO68Afg7m52B+Dubn4MXPweeAUZVydspJXX0n7H5V1a/slJvUz8TUuSqp552ZAEyAYQIAgUAgEAgEAoFA4AyBGT/eUXOd3a+2UbXLSa93tpMqpbpJnbzSTpVOvTYTgAnwZwIAgUAgEAgEAoE3h8ALAr+iQQaHDhh2z0lJreqq1FVp1y/XSemMbT/p9LTpjEmVUl12SKlLFROACRAmABAIBAKBQCAQeHMIvCDwHDom1HjkzsN+/W/JXapSXVXPSadqjm2Xx5XUHdkrpTobBoABYAAYAAaAAb4wABAIBP6FwC1MnNdNao53vFPY6Qxpp1b1fnZSp5zUVSnVbR2TygRgAsQJAAQCgUAgEAgE3hwCLwi0E3RkdQo71eV+dnJU7brkmPplNTukruYujysp1b0Tdu7MCmAFsALuvAKAQCAQCAQCLwg8x4+prupb4mnduWqf1kndIe1UO6lT3TbOT7NTl6wyAZgAwwTgPYG8J5D3BPKeQN4TePP3BF7vCZTOEeL1sNMZk7p1TJEdVT0nfbbf5MjxjnfqwgRgAgwTAAgEAoFAIBAIBAL3EHjukHZdPnOa3VV755VOHXZXszc7ppzUVSnVMQGYAMsJAAQCgUAgEAgEAoFfITCDyFS3jXza1nEeValfVt85TeqdJ3Wqk3aOyVu1y7ECWAGsgHuvAJ4J5JlAngnkmcDrmcDpU9XTdr+aHFmVel32Sqnf1EXqqtTrJnWq28b5aVWv99s6mABMgGECcCeQO4HcCeROIHcCb34n8LoT+A5WZO82tn/L5JC697yf1L05ptOyunX8XthMACbAnwnAnUDuBHInkDuB3Am8+Z3A607ghCSvYEXCGburk1fq6tRP6mp22N8SP3Q5V6V0WlXqZ++6SKnL5Hh2BiuAFcAKuPMKAAKBQCAQCLwgcIKJ87D7lfTZzvlv3v4fVaedp7rsmLxVPSf13NQve3Pd7GUFsAJYAXdeAUAgEAgEAoEXBEoTJOyiqqdn6Ei5qlN1qpscU2Rvrtv+LVX9yt7lprDHdFCrYAAYAAaAAWAAGGBkACAQCOwQuEWIjCS5n73rNzkeOSl1mRzZK3Wv1L12ykk9V9WvpE84pF2dPaVZAawAVsCdVwAQCAQCgUDgjxD4mU9VBpFTdLF3nau+JZ522X6qehfpt07bdnnlDFYAK4AVcOcVAAQCgUAgEPjLEJg/VR1iJlXqdXavy6rUc1PdO/2kneNc3dZNUdUdrABWACvg3isACAQCgUAg8EcItH8QFh97CyJJtbsq9dyjblJzTHVTv+y1e24b9mc7535MACbAvxOA9wTynkDeE8h7AnlPIO8JfPaeQOkUP6pe905RderIXezTukdO6uo2cpeqXS5H1ZgeurACWAGsgDuvACAQCAQCgcALApkATAAmwO0mAF8AvgB8AfgC8AXgC3DPLwBX/wwA00NyNCNkGBcAAAAASUVORK5CYII=",
+                "width": 256,
+                "height": 256,
+                "label": {
+                  "key": "image.totp_qr",
+                  "text": "QR code with the key for the authenticator app"
+                },
+                "value_label": {
+                  "key": "label.totp_secret",
+                  "text": "Setup key"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "totp_code",
+                "input_type": "code",
+                "required": true,
+                "label": {
+                  "key": "field.totp_code",
+                  "text": "Code from the authenticator app"
+                },
+                "attributes": {
+                  "autocomplete": "one-time-code",
+                  "inputmode": "numeric",
+                  "maxlength": "6",
+                  "pattern": "[0-9]{6}"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "cancel",
+                "label": {
+                  "key": "button.cancel",
+                  "text": "Cancel"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "totp_enroll",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "image",
+                "name": "totp_qr",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "totp_code",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "settings.native.recovery_codes",
+      "description": "The new recovery codes: a text node with the codes in values.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "recovery_codes",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "recovery_codes",
+                "text": {
+                  "key": "info.recovery_codes",
+                  "text": "Keep these recovery codes in a safe place. Each code works one time.",
+                  "type": "info"
+                },
+                "values": [
+                  "4F7K-2M9Q",
+                  "8XRT-6WBN",
+                  "J3HD-5PZC",
+                  "N2VL-7GQS",
+                  "R6YE-4TKA",
+                  "W9CM-3FUD"
+                ],
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "done",
+                "label": {
+                  "key": "button.recovery_codes_saved",
+                  "text": "I saved the codes"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "recovery_codes",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "recovery_codes",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "settings.native.delete_account",
+      "description": "The confirmation of the account deletion: a required checkbox.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "delete_account",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "delete_warning",
+                "text": {
+                  "key": "info.delete_warning",
+                  "text": "OathID deletes your account and all its data. You cannot undo this.",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "confirm",
+                "input_type": "checkbox",
+                "required": true,
+                "label": {
+                  "key": "field.confirm_delete",
+                  "text": "I want to delete my account"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "delete",
+                "label": {
+                  "key": "button.delete",
+                  "text": "Delete"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "cancel",
+                "label": {
+                  "key": "button.cancel",
+                  "text": "Cancel"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "delete_account",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "delete_warning",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "confirm",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "settings.native.code",
+      "description": "The code to a new email address, with the cancel button.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "code",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "text": {
+                  "key": "info.code_sent",
+                  "text": "We sent a code to {address}.",
+                  "type": "info",
+                  "context": {
+                    "address": "a...@example.org"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "input_type": "code",
+                "required": true,
+                "label": {
+                  "key": "field.code",
+                  "text": "Code"
+                },
+                "attributes": {
+                  "autocomplete": "one-time-code",
+                  "inputmode": "numeric",
+                  "maxlength": "6",
+                  "pattern": "[0-9]{6}"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "resend",
+                "label": {
+                  "key": "button.resend",
+                  "text": "Send a new code"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "cancel",
+                "label": {
+                  "key": "button.cancel",
+                  "text": "Cancel"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "code",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "settings.native.completed",
+      "description": "A completed settings flow in native mode: the result redirect with redirect_to null.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "completed",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": null,
+          "result": {
+            "redirect_to": null,
+            "type": "redirect"
+          }
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "completed",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": null,
+          "result": "redirect"
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "settings.native.deleted",
+      "description": "The account deletion: the result signed_out.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "completed",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": null,
+          "result": {
+            "redirect_to": null,
+            "type": "signed_out"
+          }
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "native",
+          "state": "completed",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": null,
+          "result": "signed_out"
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "step_up.native.step_up",
+      "description": "The start response of a step-up flow: the methods of the identity and the cancel button.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "step_up",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "step": {
+            "name": "step_up",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "step_up_intro",
+                "text": {
+                  "key": "info.step_up",
+                  "text": "Confirm that it is you to continue.",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "ceremony": "get",
+                "mediation": "optional",
+                "options": {
+                  "challenge": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+                  "timeout": 300000,
+                  "rpId": "localhost",
+                  "allowCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "userVerification": "preferred"
+                },
+                "label": {
+                  "key": "button.security_key",
+                  "text": "Use a passkey or a security key"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "totp_code",
+                "group": "totp",
+                "input_type": "code",
+                "required": false,
+                "label": {
+                  "key": "field.totp_code",
+                  "text": "Code from the authenticator app"
+                },
+                "attributes": {
+                  "autocomplete": "one-time-code",
+                  "inputmode": "numeric",
+                  "maxlength": "6",
+                  "pattern": "[0-9]{6}"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "totp",
+                "value": "totp",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "email",
+                "value": "email_code",
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "recovery_code",
+                "value": "recovery_code",
+                "label": {
+                  "key": "button.use_recovery_code",
+                  "text": "Use a recovery code"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "cancel",
+                "label": {
+                  "key": "button.back_to_app",
+                  "text": "Back to the app"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "step_up",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "step_up",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "step_up_intro",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "totp_code",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "email",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "recovery_code",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "step_up.native.code",
+      "description": "The email code step of a step-up flow, with the cancel button.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "step_up",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "code",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "text": {
+                  "key": "info.code_sent",
+                  "text": "We sent a code to {address}.",
+                  "type": "info",
+                  "context": {
+                    "address": "a...@example.com"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "input_type": "code",
+                "required": true,
+                "label": {
+                  "key": "field.code",
+                  "text": "Code"
+                },
+                "attributes": {
+                  "autocomplete": "one-time-code",
+                  "inputmode": "numeric",
+                  "maxlength": "6",
+                  "pattern": "[0-9]{6}"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "resend",
+                "label": {
+                  "key": "button.resend",
+                  "text": "Send a new code"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "cancel",
+                "label": {
+                  "key": "button.cancel",
+                  "text": "Cancel"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "step_up",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "code",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "step_up.native.recovery_code",
+      "description": "The input of a recovery code in a step-up flow.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "step_up",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "recovery_code",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "recovery_code",
+                "input_type": "text",
+                "required": true,
+                "label": {
+                  "key": "field.recovery_code",
+                  "text": "Recovery code"
+                },
+                "attributes": {
+                  "autocapitalize": "none",
+                  "autocomplete": "one-time-code",
+                  "maxlength": "19",
+                  "spellcheck": "false"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "back",
+                "label": {
+                  "key": "button.use_other_method",
+                  "text": "Use a different method"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "step_up",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "recovery_code",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "recovery_code",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "step_up.native.completed",
+      "description": "A completed step-up flow: the result authorization_code with the new tokens.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "step_up",
+          "mode": "native",
+          "state": "completed",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": null,
+          "result": {
+            "code": "Y29kZS1zYW1wbGUtMDAx",
+            "state": "af0ifjsldkj",
+            "type": "authorization_code"
+          }
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "step_up",
+          "mode": "native",
+          "state": "completed",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": null,
+          "result": "authorization_code"
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "logout.browser.logout",
+      "description": "The confirmation of a sign-out that the end session endpoint started. Browser mode only.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "logout",
+          "mode": "browser",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": "http://localhost:3000/account",
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": {
+            "name": "logout",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "logout_request",
+                "text": {
+                  "key": "info.logout_request",
+                  "text": "Do you want to sign out?",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "logout_client",
+                "text": {
+                  "key": "info.logout_client",
+                  "text": "{client_name} asks to sign you out.",
+                  "type": "info",
+                  "context": {
+                    "client_name": "Partner shop"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "logout",
+                "label": {
+                  "key": "button.logout",
+                  "text": "Sign out"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "cancel",
+                "label": {
+                  "key": "button.cancel",
+                  "text": "Cancel"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "logout",
+          "mode": "browser",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": {
+            "name": "logout",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "logout_request",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "logout_client",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "logout.browser.completed",
+      "description": "A confirmed sign-out: the result signed_out.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "logout",
+          "mode": "browser",
+          "state": "completed",
+          "client_id": "cli_sample",
+          "return_to": "http://localhost:3000/account",
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": null,
+          "result": {
+            "redirect_to": "http://localhost:3000/signed-out",
+            "type": "signed_out"
+          }
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "logout",
+          "mode": "browser",
+          "state": "completed",
+          "flow_token": null,
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": null,
+          "result": "signed_out"
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "logout.browser.cancelled",
+      "description": "A cancelled sign-out: the result redirect with redirect_to null. The session stays.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "logout",
+          "mode": "browser",
+          "state": "completed",
+          "client_id": "cli_sample",
+          "return_to": "http://localhost:3000/account",
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": null,
+          "result": {
+            "redirect_to": null,
+            "type": "redirect"
+          }
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "logout",
+          "mode": "browser",
+          "state": "completed",
+          "flow_token": null,
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": null,
+          "result": "redirect"
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,1707 @@
+{
+  "format": 1,
+  "kind": "response",
+  "description": "Responses with fields and values that the contract does not have. Each SDK must accept them.",
+  "vectors": [
+    {
+      "id": "compat.member.flow",
+      "description": "An unknown member of the flow. The SDK ignores it.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "client_id": "cli_sample",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "locale": "en",
+          "mode": "native",
+          "result": null,
+          "return_to": null,
+          "risk_level": "low",
+          "state": "active",
+          "step": {
+            "messages": [],
+            "name": "identifier",
+            "nodes": [
+              {
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "input_type": "email",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "messages": [],
+                "name": "identifier",
+                "required": true,
+                "type": "input"
+              },
+              {
+                "ceremony": "get",
+                "label": {
+                  "key": "button.passkey",
+                  "text": "Sign in with a passkey"
+                },
+                "mediation": "conditional",
+                "messages": [],
+                "name": "passkey",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "rpId": "localhost",
+                  "timeout": 300000,
+                  "userVerification": "preferred"
+                },
+                "type": "passkey"
+              },
+              {
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": [],
+                "name": "method",
+                "type": "button",
+                "value": "email_code"
+              }
+            ]
+          },
+          "type": "sign_in"
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": [
+          "/risk_level"
+        ]
+      }
+    },
+    {
+      "id": "compat.member.step",
+      "description": "An unknown member of the step. The SDK ignores it.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "client_id": "cli_sample",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "locale": "en",
+          "mode": "native",
+          "result": null,
+          "return_to": null,
+          "state": "active",
+          "step": {
+            "layout": {
+              "columns": 2
+            },
+            "messages": [],
+            "name": "identifier",
+            "nodes": [
+              {
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "input_type": "email",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "messages": [],
+                "name": "identifier",
+                "required": true,
+                "type": "input"
+              },
+              {
+                "ceremony": "get",
+                "label": {
+                  "key": "button.passkey",
+                  "text": "Sign in with a passkey"
+                },
+                "mediation": "conditional",
+                "messages": [],
+                "name": "passkey",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "rpId": "localhost",
+                  "timeout": 300000,
+                  "userVerification": "preferred"
+                },
+                "type": "passkey"
+              },
+              {
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": [],
+                "name": "method",
+                "type": "button",
+                "value": "email_code"
+              }
+            ]
+          },
+          "type": "sign_in"
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": [
+          "/step/layout"
+        ]
+      }
+    },
+    {
+      "id": "compat.member.node",
+      "description": "An unknown member of a node. The SDK ignores it.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "client_id": "cli_sample",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "locale": "en",
+          "mode": "native",
+          "result": null,
+          "return_to": null,
+          "state": "active",
+          "step": {
+            "messages": [],
+            "name": "identifier",
+            "nodes": [
+              {
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "autofocus": true,
+                "input_type": "email",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "messages": [],
+                "name": "identifier",
+                "required": true,
+                "type": "input"
+              },
+              {
+                "ceremony": "get",
+                "label": {
+                  "key": "button.passkey",
+                  "text": "Sign in with a passkey"
+                },
+                "mediation": "conditional",
+                "messages": [],
+                "name": "passkey",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "rpId": "localhost",
+                  "timeout": 300000,
+                  "userVerification": "preferred"
+                },
+                "type": "passkey"
+              },
+              {
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": [],
+                "name": "method",
+                "type": "button",
+                "value": "email_code"
+              }
+            ]
+          },
+          "type": "sign_in"
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": [
+          "/step/nodes/0/autofocus"
+        ]
+      }
+    },
+    {
+      "id": "compat.member.result",
+      "description": "An unknown member of the result. The SDK ignores it.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "client_id": "cli_sample",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "locale": "en",
+          "mode": "native",
+          "result": {
+            "code": "Y29kZS1zYW1wbGUtMDAx",
+            "code_expires_in": 60,
+            "state": "af0ifjsldkj",
+            "type": "authorization_code"
+          },
+          "return_to": null,
+          "state": "completed",
+          "step": null,
+          "type": "sign_in"
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "completed",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": null,
+          "result": "authorization_code"
+        },
+        "unknown": [],
+        "ignored": [
+          "/result/code_expires_in"
+        ]
+      }
+    },
+    {
+      "id": "compat.node_type",
+      "description": "An unknown node type, for example a node of a subsequent release. The SDK keeps the node as an unknown node with its type and its name.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "client_id": "cli_sample",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "locale": "en",
+          "mode": "native",
+          "result": null,
+          "return_to": null,
+          "state": "active",
+          "step": {
+            "messages": [],
+            "name": "identifier",
+            "nodes": [
+              {
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "input_type": "email",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "messages": [],
+                "name": "identifier",
+                "required": true,
+                "type": "input"
+              },
+              {
+                "ceremony": "get",
+                "label": {
+                  "key": "button.passkey",
+                  "text": "Sign in with a passkey"
+                },
+                "mediation": "conditional",
+                "messages": [],
+                "name": "passkey",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "rpId": "localhost",
+                  "timeout": 300000,
+                  "userVerification": "preferred"
+                },
+                "type": "passkey"
+              },
+              {
+                "label": {
+                  "key": "button.provider",
+                  "text": "Continue with Google"
+                },
+                "messages": [],
+                "name": "provider",
+                "provider": "google",
+                "type": "redirect",
+                "url": "https://accounts.example.com/authorize"
+              },
+              {
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": [],
+                "name": "method",
+                "type": "button",
+                "value": "email_code"
+              }
+            ]
+          },
+          "type": "sign_in"
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "redirect",
+                "name": "provider",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [
+          "/step/nodes/2/type"
+        ],
+        "ignored": []
+      }
+    },
+    {
+      "id": "compat.result_type",
+      "description": "An unknown result type. The SDK keeps the result as an unknown result with its type.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "client_id": "cli_sample",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "locale": "en",
+          "mode": "native",
+          "result": {
+            "type": "device_authorization",
+            "user_code": "WDJB-MJHT"
+          },
+          "return_to": null,
+          "state": "completed",
+          "step": null,
+          "type": "sign_in"
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "completed",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": null,
+          "result": "device_authorization"
+        },
+        "unknown": [
+          "/result/type"
+        ],
+        "ignored": []
+      }
+    },
+    {
+      "id": "compat.enum.state",
+      "description": "An unknown value of the flow state.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "client_id": "cli_sample",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "locale": "en",
+          "mode": "native",
+          "result": null,
+          "return_to": null,
+          "state": "paused",
+          "step": {
+            "messages": [],
+            "name": "code",
+            "nodes": [
+              {
+                "messages": [],
+                "name": "code_sent",
+                "text": {
+                  "context": {
+                    "address": "a...@example.com"
+                  },
+                  "key": "info.code_sent",
+                  "text": "We sent a code to {address}.",
+                  "type": "info"
+                },
+                "type": "text"
+              },
+              {
+                "attributes": {
+                  "autocomplete": "one-time-code",
+                  "inputmode": "numeric",
+                  "maxlength": "6",
+                  "pattern": "[0-9]{6}"
+                },
+                "input_type": "code",
+                "label": {
+                  "key": "field.code",
+                  "text": "Code"
+                },
+                "messages": [],
+                "name": "code",
+                "required": true,
+                "type": "input"
+              },
+              {
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": [],
+                "name": "action",
+                "type": "button",
+                "value": "submit"
+              },
+              {
+                "label": {
+                  "key": "button.resend",
+                  "text": "Send a new code"
+                },
+                "messages": [],
+                "name": "action",
+                "type": "button",
+                "value": "resend"
+              }
+            ]
+          },
+          "type": "sign_in"
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "paused",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "code",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [
+          "/state"
+        ],
+        "ignored": []
+      }
+    },
+    {
+      "id": "compat.enum.flow_type",
+      "description": "An unknown flow type.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "client_id": "cli_sample",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "locale": "en",
+          "mode": "native",
+          "result": null,
+          "return_to": null,
+          "state": "active",
+          "step": {
+            "messages": [],
+            "name": "identifier",
+            "nodes": [
+              {
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "input_type": "email",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "messages": [],
+                "name": "identifier",
+                "required": true,
+                "type": "input"
+              },
+              {
+                "ceremony": "get",
+                "label": {
+                  "key": "button.passkey",
+                  "text": "Sign in with a passkey"
+                },
+                "mediation": "conditional",
+                "messages": [],
+                "name": "passkey",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "rpId": "localhost",
+                  "timeout": 300000,
+                  "userVerification": "preferred"
+                },
+                "type": "passkey"
+              },
+              {
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": [],
+                "name": "method",
+                "type": "button",
+                "value": "email_code"
+              }
+            ]
+          },
+          "type": "link_account"
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "link_account",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [
+          "/type"
+        ],
+        "ignored": []
+      }
+    },
+    {
+      "id": "compat.enum.mode",
+      "description": "An unknown flow mode.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "client_id": "cli_sample",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "locale": "en",
+          "mode": "embedded",
+          "result": null,
+          "return_to": null,
+          "state": "active",
+          "step": {
+            "messages": [],
+            "name": "identifier",
+            "nodes": [
+              {
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "input_type": "email",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "messages": [],
+                "name": "identifier",
+                "required": true,
+                "type": "input"
+              },
+              {
+                "ceremony": "get",
+                "label": {
+                  "key": "button.passkey",
+                  "text": "Sign in with a passkey"
+                },
+                "mediation": "conditional",
+                "messages": [],
+                "name": "passkey",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "rpId": "localhost",
+                  "timeout": 300000,
+                  "userVerification": "preferred"
+                },
+                "type": "passkey"
+              },
+              {
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": [],
+                "name": "method",
+                "type": "button",
+                "value": "email_code"
+              }
+            ]
+          },
+          "type": "sign_in"
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "embedded",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [
+          "/mode"
+        ],
+        "ignored": []
+      }
+    },
+    {
+      "id": "compat.enum.input_type",
+      "description": "An unknown input type.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "client_id": "cli_sample",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "locale": "en",
+          "mode": "native",
+          "result": null,
+          "return_to": null,
+          "state": "active",
+          "step": {
+            "messages": [],
+            "name": "identifier",
+            "nodes": [
+              {
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "input_type": "date",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "messages": [],
+                "name": "identifier",
+                "required": true,
+                "type": "input"
+              },
+              {
+                "ceremony": "get",
+                "label": {
+                  "key": "button.passkey",
+                  "text": "Sign in with a passkey"
+                },
+                "mediation": "conditional",
+                "messages": [],
+                "name": "passkey",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "rpId": "localhost",
+                  "timeout": 300000,
+                  "userVerification": "preferred"
+                },
+                "type": "passkey"
+              },
+              {
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": [],
+                "name": "method",
+                "type": "button",
+                "value": "email_code"
+              }
+            ]
+          },
+          "type": "sign_in"
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [
+          "/step/nodes/0/input_type"
+        ],
+        "ignored": []
+      }
+    },
+    {
+      "id": "compat.enum.mediation",
+      "description": "An unknown mediation value of a passkey node.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "client_id": "cli_sample",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "locale": "en",
+          "mode": "native",
+          "result": null,
+          "return_to": null,
+          "state": "active",
+          "step": {
+            "messages": [],
+            "name": "identifier",
+            "nodes": [
+              {
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "input_type": "email",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "messages": [],
+                "name": "identifier",
+                "required": true,
+                "type": "input"
+              },
+              {
+                "ceremony": "get",
+                "label": {
+                  "key": "button.passkey",
+                  "text": "Sign in with a passkey"
+                },
+                "mediation": "immediate",
+                "messages": [],
+                "name": "passkey",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "rpId": "localhost",
+                  "timeout": 300000,
+                  "userVerification": "preferred"
+                },
+                "type": "passkey"
+              },
+              {
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": [],
+                "name": "method",
+                "type": "button",
+                "value": "email_code"
+              }
+            ]
+          },
+          "type": "sign_in"
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [
+          "/step/nodes/1/mediation"
+        ],
+        "ignored": []
+      }
+    },
+    {
+      "id": "compat.enum.ceremony",
+      "description": "An unknown ceremony of a passkey node.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "client_id": "cli_sample",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "locale": "en",
+          "mode": "native",
+          "result": null,
+          "return_to": null,
+          "state": "active",
+          "step": {
+            "messages": [],
+            "name": "identifier",
+            "nodes": [
+              {
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "input_type": "email",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "messages": [],
+                "name": "identifier",
+                "required": true,
+                "type": "input"
+              },
+              {
+                "ceremony": "update",
+                "label": {
+                  "key": "button.passkey",
+                  "text": "Sign in with a passkey"
+                },
+                "mediation": "conditional",
+                "messages": [],
+                "name": "passkey",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "rpId": "localhost",
+                  "timeout": 300000,
+                  "userVerification": "preferred"
+                },
+                "type": "passkey"
+              },
+              {
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": [],
+                "name": "method",
+                "type": "button",
+                "value": "email_code"
+              }
+            ]
+          },
+          "type": "sign_in"
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [
+          "/step/nodes/1/ceremony"
+        ],
+        "ignored": []
+      }
+    },
+    {
+      "id": "compat.enum.message_type",
+      "description": "An unknown message type.",
+      "source": "flow_api",
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "client_id": "cli_sample",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "locale": "en",
+          "mode": "native",
+          "result": null,
+          "return_to": null,
+          "state": "active",
+          "step": {
+            "messages": [],
+            "name": "code",
+            "nodes": [
+              {
+                "messages": [],
+                "name": "code_sent",
+                "text": {
+                  "context": {
+                    "address": "a...@example.com"
+                  },
+                  "key": "info.code_sent",
+                  "text": "We sent a code to {address}.",
+                  "type": "info"
+                },
+                "type": "text"
+              },
+              {
+                "attributes": {
+                  "autocomplete": "one-time-code",
+                  "inputmode": "numeric",
+                  "maxlength": "6",
+                  "pattern": "[0-9]{6}"
+                },
+                "input_type": "code",
+                "label": {
+                  "key": "field.code",
+                  "text": "Code"
+                },
+                "messages": [
+                  {
+                    "key": "error.code_invalid",
+                    "text": "The code is not correct.",
+                    "type": "warning"
+                  }
+                ],
+                "name": "code",
+                "required": true,
+                "type": "input"
+              },
+              {
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": [],
+                "name": "action",
+                "type": "button",
+                "value": "submit"
+              },
+              {
+                "label": {
+                  "key": "button.resend",
+                  "text": "Send a new code"
+                },
+                "messages": [],
+                "name": "action",
+                "type": "button",
+                "value": "resend"
+              }
+            ]
+          },
+          "type": "sign_in"
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "code",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "code_sent",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "code",
+                "group": null,
+                "messages": [
+                  "error.code_invalid"
+                ]
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [
+          "/step/nodes/1/messages/0/type"
+        ],
+        "ignored": []
+      }
+    },
+    {
+      "id": "compat.value.group",
+      "description": "A new node group. The group is a free value: the flow is valid, and the SDK keeps the value.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "client_id": "cli_sample",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "locale": "en",
+          "mode": "native",
+          "result": null,
+          "return_to": null,
+          "state": "active",
+          "step": {
+            "messages": [],
+            "name": "identifier",
+            "nodes": [
+              {
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "group": "organization",
+                "input_type": "email",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "messages": [],
+                "name": "identifier",
+                "required": true,
+                "type": "input"
+              },
+              {
+                "ceremony": "get",
+                "label": {
+                  "key": "button.passkey",
+                  "text": "Sign in with a passkey"
+                },
+                "mediation": "conditional",
+                "messages": [],
+                "name": "passkey",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "rpId": "localhost",
+                  "timeout": 300000,
+                  "userVerification": "preferred"
+                },
+                "type": "passkey"
+              },
+              {
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": [],
+                "name": "method",
+                "type": "button",
+                "value": "email_code"
+              }
+            ]
+          },
+          "type": "sign_in"
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": "organization",
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "compat.value.step",
+      "description": "A new step name. The step name is a free value: the flow is valid, and the SDK keeps the value.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "client_id": "cli_sample",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "locale": "en",
+          "mode": "native",
+          "result": null,
+          "return_to": null,
+          "state": "active",
+          "step": {
+            "messages": [],
+            "name": "select_organization",
+            "nodes": [
+              {
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "input_type": "email",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "messages": [],
+                "name": "identifier",
+                "required": true,
+                "type": "input"
+              },
+              {
+                "ceremony": "get",
+                "label": {
+                  "key": "button.passkey",
+                  "text": "Sign in with a passkey"
+                },
+                "mediation": "conditional",
+                "messages": [],
+                "name": "passkey",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "rpId": "localhost",
+                  "timeout": 300000,
+                  "userVerification": "preferred"
+                },
+                "type": "passkey"
+              },
+              {
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": [],
+                "name": "method",
+                "type": "button",
+                "value": "email_code"
+              }
+            ]
+          },
+          "type": "sign_in"
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "select_organization",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "compat.optional.label_context",
+      "description": "A label with the optional member context.",
+      "source": "flow_api",
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "client_id": "cli_sample",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "locale": "en",
+          "mode": "native",
+          "result": null,
+          "return_to": null,
+          "state": "active",
+          "step": {
+            "messages": [],
+            "name": "identifier",
+            "nodes": [
+              {
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "input_type": "email",
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "messages": [],
+                "name": "identifier",
+                "required": true,
+                "type": "input"
+              },
+              {
+                "ceremony": "get",
+                "label": {
+                  "key": "button.passkey",
+                  "text": "Sign in with a passkey"
+                },
+                "mediation": "conditional",
+                "messages": [],
+                "name": "passkey",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "rpId": "localhost",
+                  "timeout": 300000,
+                  "userVerification": "preferred"
+                },
+                "type": "passkey"
+              },
+              {
+                "label": {
+                  "context": {
+                    "client_name": "OathID"
+                  },
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": [],
+                "name": "method",
+                "type": "button",
+                "value": "email_code"
+              }
+            ]
+          },
+          "type": "sign_in"
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
+          "csrf_token": null,
+          "step": {
+            "name": "identifier",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    }
+  ]
+}

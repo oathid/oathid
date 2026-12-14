@@ -1,0 +1,343 @@
+{
+  "format": 1,
+  "kind": "webauthn",
+  "description": "The binary members of the passkey options, and the JSON form of a new credential and of an assertion.",
+  "vectors": [
+    {
+      "id": "options.request.discoverable",
+      "description": "The request options of a passkey sign-in at the identifier step: no allowCredentials.",
+      "kind": "request_options",
+      "json": {
+        "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+        "rpId": "localhost",
+        "timeout": 300000,
+        "userVerification": "preferred"
+      },
+      "binary": [
+        {
+          "pointer": "/challenge",
+          "bytes": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"
+        }
+      ]
+    },
+    {
+      "id": "options.request.allow",
+      "description": "The request options of a second factor: allowCredentials with the transports.",
+      "kind": "request_options",
+      "json": {
+        "allowCredentials": [
+          {
+            "id": "QEFCQ0RFRkdISUpLTE1OTw",
+            "transports": [
+              "internal",
+              "hybrid"
+            ],
+            "type": "public-key"
+          },
+          {
+            "id": "UFFSU1RVVldYWVpbXF1eXw",
+            "transports": [
+              "usb",
+              "nfc"
+            ],
+            "type": "public-key"
+          }
+        ],
+        "challenge": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "rpId": "localhost",
+        "timeout": 300000,
+        "userVerification": "preferred"
+      },
+      "binary": [
+        {
+          "pointer": "/challenge",
+          "bytes": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+        },
+        {
+          "pointer": "/allowCredentials/0/id",
+          "bytes": "404142434445464748494a4b4c4d4e4f"
+        },
+        {
+          "pointer": "/allowCredentials/1/id",
+          "bytes": "505152535455565758595a5b5c5d5e5f"
+        }
+      ]
+    },
+    {
+      "id": "options.creation.passkey",
+      "description": "The creation options of a new passkey: a resident key, and the user ID.",
+      "kind": "creation_options",
+      "json": {
+        "authenticatorSelection": {
+          "requireResidentKey": true,
+          "residentKey": "required",
+          "userVerification": "preferred"
+        },
+        "challenge": "MDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk8",
+        "excludeCredentials": [
+          {
+            "id": "QEFCQ0RFRkdISUpLTE1OTw",
+            "transports": [
+              "internal",
+              "hybrid"
+            ],
+            "type": "public-key"
+          },
+          {
+            "id": "UFFSU1RVVldYWVpbXF1eXw",
+            "transports": [
+              "usb",
+              "nfc"
+            ],
+            "type": "public-key"
+          }
+        ],
+        "pubKeyCredParams": [
+          {
+            "alg": -7,
+            "type": "public-key"
+          },
+          {
+            "alg": -35,
+            "type": "public-key"
+          },
+          {
+            "alg": -36,
+            "type": "public-key"
+          },
+          {
+            "alg": -257,
+            "type": "public-key"
+          },
+          {
+            "alg": -258,
+            "type": "public-key"
+          },
+          {
+            "alg": -259,
+            "type": "public-key"
+          },
+          {
+            "alg": -37,
+            "type": "public-key"
+          },
+          {
+            "alg": -38,
+            "type": "public-key"
+          },
+          {
+            "alg": -39,
+            "type": "public-key"
+          },
+          {
+            "alg": -8,
+            "type": "public-key"
+          }
+        ],
+        "rp": {
+          "id": "localhost",
+          "name": "OathID"
+        },
+        "timeout": 300000,
+        "user": {
+          "displayName": "ada@example.com",
+          "id": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF",
+          "name": "ada@example.com"
+        }
+      },
+      "binary": [
+        {
+          "pointer": "/challenge",
+          "bytes": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f"
+        },
+        {
+          "pointer": "/user/id",
+          "bytes": "69646e5f30314b4351305a34473856364d335439523242374e3557315845"
+        },
+        {
+          "pointer": "/excludeCredentials/0/id",
+          "bytes": "404142434445464748494a4b4c4d4e4f"
+        },
+        {
+          "pointer": "/excludeCredentials/1/id",
+          "bytes": "505152535455565758595a5b5c5d5e5f"
+        }
+      ]
+    },
+    {
+      "id": "options.creation.security_key",
+      "description": "The creation options of a new security key, with excludeCredentials.",
+      "kind": "creation_options",
+      "json": {
+        "authenticatorSelection": {
+          "requireResidentKey": false,
+          "residentKey": "discouraged",
+          "userVerification": "discouraged"
+        },
+        "challenge": "UFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm8",
+        "excludeCredentials": [
+          {
+            "id": "QEFCQ0RFRkdISUpLTE1OTw",
+            "transports": [
+              "internal",
+              "hybrid"
+            ],
+            "type": "public-key"
+          },
+          {
+            "id": "UFFSU1RVVldYWVpbXF1eXw",
+            "transports": [
+              "usb",
+              "nfc"
+            ],
+            "type": "public-key"
+          }
+        ],
+        "pubKeyCredParams": [
+          {
+            "alg": -7,
+            "type": "public-key"
+          },
+          {
+            "alg": -35,
+            "type": "public-key"
+          },
+          {
+            "alg": -36,
+            "type": "public-key"
+          },
+          {
+            "alg": -257,
+            "type": "public-key"
+          },
+          {
+            "alg": -258,
+            "type": "public-key"
+          },
+          {
+            "alg": -259,
+            "type": "public-key"
+          },
+          {
+            "alg": -37,
+            "type": "public-key"
+          },
+          {
+            "alg": -38,
+            "type": "public-key"
+          },
+          {
+            "alg": -39,
+            "type": "public-key"
+          },
+          {
+            "alg": -8,
+            "type": "public-key"
+          }
+        ],
+        "rp": {
+          "id": "localhost",
+          "name": "OathID"
+        },
+        "timeout": 120000,
+        "user": {
+          "displayName": "ada@example.com",
+          "id": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF",
+          "name": "ada@example.com"
+        }
+      },
+      "binary": [
+        {
+          "pointer": "/challenge",
+          "bytes": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f"
+        },
+        {
+          "pointer": "/user/id",
+          "bytes": "69646e5f30314b4351305a34473856364d335439523242374e3557315845"
+        },
+        {
+          "pointer": "/excludeCredentials/0/id",
+          "bytes": "404142434445464748494a4b4c4d4e4f"
+        },
+        {
+          "pointer": "/excludeCredentials/1/id",
+          "bytes": "505152535455565758595a5b5c5d5e5f"
+        }
+      ]
+    },
+    {
+      "id": "credential.registration",
+      "description": "A new passkey from the platform authenticator, as the value of a submit (RegistrationResponseJSON).",
+      "kind": "registration",
+      "json": {
+        "authenticatorAttachment": "platform",
+        "clientExtensionResults": {},
+        "id": "QEFCQ0RFRkdISUpLTE1OTw",
+        "rawId": "QEFCQ0RFRkdISUpLTE1OTw",
+        "response": {
+          "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVglSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAQ",
+          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiTURFeU16UTFOamM0T1RvN1BEMC1QMEJCUWtORVJVWkhTRWxLUzB4TlRrOCIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6ODAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+          "transports": [
+            "internal",
+            "hybrid"
+          ]
+        },
+        "type": "public-key"
+      },
+      "binary": [
+        {
+          "pointer": "/rawId",
+          "bytes": "404142434445464748494a4b4c4d4e4f"
+        },
+        {
+          "pointer": "/response/clientDataJSON",
+          "bytes": "7b2274797065223a22776562617574686e2e637265617465222c226368616c6c656e6765223a224d4445794d7a51314e6a63344f546f375044302d50304242516b4e4552555a4853456c4b5330784e546b38222c226f726967696e223a22687474703a2f2f6c6f63616c686f73743a38303030222c2263726f73734f726967696e223a66616c73657d"
+        },
+        {
+          "pointer": "/response/attestationObject",
+          "bytes": "a363666d74646e6f6e656761747453746d74a0686175746844617461582549960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d97630500000001"
+        }
+      ]
+    },
+    {
+      "id": "credential.assertion",
+      "description": "A passkey sign-in, as the value of a submit (AuthenticationResponseJSON).",
+      "kind": "assertion",
+      "json": {
+        "authenticatorAttachment": "platform",
+        "clientExtensionResults": {},
+        "id": "QEFCQ0RFRkdISUpLTE1OTw",
+        "rawId": "QEFCQ0RFRkdISUpLTE1OTw",
+        "response": {
+          "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAQ",
+          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUFoSWlNa0pTWW5LQ2txS3l3dExpOCIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6ODAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+          "signature": "MEUCIQDAwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3wIg4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3-Pn6-_z9_v8",
+          "userHandle": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF"
+        },
+        "type": "public-key"
+      },
+      "binary": [
+        {
+          "pointer": "/rawId",
+          "bytes": "404142434445464748494a4b4c4d4e4f"
+        },
+        {
+          "pointer": "/response/clientDataJSON",
+          "bytes": "7b2274797065223a22776562617574686e2e676574222c226368616c6c656e6765223a2245424553457851564668635947526f62484230654879416849694d6b4a53596e4b436b714b7977744c6938222c226f726967696e223a22687474703a2f2f6c6f63616c686f73743a38303030222c2263726f73734f726967696e223a66616c73657d"
+        },
+        {
+          "pointer": "/response/authenticatorData",
+          "bytes": "49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d97630500000001"
+        },
+        {
+          "pointer": "/response/signature",
+          "bytes": "3045022100c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf0220e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+        },
+        {
+          "pointer": "/response/userHandle",
+          "bytes": "69646e5f30314b4351305a34473856364d335439523242374e3557315845"
+        }
+      ]
+    }
+  ]
+}
