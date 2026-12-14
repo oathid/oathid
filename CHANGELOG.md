@@ -9,6 +9,25 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-14
+
+### Added
+
+- The Admin API endpoint `GET /admin/v1/me` gives the API key of the request: its ID,
+  name, role and tenants. All roles can use it. An admin UI can use the role to hide
+  the operations that the role cannot do. The response has no secret.
+- Each operation in the OpenAPI document of the Admin API has the extension
+  `x-oathid-roles`: the list of the roles that can use the operation.
+
+### Changed
+
+- The queries of the lists use the collation "C" of the text ID columns, and do not
+  set a collation of their own. The migration `0003_id_collation` of release 0.2.0
+  sets this collation. The order of the lists and the query plans do not change.
+  `oathid serve` applies the pending migrations before it starts. Thus an update
+  from a release before 0.2.0 also gives the lists in byte order. No operator action
+  is necessary.
+
 ## [0.11.1] - 2026-12-14
 
 ### Fixed
@@ -518,7 +537,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/oathid/oathid/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/oathid/oathid/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/oathid/oathid/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/oathid/oathid/compare/v0.9.2...v0.10.0
