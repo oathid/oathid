@@ -107,6 +107,11 @@ var errDecode = errors.New("the response body agrees with the schema of the hook
 // A response with the action deny must never become an allow.
 var errDenyNotValid = errors.New("the response body has the action deny, but does not agree with the schema of the hook")
 
+// hasDeny tells if the hook has the action deny: before_registration and
+// before_token. A deny that does not agree with the schema stays a deny only for
+// these hooks.
+func hasDeny(name string) bool { return name == BeforeRegistrationHook || name == BeforeTokenHook }
+
 // isDeny tells if a response body is a JSON object with the member action (exact
 // name) and the value deny.
 func isDeny(body []byte) bool {

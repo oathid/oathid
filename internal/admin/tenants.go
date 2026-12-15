@@ -179,6 +179,7 @@ func (d *settingsDoc) validate(e *fieldErrs) {
 		{"before_registration", d.Hooks.BeforeRegistration},
 		{"after_registration", d.Hooks.AfterRegistration},
 		{"before_token", d.Hooks.BeforeToken},
+		{"migrate_credential", d.Hooks.MigrateCredential},
 	} {
 		if h.c == nil {
 			continue
@@ -189,6 +190,10 @@ func (d *settingsDoc) validate(e *fieldErrs) {
 			e.add(p+"/url", "required", "")
 		case !absURL(h.c.URL, true):
 			e.add(p+"/url", "invalid_url", "the URL must be an absolute http or https URL")
+		case h.name == "migrate_credential" && !d.dev && !strings.HasPrefix(h.c.URL, "https://"):
+			// The request of the hook contains a password. Only the dev role accepts an
+			// http URL, for local tests.
+			e.add(p+"/url", "invalid_url", "the URL must be an https URL, because the request contains a password")
 		}
 		if h.c.TimeoutMS != 0 && (h.c.TimeoutMS < 100 || h.c.TimeoutMS > 10000) {
 			e.add(p+"/timeout_ms", "out_of_range", "the value must be from 100 to 10000")
@@ -479,6 +484,7 @@ type hooksOut struct {
 	BeforeRegistration *hookOut `json:"before_registration,omitempty"`
 	AfterRegistration  *hookOut `json:"after_registration,omitempty"`
 	BeforeToken        *hookOut `json:"before_token,omitempty"`
+	MigrateCredential  *hookOut `json:"migrate_credential,omitempty"`
 }
 
 type settingsOut struct {
@@ -577,6 +583,7 @@ func tenantView(t *store.Tenant) tenantOut {
 				BeforeRegistration: hookView(s.Hooks.BeforeRegistration),
 				AfterRegistration:  hookView(s.Hooks.AfterRegistration),
 				BeforeToken:        hookView(s.Hooks.BeforeToken),
+				MigrateCredential:  hookView(s.Hooks.MigrateCredential),
 			},
 			Modules:           modulesView(s.Modules),
 			PasswordMinLength: s.MinPasswordLength(),

@@ -141,6 +141,7 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	a.Sessions = session.New(s)
 	a.Risk = risk.New(s)
 	a.Hooks = hooks.New(km.MasterKey())
+	a.Hooks.SetDev(cfg.Dev)
 	a.Flows = flow.New(flow.Deps{
 		Store: s, Tenants: a.Tenants, Sessions: a.Sessions, Keys: km, Risk: a.Risk, Hooks: a.Hooks, Breached: a.Intel,
 	})

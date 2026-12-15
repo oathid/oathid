@@ -73,6 +73,9 @@ type op struct {
 	// linkUsed tells that the operation is the use of a sign-in link (link.go), not
 	// a submit.
 	linkUsed bool
+
+	// mig is the migrate_credential call of the submit, or nil (migrate.go).
+	mig *migrateCall
 }
 
 func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
@@ -195,6 +198,13 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The migrate_credential hook runs before the transaction of the submit
+	// (migrate.go).
+	mig, err := e.migrateBefore(ctx, r, t, f, d, req.Values, ip, deviceID)
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
 
 	var o *op
 	err = e.d.Store.Tx(ctx, func(q *store.Q) error {
@@ -215,7 +225,7 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		o = &op{e: e, r: r, ctx: ctx, q: q, t: t, f: f, d: d, now: time.Now().UTC(), ip: ip, status: http.StatusOK, device: deviceID}
+		o = &op{e: e, r: r, ctx: ctx, q: q, t: t, f: f, d: d, now: time.Now().UTC(), ip: ip, status: http.StatusOK, device: deviceID, mig: mig}
 		if err := o.run(req.Values); err != nil {
 			return err
 		}
