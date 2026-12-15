@@ -29,3 +29,12 @@ The `redirect` node and the credential types `password` and `connection`.
 - POST /v1/flows/{flow_id}/submit added `#/components/schemas/RedirectNode` to the `step/anyOf[#/components/schemas/Step]/nodes/items` response property `oneOf` list for the response status `400`
 - GET /tenants/{tenant_id}/identities/{identity_id}/credentials added the new `connection` enum value to the `data/items/type` response property for the response status `200`
 - GET /tenants/{tenant_id}/identities/{identity_id}/credentials added the new `password` enum value to the `data/items/type` response property for the response status `200`
+
+## Preview 3: module_config value can be null in a merge patch
+
+A response never gives `null` for the configuration of a slot. Only a merge patch sends it.
+
+- GET /tenants the response property `data/items/settings/module_config/additionalProperties` became nullable for the status `200`
+- POST /tenants the response property `settings/module_config/additionalProperties` became nullable for the status `201`
+- GET /tenants/{tenant_id} the response property `settings/module_config/additionalProperties` became nullable for the status `200`
+- PATCH /tenants/{tenant_id} the response property `settings/module_config/additionalProperties` became nullable for the status `200`
