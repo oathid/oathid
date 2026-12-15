@@ -52,11 +52,15 @@ func handleCode(o *op, values map[string]json.RawMessage) error {
 
 // buildCode adds the nodes of the code step.
 func buildCode(f *store.Flow, d *flowData, s *step) {
+	sent := message{
+		Key: "info.code_sent", Text: "We sent a code to {address}.", Type: "info",
+		Context: map[string]any{"address": d.maskedCodeAddress()},
+	}
+	if d.LinkChosen {
+		sent.Key, sent.Text = msgLinkSent.Key, msgLinkSent.Text
+	}
 	s.Nodes = append(s.Nodes,
-		node{Type: "text", Name: "code_sent", Text: &message{
-			Key: "info.code_sent", Text: "We sent a code to {address}.", Type: "info",
-			Context: map[string]any{"address": d.maskedCodeAddress()},
-		}},
+		node{Type: "text", Name: "code_sent", Text: &sent},
 		inputNode("code", "code", true, label{Key: "field.code", Text: "Code"}, map[string]string{
 			"autocomplete": "one-time-code", "inputmode": "numeric", "maxlength": "6", "pattern": "[0-9]{6}",
 		}),
@@ -96,11 +100,12 @@ func sixDigits() (string, error) {
 }
 
 // issueCode makes a new code and keeps its hash. If send is true, it writes the
-// email or the SMS to the outbox, in the locale of the flow. After a known address in
-// the registration flow of the sign-in form uniform, it writes the email
-// account_exists in place of the code. With the sign-in form uniform, a code that it
-// does not send writes a decoy entry, after the same render of the template
-// (uniform.go).
+// email or the SMS to the outbox, in the locale of the flow. After the method
+// magic_link in browser mode, the email is the email magic_link, with a sign-in link
+// and the code. After a known address in the registration flow of the sign-in form
+// uniform, it writes the email account_exists in place of the code. With the sign-in
+// form uniform, a code that it does not send writes a decoy entry, after the same
+// render of the template (uniform.go).
 func (o *op) issueCode(send bool) error {
 	code, err := sixDigits()
 	if err != nil {
@@ -111,6 +116,12 @@ func (o *op) issueCode(send bool) error {
 	sent := o.now
 	o.d.CodeHash = id.Hash(o.f.ID + ":" + code)
 	o.d.CodeExpires, o.d.CodeSentAt = &exp, &sent
+	// The email of the method magic_link has a link with the code (link.go). Each
+	// code gets a new link, thus the last link is the link of the current code.
+	link := ""
+	if o.d.LinkChosen {
+		link = o.newLink()
+	}
 	if !send && o.d.AccountExists == "" && !o.uniform() {
 		return nil
 	}
@@ -126,6 +137,9 @@ func (o *op) issueCode(send bool) error {
 		kind = k.codeEmail
 	}
 	var data any = i18n.CodeData{Code: code, Minutes: int(math.Ceil(ttl.Minutes()))}
+	if link != "" {
+		kind, data = i18n.KindMagicLink, i18n.LinkData{Code: code, Link: link, Minutes: int(math.Ceil(ttl.Minutes()))}
+	}
 	if o.d.AccountExists != "" {
 		kind, data = i18n.KindAccountExists, nil
 	}
@@ -271,13 +285,17 @@ func (o *op) code(v string) error {
 	}
 
 	// The code is correct.
+	return o.codeAccepted()
+}
+
+// codeAccepted continues the flow after a correct code, or after the sign-in link of
+// the code (link.go).
+func (o *op) codeAccepted() error {
 	switch {
 	case o.d.IdentityID != "":
 		ident, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID)
 		if errors.Is(err, store.ErrNotFound) || (err == nil && ident.State != "active") {
-			o.status = http.StatusBadRequest
-			o.fb.node("code", msgCodeInvalid)
-			return nil
+			return o.codeRefused("identity_inactive")
 		}
 		if err != nil {
 			return err
@@ -287,9 +305,7 @@ func (o *op) code(v string) error {
 		if errors.Is(err, store.ErrNotFound) {
 			// The identifier left the identity after the code went to it: the code is
 			// not a proof for that identity.
-			o.status = http.StatusBadRequest
-			o.fb.node("code", msgCodeInvalid)
-			return nil
+			return o.codeRefused("identifier_removed")
 		}
 		if err != nil {
 			return err
@@ -316,14 +332,29 @@ func (o *op) code(v string) error {
 	}
 }
 
-// addCodeFactor records the factor of a correct code: email_code with the AMR value
-// otp, or sms_code with the AMR value sms (record 0032, item 16).
+// codeRefused refuses a correct code for the identity of the flow: the identity is
+// not active, or the identifier left the identity after the code went to it. A code
+// submit gets code_invalid. A sign-in link (link.go) used the code: it gives the
+// problem flow_expired, and the flow gets the state failed with the failure code.
+func (o *op) codeRefused(failure string) error {
+	if o.linkUsed {
+		o.problem = linkCheck{f: o.f, known: true}.gone()
+		return failFlow(o.ctx, o.q, o.t, o.f, o.d, failure)
+	}
+	o.status = http.StatusBadRequest
+	o.fb.node("code", msgCodeInvalid)
+	return nil
+}
+
+// addCodeFactor records the factor of a correct code: email_code (magic_link after a
+// sign-in link) with the AMR value otp, or sms_code with the AMR value sms (record
+// 0032, item 16).
 func (o *op) addCodeFactor() {
 	if o.d.phone() {
 		o.addFactor(methodSMSCode, []string{"sms"}, false)
 		return
 	}
-	o.addFactor(methodEmailCode, []string{"otp"}, false)
+	o.addFactor(o.codeMethod(), []string{"otp"}, false)
 }
 
 func (o *op) consumeCode() {

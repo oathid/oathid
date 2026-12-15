@@ -135,6 +135,8 @@ const (
 	methodPassword     = "password"
 	// methodSMSCode sends a code to a phone number (issue #33).
 	methodSMSCode = "sms_code"
+	// methodMagicLink sends an email with a sign-in link and a code (link.go).
+	methodMagicLink = "magic_link"
 
 	flowCookieBase = "oathid_flow"
 	csrfHeader     = "X-OathID-CSRF"
@@ -182,6 +184,16 @@ type flowData struct {
 	CodeSentAt    *time.Time `json:"code_sent_at,omitempty"`
 	Resends       int        `json:"resends,omitempty"`
 	Attempts      int        `json:"attempts,omitempty"`
+	// LinkChosen tells that the person selected the method magic_link in browser
+	// mode: each email of the code step also has a sign-in link (link.go).
+	// LinkHashes are the hashes of the link tokens of the flow. The last hash is the
+	// token of the current code.
+	LinkChosen bool     `json:"link_chosen,omitempty"`
+	LinkHashes [][]byte `json:"link_hashes,omitempty"`
+	// LinkFeedback holds the messages of a sign-in link that the flow accepted but
+	// could not continue, for example a refused registration. Each read of the flow
+	// shows them until the next submit.
+	LinkFeedback *keptFeedback `json:"link_feedback,omitempty"`
 
 	PasskeyGet           *webauthn.SessionData `json:"passkey_get,omitempty"`
 	PasskeyGetOptions    json.RawMessage       `json:"passkey_get_options,omitempty"`
@@ -265,6 +277,10 @@ func (e *Engine) Routes(r chi.Router) {
 	r.Get("/devices", e.handleListDevices)
 	r.Delete("/devices/{device_id}", e.handleRevokeDevice)
 	r.Get("/theme", e.handleTheme)
+	// Some mail security gateways send HEAD to each link of an email.
+	r.Get("/links/{token}", e.handleOpenLink)
+	r.Head("/links/{token}", e.handleOpenLink)
+	r.Post("/links", e.handleLink)
 }
 
 // StartAuthorizeFlow starts a browser sign_in flow for the authorize endpoint. It sets
@@ -542,10 +558,7 @@ func (e *Engine) create(w http.ResponseWriter, r *http.Request, t *store.Tenant,
 		return nil, "", err
 	}
 	if mode == modeBrowser {
-		http.SetCookie(w, &http.Cookie{
-			Name: tenant.CookieName(t, flowCookieBase), Value: browserSecret, Path: "/",
-			HttpOnly: true, Secure: tenant.Secure(t), SameSite: http.SameSiteLaxMode,
-		})
+		setFlowCookie(w, t, browserSecret)
 	}
 	return f, flowToken, nil
 }

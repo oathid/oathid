@@ -69,6 +69,10 @@ type op struct {
 	// deviceCookie is the new value of the device cookie, and deviceExpires its end.
 	deviceCookie  string
 	deviceExpires time.Time
+
+	// linkUsed tells that the operation is the use of a sign-in link (link.go), not
+	// a submit.
+	linkUsed bool
 }
 
 func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
@@ -278,6 +282,11 @@ func (o *op) run(values map[string]json.RawMessage) error {
 	def, ok := lookupStep(o.f.Type, *o.f.Step)
 	if !ok {
 		return httpx.E(httpx.ErrFlowNotActive, "")
+	}
+	// The messages of a sign-in link stay until the next submit.
+	if o.d.LinkFeedback != nil {
+		o.d.LinkFeedback = nil
+		o.dirty = true
 	}
 	return def.handle(o, values)
 }

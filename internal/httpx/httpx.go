@@ -126,6 +126,16 @@ func (w *traceStatusWriter) Write(b []byte) (int, error) {
 
 func (w *traceStatusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// RoutePattern returns the chi route pattern of the request, for example
+// "/v1/links/{token}", or "unknown" before the routing. Logs use it in place of the
+// path, because a path can contain a token.
+func RoutePattern(r *http.Request) string {
+	if rc := chi.RouteContext(r.Context()); rc != nil && rc.RoutePattern() != "" {
+		return rc.RoutePattern()
+	}
+	return "unknown"
+}
+
 // Recover changes a panic into an internal_error problem.
 func Recover(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +144,7 @@ func Recover(next http.Handler) http.Handler {
 				if v == http.ErrAbortHandler {
 					panic(v)
 				}
-				slog.ErrorContext(r.Context(), "panic", "value", v, "path", r.URL.Path)
+				slog.ErrorContext(r.Context(), "panic", "value", v, "route", RoutePattern(r))
 				WriteProblem(w, r, errors.New("panic"))
 			}
 		}()

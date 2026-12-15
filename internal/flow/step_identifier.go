@@ -21,40 +21,56 @@ func init() {
 }
 
 // handleIdentifier processes a submit at the identifier step: an identifier with the
-// email_code, the sms_code or the password method, or a passkey sign-in.
+// email_code, the magic_link, the sms_code or the password method, or a passkey
+// sign-in.
 func handleIdentifier(o *op, values map[string]json.RawMessage) error {
+	o.d.LinkChosen = false
 	if raw, ok := values["passkey"]; ok {
 		if o.f.Type != typeSignIn || !o.d.has(methodPasskey) {
 			return invalidValue("passkey")
 		}
 		return o.passkeyLogin(raw)
 	}
-	// Without the value method, the code method of the flow applies.
+	// Without the value method, the code method of the flow applies: email_code, else
+	// sms_code, else magic_link.
 	method := methodEmailCode
-	if !o.d.has(methodEmailCode) && o.d.has(methodSMSCode) {
+	switch {
+	case o.d.has(methodEmailCode):
+	case o.d.has(methodSMSCode):
 		method = methodSMSCode
+	case o.d.has(methodMagicLink):
+		method = methodMagicLink
 	}
 	if m, found := values["method"]; found {
-		if err := json.Unmarshal(m, &method); err != nil || (method != methodEmailCode && method != methodPassword && method != methodSMSCode) {
+		if err := json.Unmarshal(m, &method); err != nil || (method != methodEmailCode && method != methodPassword &&
+			method != methodSMSCode && method != methodMagicLink) {
 			return invalidValue("method")
 		}
 	}
-	// If the flow has the two code methods, the type of the identifier selects the code
-	// method. A UI sends the value of the first button when the person pushes Enter.
-	if method != methodPassword && o.d.has(methodEmailCode) && o.d.has(methodSMSCode) {
+	// If the flow has an email code method and sms_code, the type of the identifier
+	// selects the code method. A UI sends the value of the first button when the
+	// person pushes Enter.
+	if method != methodPassword && o.d.has(methodSMSCode) && (o.d.has(methodEmailCode) || o.d.has(methodMagicLink)) {
 		raw, _ := str(values, "identifier")
 		if typ, _, ok := o.d.normalizeIdentifier(raw); ok {
-			method = methodEmailCode
-			if typ == identity.TypePhone {
+			switch {
+			case typ == identity.TypePhone:
 				method = methodSMSCode
+			case method == methodSMSCode && o.d.has(methodEmailCode):
+				method = methodEmailCode
+			case method == methodSMSCode:
+				method = methodMagicLink
 			}
 		}
 	}
-	if !o.d.has(method) || (method == methodPassword && o.f.Type != typeSignIn && o.f.Type != typeRegistration) ||
-		(method == methodSMSCode && o.f.Type != typeSignIn && o.f.Type != typeRegistration && o.f.Type != typeVerification) {
+	if !o.d.has(method) || ((method == methodPassword || method == methodMagicLink) && !signInOrRegistration(o.f.Type)) ||
+		(method == methodSMSCode && !signInOrRegistration(o.f.Type) && o.f.Type != typeVerification) {
 		return invalidValue("method")
 	}
 	o.method = method
+	// A native flow gets the code only: the browser that opens a link does not have
+	// the PKCE verifier of the app.
+	o.d.LinkChosen = method == methodMagicLink && o.f.Mode == modeBrowser
 	raw, ok := str(values, "identifier")
 	if !ok {
 		raw = ""
@@ -101,6 +117,15 @@ func buildIdentifier(f *store.Flow, d *flowData, s *step) {
 	if d.has(methodSMSCode) {
 		s.Nodes = append(s.Nodes, buttonNode("method", methodSMSCode, lblSMSCode))
 	}
+	if d.has(methodMagicLink) && signInOrRegistration(f.Type) {
+		s.Nodes = append(s.Nodes, buttonNode("method", methodMagicLink, lblMagicLink))
+	}
+}
+
+// signInOrRegistration tells if the flow type is sign_in or registration: the flow
+// types of the methods password and magic_link.
+func signInOrRegistration(flowType string) bool {
+	return flowType == typeSignIn || flowType == typeRegistration
 }
 
 // identifier processes the identifier step with a code: an email code to an email

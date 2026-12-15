@@ -13,13 +13,13 @@ import (
 // address or a phone number in the E.164 format (issue #33, record 0032, items 2
 // and 3). The methods of the flow select the identifiers that the input accepts:
 //
-//   - The email methods (email_code and password) and a flow without sms_code
-//     accept an email address.
+//   - The email methods (email_code, magic_link and password) and a flow without
+//     sms_code accept an email address.
 //   - The method sms_code accepts a phone number. The password method accepts a
 //     phone number only if the flow also has sms_code.
 //
-// If the flow has the two code methods, the type of the identifier selects the code
-// method. A phone number gets a code through an SMS only if the tenant setting
+// If the flow has an email code method (email_code or magic_link) and sms_code, the
+// type of the identifier selects the code method. A phone number gets a code through an SMS only if the tenant setting
 // sms_countries has its region (item 7a).
 
 // The labels and messages of the identifier input and of the SMS codes.
@@ -39,7 +39,7 @@ func (d *flowData) acceptsPhone() bool { return d.has(methodSMSCode) }
 
 // acceptsEmail tells if the identifier input of the flow accepts an email address.
 func (d *flowData) acceptsEmail() bool {
-	return !d.has(methodSMSCode) || d.has(methodEmailCode) || d.has(methodPassword)
+	return !d.has(methodSMSCode) || d.has(methodEmailCode) || d.has(methodMagicLink) || d.has(methodPassword)
 }
 
 // phone tells if the identifier of the flow is a phone number. Then the code of the
@@ -135,8 +135,8 @@ func (d *flowData) normalizeIdentifier(raw string) (typ, value string, ok bool) 
 }
 
 // parseIdentifier normalizes the identifier of a submit at the identifier step for
-// the method. The method email_code needs an email address, and the method sms_code
-// needs a phone number. If code is true, the submit can send a code: then a phone
+// the method. The methods email_code and magic_link accept only an email address,
+// and the method sms_code accepts only a phone number. If code is true, the submit can send a code: then a phone
 // number must be of a region of the tenant setting sms_countries. The check comes
 // before the identity lookup, thus the response is the same for a known and an
 // unknown number. If the value is not correct, parseIdentifier sets the node message
@@ -148,7 +148,7 @@ func (o *op) parseIdentifier(raw, method string, code bool) (typ, value string, 
 	case !ok:
 		m := identifierInvalid(o.d)
 		msg = &m
-	case method == methodEmailCode && typ != identity.TypeEmail:
+	case isEmail(method) && typ != identity.TypeEmail:
 		msg = &msgIdentifierInvalid
 	case method == methodSMSCode && typ != identity.TypePhone:
 		msg = &msgPhoneInvalid

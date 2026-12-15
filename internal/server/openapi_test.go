@@ -121,8 +121,6 @@ var contractOnly = map[string]bool{
 	"GET /v1/connections/{}/callback":            true,
 	"POST /v1/connections/{}/callback":           true,
 	"GET /v1/connections/{}/saml/metadata":       true,
-	"GET /v1/links/{}":                           true,
-	"POST /v1/links":                             true,
 	"GET /admin/v1/tenants/{}/connections":       true,
 	"POST /admin/v1/tenants/{}/connections":      true,
 	"GET /admin/v1/tenants/{}/connections/{}":    true,

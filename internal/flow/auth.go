@@ -65,18 +65,26 @@ func (a *authState) did(method string) bool {
 	return false
 }
 
+// isEmail tells if the method proves the email address: an email code, or the
+// sign-in link of an email code. The code and the link are one credential.
+func isEmail(method string) bool { return method == methodEmailCode || method == methodMagicLink }
+
+// didEmail tells if the person completed a factor that proves the email address.
+func (a *authState) didEmail() bool { return a.did(methodEmailCode) || a.did(methodMagicLink) }
+
 // multiFactor tells if the factors are two factors: two different methods, but not
 // only a password and an email code, and not only an SMS code and an email code.
 // NIST SP 800-63B-4 does not accept email as an out-of-band authenticator. Thus a
 // password or an SMS code with an email code is one factor level: AAL1, without
-// "mfa" (record 0032). A password and an SMS code are two factors.
+// "mfa" (record 0032). A password and an SMS code are two factors. A sign-in link
+// counts as an email code.
 func (a *authState) multiFactor() bool {
 	methods := a.methods()
 	if len(methods) < 2 {
 		return false
 	}
 	for _, m := range methods {
-		if m != methodPassword && m != methodEmailCode && m != methodSMSCode {
+		if m != methodPassword && !isEmail(m) && m != methodSMSCode {
 			return true
 		}
 	}

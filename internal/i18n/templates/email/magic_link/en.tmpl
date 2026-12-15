@@ -1,0 +1,9 @@
+{{/* The email of the method magic_link: a sign-in link and a one-time code. The data is i18n.LinkData. */}}
+{{define "subject"}}Your OathID sign-in link{{end}}
+{{define "text"}}To sign in, open this link:
+
+{{.Link}}
+
+Or enter this code: {{.Code}}
+
+The link and the code expire in {{.Minutes}} {{if eq .Minutes 1}}minute{{else}}minutes{{end}}. You can use the link or the code one time. If you did not ask for this email, ignore it.{{end}}
