@@ -138,25 +138,24 @@ func (o *op) passwordSignIn() (bool, error) {
 	return slices.Contains(methods, methodPassword), err
 }
 
-// lookupIdentity returns the identity of an email address, or nil.
+// lookupIdentity returns the identity of an email address, or nil. An unknown
+// address does the same reads as a known address.
 func (o *op) lookupIdentity(email string) (*store.Identity, error) {
 	idf, err := o.q.FindIdentifier(o.ctx, o.t.ID, "email", email)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
+	known := ""
+	switch {
+	case err == nil:
+		known = idf.IdentityID
+	case !errors.Is(err, store.ErrNotFound):
 		return nil, err
 	}
-	ident, err := o.q.GetIdentity(o.ctx, o.t.ID, idf.IdentityID)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, nil
-	}
-	return ident, err
+	return o.readIdentity(known)
 }
 
 // passwordIdentifier processes the identifier step with the password method. In the
 // sign_in flow, a known identifier goes to the password step. Without registration,
-// an unknown identifier also goes to the password step. Else an unknown identifier
+// and with the sign-in form uniform, an unknown identifier also goes to the password
+// step. Else an unknown identifier
 // registers: the code step to the new address, then the password_create step. In the
 // registration flow, the code step follows as for the email code.
 func (o *op) passwordIdentifier(raw, name string) error {
@@ -171,7 +170,7 @@ func (o *op) passwordIdentifier(raw, name string) error {
 		if err != nil {
 			return err
 		}
-		if ident != nil || !o.d.Def.RegistrationEnabled {
+		if ident != nil || !o.d.Def.RegistrationEnabled || o.uniform() {
 			o.d.Identifier, o.d.IdentityID = email, ""
 			if ident != nil && ident.State == "active" {
 				o.d.IdentityID = ident.ID
@@ -228,8 +227,8 @@ func (o *op) passwordBack() error {
 // hash, or nil. It reads the identity and the credentials also for an empty
 // identity ID, thus a known and an unknown identifier do the same work.
 func (o *op) passwordCredential(identityID string) (*store.Credential, string, error) {
-	ident, err := o.q.GetIdentity(o.ctx, o.t.ID, identityID)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
+	ident, err := o.readIdentity(identityID)
+	if err != nil {
 		return nil, "", err
 	}
 	creds, err := o.q.ListCredentials(o.ctx, o.t.ID, identityID)

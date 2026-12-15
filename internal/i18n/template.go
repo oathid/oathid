@@ -30,6 +30,9 @@ const (
 	// KindAccountRecovered is the notice to the verified address after a recovery
 	// of the account. It has no data.
 	KindAccountRecovered = "account_recovered"
+	// KindAccountExists is the email of the registration flow to a known address,
+	// in place of a code, with the sign-in form uniform (issue #41). It has no data.
+	KindAccountExists = "account_exists"
 )
 
 // The names of the templates in a template file.

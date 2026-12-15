@@ -113,6 +113,25 @@ func enqueueWebhook(ctx context.Context, q *store.Q, tenantID, webhookID string,
 	})
 }
 
+// SendDecoy writes an outbox entry of the kind decoy in place of an email that the
+// flow must not send. The entry has the state delivered from the insert, thus no
+// worker sends it, also a worker of an earlier release. The statement is the insert
+// of SendEmail, thus the flow does the same database operations with and without an
+// email (the sign-in form uniform, issue #41). The row is smaller and has fewer index
+// entries than an email row. The code-send wait limits the requests for each
+// identifier, thus an attacker gets few samples of that small difference. The entry
+// holds no personal data, and the cleanup of the outbox removes it. Call it in
+// a transaction.
+func SendDecoy(ctx context.Context, q *store.Q, tenantID string, at time.Time) error {
+	payload, err := json.Marshal(Email{})
+	if err != nil {
+		return err
+	}
+	return q.InsertOutbox(ctx, &store.OutboxEntry{
+		TenantID: tenantID, ID: id.New(id.Outbox), Kind: store.OutboxDecoy, Payload: payload, DeliveredAt: &at,
+	})
+}
+
 // Email is the payload of an outbox entry of the kind "email".
 type Email struct {
 	From    string `json:"from"`

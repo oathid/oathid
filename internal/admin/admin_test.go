@@ -1042,3 +1042,45 @@ func TestAPIKeys(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+// TestTenantSignInForm: the default value of sign_in_form is combined. The Admin API
+// accepts uniform and refuses a different value. null returns to the default (issue
+// #41).
+func TestTenantSignInForm(t *testing.T) {
+	h := newHarness(t)
+	tid := h.tenant("form")
+	form := func(r resp) any {
+		t.Helper()
+		var out struct {
+			Settings map[string]any `json:"settings"`
+		}
+		if err := json.Unmarshal(r.body, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Settings["sign_in_form"]
+	}
+	r := h.do("GET", "/tenants/"+tid, h.owner, nil)
+	h.expect(r, 200, "")
+	if got := form(r); got != "combined" {
+		t.Fatalf("default %v", got)
+	}
+	r = h.do("PATCH", "/tenants/"+tid, h.owner, `{"settings":{"sign_in_form":"open"}}`, "If-Match", `"v1"`)
+	h.expect(r, 400, "validation_failed")
+	if !strings.Contains(string(r.body), "/settings/sign_in_form") || !strings.Contains(string(r.body), "invalid_enum") {
+		t.Fatalf("errors %s", r.body)
+	}
+	r = h.do("PATCH", "/tenants/"+tid, h.owner, `{"settings":{"sign_in_form":"uniform"}}`, "If-Match", `"v1"`)
+	h.expect(r, 200, "")
+	if got := form(r); got != "uniform" {
+		t.Fatalf("after the change %v", got)
+	}
+	tn, err := h.s.Q().GetTenant(context.Background(), tid)
+	if err != nil || !tn.Settings.UniformSignIn() {
+		t.Fatalf("stored settings %+v %v", tn, err)
+	}
+	r = h.do("PATCH", "/tenants/"+tid, h.owner, `{"settings":{"sign_in_form":null}}`, "If-Match", `"v2"`)
+	h.expect(r, 200, "")
+	if got := form(r); got != "combined" {
+		t.Fatalf("after null %v", got)
+	}
+}

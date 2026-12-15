@@ -167,10 +167,12 @@ func (q *Q) DeleteWebhook(ctx context.Context, tenantID, id string) error {
 
 // ---- Outbox
 
-// InsertOutbox inserts an outbox entry.
+// InsertOutbox inserts an outbox entry. An entry with DeliveredAt is finished at
+// the insert: the worker never claims it (OutboxDecoy).
 func (q *Q) InsertOutbox(ctx context.Context, e *OutboxEntry) error {
-	return mapErr(q.db.QueryRow(ctx, `INSERT INTO outbox (tenant_id, id, kind, webhook_id, payload) VALUES ($1,$2,$3,$4,$5)
-		RETURNING next_attempt_at, created_at`, e.TenantID, e.ID, e.Kind, e.WebhookID, []byte(e.Payload)).
+	return mapErr(q.db.QueryRow(ctx, `INSERT INTO outbox (tenant_id, id, kind, webhook_id, payload, delivered_at)
+		VALUES ($1,$2,$3,$4,$5,$6) RETURNING next_attempt_at, created_at`,
+		e.TenantID, e.ID, e.Kind, e.WebhookID, []byte(e.Payload), e.DeliveredAt).
 		Scan(&e.NextAttemptAt, &e.CreatedAt))
 }
 

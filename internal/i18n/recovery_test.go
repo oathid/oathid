@@ -77,3 +77,33 @@ func TestRenderAccountRecovered(t *testing.T) {
 		}
 	}
 }
+
+// TestRenderAccountExists makes sure that the email account_exists of the sign-in form
+// uniform has a template in each default locale. The English text is the text of the
+// contract. The fallback is the base language, then English. The email has no code.
+func TestRenderAccountExists(t *testing.T) {
+	want := map[string]string{
+		"en":    "Someone tried to register with your email address. You have an account: sign in or recover the account.",
+		"fr":    "Quelqu'un a essayé de s'inscrire avec votre adresse e-mail.",
+		"de":    "Jemand hat versucht, sich mit Ihrer E-Mail-Adresse zu registrieren.",
+		"fr-CA": "Quelqu'un a essayé de s'inscrire avec votre adresse e-mail.",
+		"es":    "Someone tried to register with your email address.",
+	}
+	for loc, text := range want {
+		m, err := Render(ChannelEmail, KindAccountExists, loc, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", loc, err)
+		}
+		if m.Subject == "" || !strings.HasPrefix(m.Text, text) {
+			t.Errorf("%s: %+v", loc, m)
+		}
+		if strings.Contains(m.Text, "Machine translation") || strings.Contains(m.Text, "\n") || sixDigits.MatchString(m.Text) {
+			t.Errorf("%s: the text has a comment, a line break or a code: %q", loc, m.Text)
+		}
+	}
+	for _, loc := range Default {
+		if !HasTemplate(ChannelEmail, KindAccountExists, loc) {
+			t.Errorf("no account_exists template for %s", loc)
+		}
+	}
+}
