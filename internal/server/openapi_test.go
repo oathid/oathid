@@ -121,6 +121,8 @@ var contractOnly = map[string]bool{
 	"GET /v1/connections/{}/callback":              true,
 	"POST /v1/connections/{}/callback":             true,
 	"GET /v1/connections/{}/saml/metadata":         true,
+	"GET /v1/links/{}":                             true,
+	"POST /v1/links":                               true,
 	"GET /admin/v1/tenants/{}/connections":         true,
 	"POST /admin/v1/tenants/{}/connections":        true,
 	"GET /admin/v1/tenants/{}/connections/{}":      true,
@@ -129,6 +131,10 @@ var contractOnly = map[string]bool{
 	"GET /admin/v1/tenants/{}/identity-imports":    true,
 	"POST /admin/v1/tenants/{}/identity-imports":   true,
 	"GET /admin/v1/tenants/{}/identity-imports/{}": true,
+	"GET /admin/v1/tenants/{}/secrets":             true,
+	"PUT /admin/v1/tenants/{}/secrets/{}":          true,
+	"DELETE /admin/v1/tenants/{}/secrets/{}":       true,
+	"GET /admin/v1/modules":                        true,
 }
 
 // withoutContractOnly removes the operations of contractOnly from want. It reports

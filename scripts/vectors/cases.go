@@ -83,6 +83,13 @@ type contractCase struct {
 const (
 	contractIssuer = "http://localhost:8000"
 	contractFlowID = "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC"
+	contractEmail  = "ada@example.com"
+	// contractReturnTo is the return URI of a native flow with connections: a
+	// redirect URI of the client with a private-use scheme.
+	contractReturnTo = "dev.oathid.sample:/callback"
+	// contractStart is the value of the query parameter start of a start URL in
+	// native mode.
+	contractStart = "c2FtcGxlLXN0YXJ0LXZhbHVlLTAwMDAwMDAwMDAwMDA"
 )
 
 // label returns a label, and a context if ctx is not nil.
@@ -108,6 +115,43 @@ func redirectNode(id, provider, name string) map[string]any {
 	}
 }
 
+// nativeRedirectNode returns the redirect node of a connection of the flow
+// contractFlowID in native mode: the start URL has the query parameter start.
+func nativeRedirectNode(id, provider, name string) map[string]any {
+	n := redirectNode(id, provider, name)
+	n["url"] = n["url"].(string) + "?start=" + contractStart
+	return n
+}
+
+// textNode returns a text node with an info message, and a context if ctx is not
+// nil.
+func textNode(name, key, text string, ctx map[string]any) map[string]any {
+	m := map[string]any{"key": key, "text": text, "type": "info"}
+	if ctx != nil {
+		m["context"] = ctx
+	}
+	return map[string]any{"type": "text", "name": name, "text": m, "messages": []any{}}
+}
+
+// input returns an input node without attributes.
+func input(name, inputType string, required bool, key, text string) map[string]any {
+	return map[string]any{
+		"type": "input", "name": name, "input_type": inputType, "required": required,
+		"label": label(key, text, nil), "messages": []any{},
+	}
+}
+
+// withAttributes returns the node with the HTML attributes.
+func withAttributes(n map[string]any, attrs map[string]any) map[string]any {
+	n["attributes"] = attrs
+	return n
+}
+
+// step returns a step with the nodes and no step messages.
+func step(name string, nodes ...any) map[string]any {
+	return map[string]any{"name": name, "nodes": nodes, "messages": []any{}}
+}
+
 var contractCases = []contractCase{
 	{id: "sign_in.browser.identifier.connections", desc: "A browser sign-in with the method password and two connections: the password button, and a redirect node for each connection with its start URL.",
 		base: "sign_in.browser.identifier", ops: []patch{
@@ -115,6 +159,43 @@ var contractCases = []contractCase{
 			{"add", "/step/nodes/4", redirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XN", "google", "Google")},
 			{"add", "/step/nodes/5", redirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XP", "saml", "Example Corp")},
 		}},
+	{id: "sign_in.native.identifier.connections", desc: "A native sign-in with return_to and two connections: the start URL of each redirect node has the query parameter start, with one value for the flow. The app opens the URL in the system browser.",
+		base: "sign_in.native.identifier", ops: []patch{
+			{"replace", "/return_to", contractReturnTo},
+			{"add", "/step/nodes/3", nativeRedirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XN", "google", "Google")},
+			{"add", "/step/nodes/4", nativeRedirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XP", "saml", "Example Corp")},
+		}},
+	{id: "sign_in.native.connection_return", desc: "The step after the start URL in native mode: the app sends the one-time code of the return URI and the PKCE verifier in the hidden inputs.",
+		base: "sign_in.native.code", ops: []patch{
+			{"replace", "/return_to", contractReturnTo},
+			{"replace", "/step", step("connection_return",
+				textNode("connection_wait", "info.connection_wait", "Complete the sign-in with {name} in the browser.", map[string]any{"name": "Google"}),
+				input("code", "hidden", true, "field.code", "Code"),
+				input("code_verifier", "hidden", true, "field.code_verifier", "Code verifier"),
+				button("action", "cancel", "button.use_other_method", "Use a different method"),
+			)},
+		}},
+	{id: "sign_in.browser.connection", desc: "The domain routing: the email address has a domain of a connection. The UI opens the start URL of the redirect node without a click only in the response of the submit.",
+		base: "sign_in.browser.identifier", status: 200, ops: []patch{{"replace", "/step", step("connection",
+			textNode("connection_domain", "info.connection_domain", "Your organization uses {name} for the sign-in.", map[string]any{"name": "Example Corp"}),
+			redirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XP", "saml", "Example Corp"),
+			button("action", "back", "button.change_identifier", "Use a different email address"),
+		)}}},
+	{id: "sign_in.native.profile", desc: "The profile step: one input for each necessary trait of the identity schema that the identity does not have. A string trait gives text, and an integer trait gives text with inputmode numeric.",
+		base: "sign_in.native.code", ops: []patch{{"replace", "/step", step("profile",
+			textNode("profile_intro", "info.profile", "Complete your profile to continue.", nil),
+			input("traits.name", "text", true, "field.name", "Name"),
+			withAttributes(input("traits.customer_number", "text", true, "field.customer_number", "Customer number"), map[string]any{"inputmode": "numeric"}),
+			button("action", "submit", "button.continue", "Continue"),
+		)}}},
+	{id: "sign_in.browser.link_connection", desc: "The link of a connection after a sign-in with a method of the identity: the text with the provider account, and the buttons link and skip.",
+		base: "sign_in.browser.identifier", status: 200, ops: []patch{{"replace", "/step", step("link_connection",
+			textNode("link_connection", "info.connection_link", "Link the {name} account {account} to your account? Then you can sign in with {name}.",
+				map[string]any{"name": "Google", "account": contractEmail}),
+			map[string]any{"type": "button", "name": "action", "value": "link",
+				"label": label("button.connection_link", "Link Google", map[string]any{"name": "Google"}), "messages": []any{}},
+			button("action", "skip", "button.skip", "Not now"),
+		)}}},
 }
 
 // errorRule is the typed error of a problem code.

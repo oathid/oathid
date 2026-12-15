@@ -119,6 +119,10 @@ var contractOnly = map[string]bool{
 	"GET /tenants/{tenant_id}/identity-imports":               true,
 	"POST /tenants/{tenant_id}/identity-imports":              true,
 	"GET /tenants/{tenant_id}/identity-imports/{import_id}":   true,
+	"GET /tenants/{tenant_id}/secrets":                        true,
+	"PUT /tenants/{tenant_id}/secrets/{name}":                 true,
+	"DELETE /tenants/{tenant_id}/secrets/{name}":              true,
+	"GET /modules": true,
 }
 
 // TestOperationRoles compares the extension x-oathid-roles of each operation of

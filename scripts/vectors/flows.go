@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -248,10 +249,16 @@ func flowVector(id, desc string, status int, body, raw any) (responseVector, err
 }
 
 // checkRedirects makes sure that the url of each redirect node is the start URL of
-// its connection in the flow: it ends with /v1/flows/{flow_id}/connections/{value}.
+// its connection in the flow: its path ends with /v1/flows/{flow_id}/connections/{value}.
+// In native mode, the url has the query parameter start and no other parameter, each
+// redirect node of the flow has the same start value, and the flow has a return_to.
+// In browser mode, the url has no query.
 func checkRedirects(body any) error {
 	m, _ := body.(map[string]any)
 	flowID, _ := m["id"].(string)
+	mode, _ := m["mode"].(string)
+	returnTo, _ := m["return_to"].(string)
+	start := ""
 	st, _ := m["step"].(map[string]any)
 	nodes, _ := st["nodes"].([]any)
 	for i, raw := range nodes {
@@ -260,10 +267,28 @@ func checkRedirects(body any) error {
 			continue
 		}
 		value, _ := n["value"].(string)
-		url, _ := n["url"].(string)
-		if want := "/v1/flows/" + flowID + "/connections/" + value; value == "" || !strings.HasSuffix(url, want) {
-			return fmt.Errorf("redirect node %d: the url %q does not end with %q", i, url, want)
+		link, _ := n["url"].(string)
+		u, err := url.Parse(link)
+		if err != nil {
+			return fmt.Errorf("redirect node %d: the url %q is not a URL: %w", i, link, err)
 		}
+		if want := "/v1/flows/" + flowID + "/connections/" + value; value == "" || !strings.HasSuffix(u.Path, want) {
+			return fmt.Errorf("redirect node %d: the path of the url %q does not end with %q", i, link, want)
+		}
+		q := u.Query()
+		switch {
+		case strings.Contains(link, "#"):
+			return fmt.Errorf("redirect node %d: the url %q has a fragment", i, link)
+		case mode == "native" && (len(q) != 1 || len(q["start"]) != 1 || q.Get("start") == ""):
+			return fmt.Errorf("redirect node %d: the url %q of a native flow must have the query parameter start only", i, link)
+		case mode == "native" && returnTo == "":
+			return fmt.Errorf("redirect node %d: a native flow with a redirect node must have a return_to", i)
+		case mode == "native" && start != "" && q.Get("start") != start:
+			return fmt.Errorf("redirect node %d: the start value of the url %q is not the start value of the other redirect nodes", i, link)
+		case mode != "native" && (u.RawQuery != "" || u.ForceQuery):
+			return fmt.Errorf("redirect node %d: the url %q of a browser flow must have no query", i, link)
+		}
+		start = q.Get("start")
 	}
 	return nil
 }

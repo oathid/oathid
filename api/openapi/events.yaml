@@ -247,7 +247,7 @@ components:
                   example: crd_01JF6V
                 credential_type:
                   type: string
-                  enum: [passkey, security_key, totp, recovery_codes]
+                  enum: [passkey, security_key, totp, recovery_codes, password, connection]
                 actor:
                   $ref: '#/components/schemas/Actor'
     SessionCreatedEvent:
@@ -319,7 +319,7 @@ components:
                   type: array
                   items:
                     type: string
-                    enum: [passkey, email_code, security_key, totp, recovery_code]
+                    enum: [passkey, email_code, security_key, totp, recovery_code, password, sms_code, magic_link, connection]
                 failure:
                   type: [string, 'null']
                   description: The code of the failure, for example `flow_cancelled` or `rate_limited`.
