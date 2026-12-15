@@ -186,15 +186,18 @@ func Dummy() string {
 	return dummyHash
 }
 
-// BreachedChecker tells if a password is in a list of breached passwords. The
-// argument is the normalized password (Normalize). An implementation must operate
-// without a connection to the internet, and it must not keep or write the password.
+// BreachedChecker tells if a password is in a list of breached passwords. typed is
+// the password as the person typed it. normalized is its NFKC form (Normalize). The
+// two are equal for most passwords. A list of breached passwords
+// contains the passwords as people typed them, thus an implementation looks for
+// the two forms. An implementation must operate without a connection to the
+// internet, and it must not keep or write the password.
 type BreachedChecker interface {
-	Breached(ctx context.Context, normalized string) (bool, error)
+	Breached(ctx context.Context, typed, normalized string) (bool, error)
 }
 
 // NoList is the BreachedChecker without a list: it finds no password.
 type NoList struct{}
 
 // Breached returns false.
-func (NoList) Breached(context.Context, string) (bool, error) { return false, nil }
+func (NoList) Breached(context.Context, string, string) (bool, error) { return false, nil }

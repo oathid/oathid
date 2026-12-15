@@ -648,9 +648,21 @@ func (a *API) createTenant(w http.ResponseWriter, r *http.Request) {
 	writeTagged(w, http.StatusCreated, t.Version, tenantView(t))
 }
 
+// tenantRead is the response of the read of one tenant: the tenant and its
+// warnings. The other responses have no warnings.
+type tenantRead struct {
+	tenantOut
+	Warnings []string `json:"warnings"`
+}
+
 func (a *API) getTenant(w http.ResponseWriter, r *http.Request) {
 	t := tenantFrom(r.Context())
-	writeTagged(w, http.StatusOK, t.Version, tenantView(t))
+	warnings, err := a.tenantWarnings(r.Context(), t)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeTagged(w, http.StatusOK, t.Version, tenantRead{tenantOut: tenantView(t), Warnings: warnings})
 }
 
 func (a *API) updateTenant(w http.ResponseWriter, r *http.Request) {

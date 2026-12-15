@@ -44,6 +44,9 @@ Usage:
   oathid admin bootstrap [--name=NAME]                Make the first owner API key and print it.
   oathid build [--oathid=VERSION] [--with=MODULE]... [--output=FILE]
                                                       Make a custom binary with more modules.
+  oathid intel keygen --out PREFIX                    Make a key pair for intelligence bundles.
+  oathid intel build --type breached_passwords --in FILE --key FILE --out FILE
+                                                      Make a signed intelligence bundle.
   oathid version                                      Print the version and the modules.
 
 Environment:
@@ -54,6 +57,11 @@ Environment:
   OATHID_ADMIN_ADDR       Address of the admin listener (default :8081)
   OATHID_DEV_ADMIN_KEY    Dev only: a fixed admin API key (oak_...)
   OATHID_LOG_LEVEL        debug, info, warn or error (default info)
+
+Intelligence bundles (serve and dev):
+  OATHID_INTEL_DIR          Directory of the bundles. The server examines and loads them
+                            in the background at the start.
+  OATHID_INTEL_PUBLIC_KEYS  Comma-separated list of the public key files of intel keygen
 
 Rate limits (requests in one window, 0 removes the limit):
   OATHID_RATE_LIMIT_FLOW    Flow API, for each tenant and client address (default 300)
@@ -135,6 +143,8 @@ func run(b BuildInfo, args []string, stdout, stderr io.Writer) error {
 		return printVersion(stdout, b)
 	case "build":
 		return runBuild(b, args[1:], stdout, stderr)
+	case "intel":
+		return runIntel(args[1:], stdout, stderr)
 	case "help", "--help", "-h":
 		fmt.Fprint(stdout, usage)
 		return nil
