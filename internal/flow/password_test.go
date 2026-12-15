@@ -350,18 +350,18 @@ func TestPasswordRegistrationFlow(t *testing.T) {
 }
 
 // fakeBreached is a list of breached passwords for the tests. It keeps the arguments
-// of its calls.
+// of its calls: the typed form, then the normalized form.
 type fakeBreached struct {
 	mu   sync.Mutex
 	list map[string]bool
 	got  []string
 }
 
-func (f *fakeBreached) Breached(_ context.Context, normalized string) (bool, error) {
+func (f *fakeBreached) Breached(_ context.Context, typed, normalized string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.got = append(f.got, normalized)
-	return f.list[normalized], nil
+	f.got = append(f.got, typed, normalized)
+	return f.list[typed] || f.list[normalized], nil
 }
 
 // TestPasswordBreached is the acceptance criterion "a registration with a password
@@ -376,11 +376,12 @@ func TestPasswordBreached(t *testing.T) {
 	flowID := res.body["id"].(string)
 	expectStatus(t, b.submit(flowID, "identifier", map[string]any{"identifier": "new@example.com", "method": "password"}), http.StatusOK, "")
 	expectStatus(t, b.submit(flowID, "code", map[string]any{"code": h.lastCode()}), http.StatusOK, "")
-	// The check gets the NFKC form.
+	// The check gets the typed form and the NFKC form.
 	res = b.submit(flowID, "password_create", map[string]any{"password": "ﬁｎｅ ｐａｓｓｗｏｒｄ ﬁ"})
 	expectStatus(t, res, http.StatusBadRequest, "")
 	_, nodes := stepOf(t, res)
-	if nodeMessageKey(nodes, "input", "password") != "error.password_breached" || !slices.Equal(list.got, []string{"fine password fi"}) {
+	if nodeMessageKey(nodes, "input", "password") != "error.password_breached" ||
+		!slices.Equal(list.got, []string{"ﬁｎｅ ｐａｓｓｗｏｒｄ ﬁ", "fine password fi"}) {
 		t.Fatalf("breached: %v %s", list.got, res.raw)
 	}
 	expectStatus(t, b.do("GET", "/v1/session", nil, nil), http.StatusUnauthorized, "unauthenticated")

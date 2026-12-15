@@ -423,7 +423,7 @@ func (o *op) checkNewPassword(pw string) (*message, error) {
 		m := msgPasswordIdentifier
 		return &m, nil
 	}
-	breached, err := o.e.d.Breached.Breached(o.ctx, normalized)
+	breached, err := o.e.d.Breached.Breached(o.ctx, pw, normalized)
 	if err != nil {
 		return nil, err
 	}

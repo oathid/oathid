@@ -36,6 +36,13 @@ type Deps struct {
 	// Dev is the dev role. Only the dev role accepts a module that operates only
 	// in the dev role, for example sms.console.
 	Dev bool
+	// Intel tells which intelligence bundles are loaded. Nil: no bundle is loaded.
+	Intel IntelState
+}
+
+// IntelState tells which intelligence bundles are loaded. intel.Set implements it.
+type IntelState interface {
+	Loaded(bundleType string) bool
 }
 
 // API is the Admin API.

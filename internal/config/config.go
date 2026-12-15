@@ -28,6 +28,12 @@ type Config struct {
 	// proxies that can set X-Forwarded-For. Empty: OathID ignores X-Forwarded-For.
 	TrustedProxies string
 
+	// IntelDir is the directory of the intelligence bundles. Empty: no bundles.
+	IntelDir string
+	// IntelPublicKeys is the comma-separated list of the files with the public keys
+	// of the bundles.
+	IntelPublicKeys string
+
 	// RateLimits are the rate limits of the listeners.
 	RateLimits RateLimits
 
@@ -78,6 +84,8 @@ func FromEnv() (Config, error) {
 		TrustedProxies: env("OATHID_TRUSTED_PROXIES", ""),
 		Role:           RoleAll,
 	}
+	cfg.IntelDir = env("OATHID_INTEL_DIR", "")
+	cfg.IntelPublicKeys = env("OATHID_INTEL_PUBLIC_KEYS", "")
 	var err error
 	rl := &cfg.RateLimits
 	for _, v := range []struct {

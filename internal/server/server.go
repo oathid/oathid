@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -26,6 +27,7 @@ import (
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/importer"
+	"github.com/oathid/oathid/internal/intel"
 	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/modaccess"
 	"github.com/oathid/oathid/internal/modconfig"
@@ -71,6 +73,8 @@ type App struct {
 	Worker   *events.Worker
 	// Imports runs the identity import jobs.
 	Imports *importer.Worker
+	// Intel holds the loaded intelligence bundles. LoadIntel adds them.
+	Intel *intel.Set
 	// FlowLimit is the rate limit of the Flow API. Nil means no limit.
 	FlowLimit *httpx.RateLimiter
 	// Build is the build information of the oathid_build_info metric.
@@ -82,6 +86,8 @@ type App struct {
 	// forwardedIgnored is true after the first request with X-Forwarded-For from a
 	// loopback, private or link-local peer that is not a trusted proxy.
 	forwardedIgnored atomic.Bool
+	// intelKeys are the public keys of OATHID_INTEL_PUBLIC_KEYS.
+	intelKeys []ed25519.PublicKey
 }
 
 // ignoredForwarded returns the callback of httpx.ClientAddress for a listener: it
@@ -123,7 +129,11 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	if km.ModuleCore() == nil {
 		km.SetModuleCore(modaccess.New(s, km.MasterKey()))
 	}
-	a := &App{Cfg: cfg, Store: s, Keys: km, Build: BuildInfo{Version: "dev", Commit: "none", Date: "unknown"}, trusted: trusted}
+	a := &App{Cfg: cfg, Store: s, Keys: km, Build: BuildInfo{Version: "dev", Commit: "none", Date: "unknown"}, trusted: trusted,
+		Intel: &intel.Set{}}
+	if err := a.intelConfig(); err != nil {
+		return nil, err
+	}
 	rl := cfg.RateLimits
 	a.FlowLimit = httpx.NewRateLimiter(PolicyFlow, rl.Flow, rl.Window)
 	a.metrics = telemetry.NewRegistry(s, func() telemetry.BuildInfo { return a.Build })
@@ -132,7 +142,7 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	a.Risk = risk.New(s)
 	a.Hooks = hooks.New(km.MasterKey())
 	a.Flows = flow.New(flow.Deps{
-		Store: s, Tenants: a.Tenants, Sessions: a.Sessions, Keys: km, Risk: a.Risk, Hooks: a.Hooks,
+		Store: s, Tenants: a.Tenants, Sessions: a.Sessions, Keys: km, Risk: a.Risk, Hooks: a.Hooks, Breached: a.Intel,
 	})
 	p, err := oidc.New(oidc.Deps{
 		Store: s, Tenants: a.Tenants, Sessions: a.Sessions, Keys: km, Risk: a.Risk, Hooks: a.Hooks, Flows: a.Flows,
@@ -146,7 +156,7 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	a.Admin = admin.New(admin.Deps{
 		Store: s, Keys: km, Tenants: a.Tenants, Sessions: a.Sessions, Risk: a.Risk,
 		RateLimit: httpx.NewRateLimiter(PolicyAdmin, rl.Admin, rl.Window),
-		Dev:       cfg.Dev,
+		Dev:       cfg.Dev, Intel: a.Intel,
 	})
 	a.Worker = events.NewWorker(events.WorkerConfig{
 		Store: s, MasterKey: km.MasterKey(), SMTPURL: cfg.SMTPURL, Console: consoleEmail(cfg), Dev: cfg.Dev,
@@ -154,6 +164,47 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	})
 	a.Imports = importer.NewWorker(s, 0)
 	return a, nil
+}
+
+// intelConfig reads the public keys of the intelligence bundles and makes sure that
+// the directory of the bundles is a directory. An incorrect value stops the start.
+// Only the API role uses the bundles: a worker process ignores the two variables.
+func (a *App) intelConfig() error {
+	if !a.Cfg.RunsAPI() {
+		return nil
+	}
+	if a.Cfg.IntelPublicKeys != "" {
+		keys, err := intel.ReadPublicKeys(a.Cfg.IntelPublicKeys)
+		if err != nil {
+			return fmt.Errorf("OATHID_INTEL_PUBLIC_KEYS: %w", err)
+		}
+		a.intelKeys = keys
+	}
+	if a.Cfg.IntelDir == "" {
+		return nil
+	}
+	if a.intelKeys == nil {
+		return errors.New("OATHID_INTEL_DIR: set OATHID_INTEL_PUBLIC_KEYS also, else no bundle can load")
+	}
+	if fi, err := os.Stat(a.Cfg.IntelDir); err != nil {
+		return fmt.Errorf("OATHID_INTEL_DIR: %w", err)
+	} else if !fi.IsDir() {
+		return fmt.Errorf("OATHID_INTEL_DIR: %s is not a directory", a.Cfg.IntelDir)
+	}
+	return nil
+}
+
+// LoadIntel examines the bundles of OATHID_INTEL_DIR and loads each valid bundle. It
+// reads each bundle fully, thus it can take some minutes: Run calls it in the
+// background. Until a bundle loads, the server operates without it.
+func (a *App) LoadIntel(ctx context.Context) {
+	if a.Cfg.IntelDir == "" || !a.Cfg.RunsAPI() {
+		return
+	}
+	slog.InfoContext(ctx, "intelligence bundles: the signature check started", "dir", a.Cfg.IntelDir)
+	if err := a.Intel.LoadDir(ctx, a.Cfg.IntelDir, a.intelKeys); err != nil {
+		slog.ErrorContext(ctx, "intelligence bundles not loaded", "err", err)
+	}
 }
 
 // PublicHandler returns the handler of the public listener.
@@ -387,6 +438,8 @@ func Run(ctx context.Context, cfg config.Config, build BuildInfo) error {
 	errc := make(chan error, 4)
 	var servers []*http.Server
 	if cfg.RunsAPI() {
+		// The flows and the Admin API use the bundles.
+		go app.LoadIntel(ctx)
 		for _, l := range []struct {
 			name, addr string
 			h          http.Handler

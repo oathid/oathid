@@ -408,6 +408,15 @@ func (q *Q) GetFlowDefinition(ctx context.Context, tenantID, flowType string) (*
 	return &d, nil
 }
 
+// FlowMethodUsed tells if a stored flow definition of the tenant has the method. A
+// flow type without a stored definition has the default methods.
+func (q *Q) FlowMethodUsed(ctx context.Context, tenantID, method string) (bool, error) {
+	var used bool
+	err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM flow_definitions
+		WHERE tenant_id = $1 AND definition->'methods' @> jsonb_build_array($2::text))`, tenantID, method).Scan(&used)
+	return used, err
+}
+
 // PutFlowDefinition writes a flow definition if its version is the expected version.
 func (q *Q) PutFlowDefinition(ctx context.Context, d *FlowDefinition, expectedVersion int) error {
 	doc, err := json.Marshal(d.Definition)

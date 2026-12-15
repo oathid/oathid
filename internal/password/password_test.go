@@ -168,7 +168,7 @@ func TestSlotsWaitForTheContext(t *testing.T) {
 
 func TestNoList(t *testing.T) {
 	var c BreachedChecker = NoList{}
-	if b, err := c.Breached(context.Background(), "password"); b || err != nil {
+	if b, err := c.Breached(context.Background(), "password", "password"); b || err != nil {
 		t.Fatalf("%v %v", b, err)
 	}
 }
