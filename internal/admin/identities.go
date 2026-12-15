@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -77,13 +78,22 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 	}
 	var f store.IdentityFilter
 	if v := r.URL.Query().Get("identifier"); v != "" {
-		norm, err := identity.NormalizeEmail(v)
+		// A value without "@" is a phone number. The query form decodes an unencoded
+		// "+" as a space, thus a leading space is the "+" of the number.
+		typ, normalize := identity.TypeEmail, identity.NormalizeEmail
+		if !strings.Contains(v, "@") {
+			typ, normalize = identity.TypePhone, identity.NormalizePhone
+			if strings.HasPrefix(v, " ") {
+				v = "+" + strings.TrimLeft(v, " ")
+			}
+		}
+		norm, err := normalize(v)
 		if err != nil {
 			// No identity can have an identifier that is not valid.
 			httpx.WriteJSON(w, http.StatusOK, listOf([]identityOut{}, ""))
 			return
 		}
-		f = store.IdentityFilter{IdentifierType: "email", IdentifierValue: norm}
+		f = store.IdentityFilter{IdentifierType: typ, IdentifierValue: norm}
 	}
 	is, next, err := a.d.Store.Q().ListIdentities(r.Context(), tenantFrom(r.Context()).ID, f, p)
 	if err != nil {

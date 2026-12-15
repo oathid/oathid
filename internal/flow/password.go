@@ -14,7 +14,6 @@ import (
 	"github.com/oathid/oathid/internal/audit"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/id"
-	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/password"
 	"github.com/oathid/oathid/internal/store"
 )
@@ -68,11 +67,6 @@ func passwordLengthContext(minLen int) map[string]any {
 // msgPasswordLength is the error of a new password with a length out of the range.
 func msgPasswordLength(minLen int) message {
 	return message{Key: "error.password_length", Text: "Use {min} to {max} characters.", Type: "error", Context: passwordLengthContext(minLen)}
-}
-
-// identifierLabel is the label of the identifier input of the flow.
-func identifierLabel(*flowData) label {
-	return label{Key: "field.identifier", Text: "Email address"}
 }
 
 // identifierHidden returns the hidden input with the identifier of the flow. A
@@ -138,11 +132,11 @@ func (o *op) passwordSignIn() (bool, error) {
 	return slices.Contains(methods, methodPassword), err
 }
 
-// lookupIdentity returns the identity of an email address, or nil. An unknown
-// address does the same reads as a known address. An unverified identifier from a
-// hook or a connection gives no sign-in: the address is unknown.
-func (o *op) lookupIdentity(email string) (*store.Identity, error) {
-	idf, err := o.q.FindSignInIdentifier(o.ctx, o.t.ID, "email", email)
+// lookupIdentity returns the identity of an identifier of the type typ, or nil. An
+// unknown identifier does the same reads as a known identifier. An unverified
+// identifier from a hook or a connection gives no sign-in: the identifier is unknown.
+func (o *op) lookupIdentity(typ, value string) (*store.Identity, error) {
+	idf, err := o.q.FindSignInIdentifier(o.ctx, o.t.ID, typ, value)
 	known := ""
 	switch {
 	case err == nil:
@@ -161,18 +155,19 @@ func (o *op) lookupIdentity(email string) (*store.Identity, error) {
 // registration flow, the code step follows as for the email code.
 func (o *op) passwordIdentifier(raw, name string) error {
 	if o.f.Type == typeSignIn {
-		email, err := identity.NormalizeEmail(raw)
-		if err != nil {
-			o.status = http.StatusBadRequest
-			o.fb.node("identifier", msgIdentifierInvalid)
+		// A known identifier gets no code here, thus the regions of the SMS do not
+		// apply. The registration of an unknown number does the check (identifier).
+		typ, value, ok := o.parseIdentifier(raw, methodPassword, false)
+		if !ok {
 			return nil
 		}
-		ident, err := o.lookupIdentity(email)
+		ident, err := o.lookupIdentity(typ, value)
 		if err != nil {
 			return err
 		}
 		if ident != nil || !o.d.Def.RegistrationEnabled || o.uniform() {
-			o.d.Identifier, o.d.IdentityID = email, ""
+			o.d.setIdentifier(typ, value)
+			o.d.IdentityID = ""
 			if ident != nil && ident.State == "active" {
 				o.d.IdentityID = ident.ID
 			}
@@ -212,7 +207,8 @@ func handlePassword(o *op, values map[string]json.RawMessage) error {
 
 // passwordBack returns to the identifier step, with new passkey options.
 func (o *op) passwordBack() error {
-	o.d.Identifier, o.d.IdentityID, o.d.PasswordChosen = "", "", false
+	o.d.IdentityID, o.d.PasswordChosen = "", false
+	o.d.setIdentifier("", "")
 	if o.f.Type == typeSignIn && o.d.has(methodPasskey) {
 		if err := o.e.beginLogin(o.t, o.d); err != nil {
 			slog.WarnContext(o.ctx, "passkey options not available", "tenant", o.t.ID, "err", err)

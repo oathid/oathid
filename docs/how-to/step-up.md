@@ -17,6 +17,7 @@ and the ID token contain `acr`, `amr` (RFC 8176) and `auth_time`.
 | Method | `amr` values |
 |---|---|
 | Email code, authenticator app (TOTP), recovery code | `otp` |
+| SMS code | `sms` |
 | Passkey or security key | `hwk`, and `user` if the authenticator did user verification |
 | Two or more methods at `urn:oathid:aal2` | The values of each method, and `mfa` |
 

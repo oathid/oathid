@@ -3094,7 +3094,9 @@ components:
           type: object
           description: |
             A JSON Schema (draft 2020-12) for the traits. A string property with
-            `"x-oathid": {"identifier": "email"}` is an identifier. The keyword
+            `"x-oathid": {"identifier": "email"}` is an email identifier. A string
+            property with `"x-oathid": {"identifier": "phone"}` is a phone identifier:
+            OathID keeps the phone number in the E.164 format. The keyword
             `required` of the schema marks the necessary traits. The step `profile` of
             the Flow API shows an input for each necessary trait that the identity does
             not have.

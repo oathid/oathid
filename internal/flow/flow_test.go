@@ -1281,10 +1281,9 @@ func TestBeforeRegistrationAddedIdentifierUnverified(t *testing.T) {
 		}
 	}
 
-	// The attack: the hook adds a second email address and a phone number. At this
-	// time, OathID makes identifiers only from email traits. The check below applies
-	// to each identifier type.
-	reply.Store(`{"action":"allow","traits":{"email":"Mallory@Example.com","backup_email":"Victim@Example.com","phone":"+15550100"}}`)
+	// The attack: the hook adds a second email address and a phone number. The check
+	// below applies to each identifier type.
+	reply.Store(`{"action":"allow","traits":{"email":"Mallory@Example.com","backup_email":"Victim@Example.com","phone":"+442079460002"}}`)
 	res = b.submit(flowID, "code", map[string]any{"code": h.lastCode()})
 	expectStatus(t, res, http.StatusOK, "")
 	proved, err := h.s.Q().FindIdentifier(ctx, h.ten.ID, "email", "mallory@example.com")

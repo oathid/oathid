@@ -1,0 +1,3 @@
+{{/* The SMS with a one-time code. The data is i18n.CodeData. An SMS is short: the code and one sentence. */}}
+{{/* Machine translation. A native speaker must review this text before release 1.0. */}}
+{{define "text"}}Votre code OathID est {{.Code}}. Il expire dans {{.Minutes}} {{if eq .Minutes 1}}minute{{else}}minutes{{end}}.{{end}}

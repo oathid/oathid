@@ -1,6 +1,7 @@
 // Package events writes events and messages to the outbox in the same transaction
 // as the change. The worker delivers them: webhooks with Standard Webhooks
-// signatures, and emails through the email module of the tenant.
+// signatures, emails through the email module of the tenant, and text messages
+// through the SMS module of the tenant.
 package events
 
 import (
@@ -147,6 +148,36 @@ type Email struct {
 	// IdentityID is the identity that the email is for, if it is known. The worker
 	// does not use it. The erasure of an identity finds its emails with it.
 	IdentityID string `json:"identity_id,omitempty"`
+}
+
+// SMS is the payload of an outbox entry of the kind "sms". The worker sends it
+// through the SMS module of the tenant (the slot sms.provider). After the delivery
+// and after the last failed attempt, the worker removes the members with personal
+// data (store.OutboxSMSPersonal).
+type SMS struct {
+	// To is the phone number in the E.164 format.
+	To string `json:"to"`
+	// Text is the text of the message.
+	Text string `json:"text"`
+	// Code is the one-time code in the text. The console module shows it in dev.
+	Code string `json:"code,omitempty"`
+	// Kind is the kind of message of the template, for example "code".
+	Kind string `json:"kind,omitempty"`
+	// IdentityID is the identity that the message is for, if it is known. The
+	// erasure of an identity finds its pending messages with it.
+	IdentityID string `json:"identity_id,omitempty"`
+}
+
+// SendSMS writes a text message to the outbox. Call it in the transaction of the
+// change.
+func SendSMS(ctx context.Context, q *store.Q, tenantID string, m SMS) error {
+	payload, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return q.InsertOutbox(ctx, &store.OutboxEntry{
+		TenantID: tenantID, ID: id.New(id.Outbox), Kind: store.OutboxSMS, Payload: payload,
+	})
 }
 
 // SendEmail writes an email to the outbox. Call it in the transaction of the change.

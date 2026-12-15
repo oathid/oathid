@@ -21,7 +21,7 @@ func init() {
 }
 
 // handleIdentifier processes a submit at the identifier step: an identifier with the
-// email_code or the password method, or a passkey sign-in.
+// email_code, the sms_code or the password method, or a passkey sign-in.
 func handleIdentifier(o *op, values map[string]json.RawMessage) error {
 	if raw, ok := values["passkey"]; ok {
 		if o.f.Type != typeSignIn || !o.d.has(methodPasskey) {
@@ -29,15 +29,32 @@ func handleIdentifier(o *op, values map[string]json.RawMessage) error {
 		}
 		return o.passkeyLogin(raw)
 	}
+	// Without the value method, the code method of the flow applies.
 	method := methodEmailCode
+	if !o.d.has(methodEmailCode) && o.d.has(methodSMSCode) {
+		method = methodSMSCode
+	}
 	if m, found := values["method"]; found {
-		if err := json.Unmarshal(m, &method); err != nil || (method != methodEmailCode && method != methodPassword) {
+		if err := json.Unmarshal(m, &method); err != nil || (method != methodEmailCode && method != methodPassword && method != methodSMSCode) {
 			return invalidValue("method")
 		}
 	}
-	if !o.d.has(method) || (method == methodPassword && o.f.Type != typeSignIn && o.f.Type != typeRegistration) {
+	// If the flow has the two code methods, the type of the identifier selects the code
+	// method. A UI sends the value of the first button when the person pushes Enter.
+	if method != methodPassword && o.d.has(methodEmailCode) && o.d.has(methodSMSCode) {
+		raw, _ := str(values, "identifier")
+		if typ, _, ok := o.d.normalizeIdentifier(raw); ok {
+			method = methodEmailCode
+			if typ == identity.TypePhone {
+				method = methodSMSCode
+			}
+		}
+	}
+	if !o.d.has(method) || (method == methodPassword && o.f.Type != typeSignIn && o.f.Type != typeRegistration) ||
+		(method == methodSMSCode && o.f.Type != typeSignIn && o.f.Type != typeRegistration && o.f.Type != typeVerification) {
 		return invalidValue("method")
 	}
+	o.method = method
 	raw, ok := str(values, "identifier")
 	if !ok {
 		raw = ""
@@ -60,12 +77,7 @@ func handleIdentifier(o *op, values map[string]json.RawMessage) error {
 
 // buildIdentifier adds the nodes of the identifier step.
 func buildIdentifier(f *store.Flow, d *flowData, s *step) {
-	ac := "email"
-	if f.Type == typeSignIn {
-		ac = "username webauthn"
-	}
-	s.Nodes = append(s.Nodes, inputNode("identifier", "email", true,
-		label{Key: "field.identifier", Text: "Email address"}, map[string]string{"autocomplete": ac}))
+	s.Nodes = append(s.Nodes, identifierInput(f, d))
 	if f.Type == typeRegistration {
 		s.Nodes = append(s.Nodes, inputNode("name", "text", false,
 			label{Key: "field.name", Text: "Name"}, map[string]string{"autocomplete": "name"}))
@@ -86,16 +98,18 @@ func buildIdentifier(f *store.Flow, d *flowData, s *step) {
 	case f.Type == typeRegistration:
 		s.Nodes = append(s.Nodes, buttonNode("method", methodPassword, lblPasswordRegister))
 	}
+	if d.has(methodSMSCode) {
+		s.Nodes = append(s.Nodes, buttonNode("method", methodSMSCode, lblSMSCode))
+	}
 }
 
-// identifier processes the identifier step with an email code. The response is the
-// same for a known and an unknown identifier. With the sign-in form uniform, the
-// time is also the same (uniform.go).
+// identifier processes the identifier step with a code: an email code to an email
+// address, or an SMS code to a phone number. The response is the same for a known
+// and an unknown identifier. With the sign-in form uniform, the time is also the same
+// (uniform.go).
 func (o *op) identifier(raw, name string) error {
-	email, err := identity.NormalizeEmail(raw)
-	if err != nil {
-		o.status = http.StatusBadRequest
-		o.fb.node("identifier", msgIdentifierInvalid)
+	typ, value, ok := o.parseIdentifier(raw, o.method, true)
+	if !ok {
 		return nil
 	}
 	if utf8.RuneCountInString(name) > 200 {
@@ -104,8 +118,8 @@ func (o *op) identifier(raw, name string) error {
 		return nil
 	}
 	// An unverified identifier from a hook or a connection gives no sign-in: the
-	// address is unknown.
-	idf, err := o.q.FindSignInIdentifier(o.ctx, o.t.ID, "email", email)
+	// identifier is unknown.
+	idf, err := o.q.FindSignInIdentifier(o.ctx, o.t.ID, typ, value)
 	known := ""
 	switch {
 	case err == nil:
@@ -125,14 +139,14 @@ func (o *op) identifier(raw, name string) error {
 	if ident != nil {
 		identityID = ident.ID
 	}
-	if minutes, err := o.codeSendWait(email, identityID); err != nil || minutes > 0 {
+	if minutes, err := o.codeSendWait(value, identityID); err != nil || minutes > 0 {
 		if minutes > 0 {
 			o.status = http.StatusBadRequest
 			o.fb.step = append(o.fb.step, msgCodeWait(minutes))
 		}
 		return err
 	}
-	o.d.Identifier = email
+	o.d.setIdentifier(typ, value)
 	send := false
 	verifiedOnly := flowKinds[o.f.Type].verifiedOnly
 	// With the sign-in form uniform, the sign_in flow does not register.
@@ -237,7 +251,7 @@ func (o *op) passkeyLogin(raw json.RawMessage) error {
 		return err
 	}
 	o.d.IdentityID = ident.ID
-	o.d.Identifier = emailOf(ident)
+	o.d.setIdentifier(identity.TypeEmail, emailOf(ident))
 	// The user verification of this assertion counts, not the stored flag of the
 	// credential: go-webauthn keeps that flag true after one verification.
 	uv := parsed.Response.AuthenticatorData.Flags.HasUserVerified()

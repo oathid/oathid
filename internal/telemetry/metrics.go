@@ -32,7 +32,7 @@ var (
 		"code_send_velocity",
 	}
 	tokenGrants = []string{"authorization_code", "refresh_token", "client_credentials"}
-	outboxKinds = []string{store.OutboxWebhook, store.OutboxEmail, store.OutboxHook}
+	outboxKinds = []string{store.OutboxWebhook, store.OutboxEmail, store.OutboxHook, store.OutboxSMS}
 	// deviceResults are the results of a device cookie check.
 	deviceResults = []string{"valid", "invalid", "revoked", "expired", "mismatch"}
 )

@@ -22,7 +22,7 @@ type Property struct {
 	Title string
 	// Required tells that the trait is necessary in the schema.
 	Required bool
-	// Identifier is the identifier type of the property ("email"), or an empty
+	// Identifier is the identifier type of the property ("email" or "phone"), or an empty
 	// string if the property is not an identifier.
 	Identifier string
 }
@@ -111,4 +111,29 @@ func objectKeys(raw json.RawMessage) ([]string, error) {
 		}
 	}
 	return keys, nil
+}
+
+// IdentifierTrait returns the name of the first property of the schema that is an
+// identifier of the type typ ("email" or "phone"), in the sequence of the schema
+// document. It returns an empty string if the schema has no such property.
+func IdentifierTrait(s *store.IdentitySchema, typ string) (string, error) {
+	props, err := Properties(s)
+	if err != nil {
+		return "", err
+	}
+	// A trait with the name of the type (for example "email") comes first. Else the
+	// first identifier trait of the type in the sequence of the properties.
+	first := ""
+	for _, p := range props {
+		if p.Identifier != typ {
+			continue
+		}
+		if p.Name == typ {
+			return p.Name, nil
+		}
+		if first == "" {
+			first = p.Name
+		}
+	}
+	return first, nil
 }

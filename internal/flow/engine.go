@@ -133,6 +133,8 @@ const (
 	methodTOTP         = "totp"
 	methodRecoveryCode = "recovery_code"
 	methodPassword     = "password"
+	// methodSMSCode sends a code to a phone number (issue #33).
+	methodSMSCode = "sms_code"
 
 	flowCookieBase = "oathid_flow"
 	csrfHeader     = "X-OathID-CSRF"
@@ -159,6 +161,9 @@ type flowData struct {
 	IdentityID   string `json:"identity_id,omitempty"`
 	Name         string `json:"name,omitempty"`
 	Registration bool   `json:"registration,omitempty"`
+	// IdentifierType is the type of Identifier: "email" or "phone". A flow of an
+	// earlier release has no type: its identifier is an email address.
+	IdentifierType string `json:"identifier_type,omitempty"`
 	// PasswordChosen tells that the person selected the password method at the
 	// identifier step. A registration then shows the password_create step after the
 	// code.
@@ -402,7 +407,8 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteProblem(w, r, err)
 			return
 		}
-		d.SessionID, d.IdentityID, d.Identifier = s.ID, ident.ID, emailOf(ident)
+		d.SessionID, d.IdentityID = s.ID, ident.ID
+		d.setIdentifier(identifierOf(ident))
 	}
 	var returnTo *string
 	if req.Mode == modeBrowser {

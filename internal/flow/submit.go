@@ -48,6 +48,9 @@ type op struct {
 	d   *flowData
 	now time.Time
 	ip  string
+	// method is the method of a submit at the identifier step: email_code, sms_code
+	// or password.
+	method string
 
 	// The outputs.
 	status  int
@@ -115,7 +118,7 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	// The risk engine evaluates the submit before the engine reads the values.
 	ident := d.codeAddress()
 	if raw, ok := str(req.Values, "identifier"); ok && *f.Step == stepIdentifier {
-		if v, err := identity.NormalizeEmail(raw); err == nil {
+		if _, v, ok := d.normalizeIdentifier(raw); ok {
 			ident = v
 		}
 	}
@@ -152,6 +155,11 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		if *f.Step == stepCode && d.EmailChange.pending() {
 			// The incorrect codes of a change of the email address count for the identity.
 			in.CodeKey = d.IdentityID
+		}
+		if *f.Step == stepCode && !d.EmailChange.pending() && d.phone() {
+			// The guesses of an SMS code count as the guesses of an email code, with
+			// their own cause code.
+			in.CodeCause = risk.CauseSMSCodeGuessing
 		}
 		if recoveryCodeGuess(f, d, req.Values) {
 			in.CodeSubmit, in.CodeCause = true, risk.CauseRecoveryGuessing
@@ -296,6 +304,16 @@ func (o *op) riskInput() risk.Input {
 	}
 }
 
+// codeRiskInput is the risk input of a code check and of a resend at the code step.
+// An SMS code has the cause code sms_code_guessing.
+func (o *op) codeRiskInput() risk.Input {
+	in := o.riskInput()
+	if o.d.phone() && !o.d.EmailChange.pending() {
+		in.CodeCause = risk.CauseSMSCodeGuessing
+	}
+	return in
+}
+
 // knownDevice returns the known device of a submit (issue #142): the device of a
 // valid device cookie of the identity of the code address. At the identifier step,
 // that is the identity of the submitted identifier. Only a browser flow can have a
@@ -311,12 +329,12 @@ func (e *Engine) knownDevice(r *http.Request, t *store.Tenant, f *store.Flow, d 
 	identityID := d.IdentityID
 	if *f.Step == stepIdentifier {
 		raw, _ := str(values, "identifier")
-		email, err := identity.NormalizeEmail(raw)
-		if err != nil {
+		typ, value, ok := d.normalizeIdentifier(raw)
+		if !ok {
 			return "", nil
 		}
 		identityID = ""
-		idf, err := q.FindSignInIdentifier(ctx, t.ID, "email", email)
+		idf, err := q.FindSignInIdentifier(ctx, t.ID, typ, value)
 		switch {
 		case err == nil:
 			identityID = idf.IdentityID

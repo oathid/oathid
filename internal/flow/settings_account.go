@@ -558,7 +558,7 @@ func (o *op) changeEmail(email string) error {
 	if err := o.q.SetIdentifierVerified(o.ctx, o.t.ID, ident.ID, "email", email, o.now); err != nil {
 		return err
 	}
-	o.d.Identifier = email
+	o.d.setIdentifier(identity.TypeEmail, email)
 	if old != "" {
 		if err := o.sendEmailChanged(old, email); err != nil {
 			return err

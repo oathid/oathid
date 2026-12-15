@@ -93,7 +93,7 @@ func settingsSatisfied(o *op, m *identityMethods) bool {
 		return o.d.Auth.authenticated()
 	}
 	for _, f := range o.d.Auth.Factors {
-		if f.Method != methodEmailCode && f.Method != methodPassword {
+		if f.Method != methodEmailCode && f.Method != methodPassword && f.Method != methodSMSCode {
 			return true
 		}
 	}

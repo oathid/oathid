@@ -21,27 +21,40 @@ func init() {
 // register makes the identity of a registration after a correct code. passwordHash is
 // the hash of the new password of the identity, or an empty string.
 func (o *op) register(passwordHash string) error {
+	typ := o.d.identifierType()
 	// A different flow can take the identifier after the identifier step. An
 	// unverified identifier that a hook or a connection added to a different
 	// identity does not stop the registration (record 0032, item 12).
-	if _, err := o.q.FindSignInIdentifier(o.ctx, o.t.ID, "email", o.d.Identifier); err == nil {
+	if _, err := o.q.FindSignInIdentifier(o.ctx, o.t.ID, typ, o.d.Identifier); err == nil {
 		o.status = http.StatusBadRequest
 		o.fb.step = append(o.fb.step, msgRegistrationFailed)
 		return nil
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	traits := map[string]any{"email": o.d.Identifier}
+	schemaID := o.d.Def.SchemaID
+	if schemaID == "" {
+		schemaID = store.DefaultSchemaID
+	}
+	trait, err := o.identifierTrait(schemaID, typ)
+	if err != nil {
+		return err
+	}
+	if trait == "" {
+		// The Admin API refuses sms_code in a flow whose schema has no phone trait.
+		// The schema of an earlier flow definition can still be such a schema.
+		slog.WarnContext(o.ctx, "the identity schema has no identifier trait of the type", "tenant", o.t.ID, "schema", schemaID, "type", typ)
+		o.status = http.StatusBadRequest
+		o.fb.step = append(o.fb.step, msgRegistrationFailed)
+		return nil
+	}
+	traits := map[string]any{trait: o.d.Identifier}
 	if o.d.Name != "" {
 		traits["name"] = o.d.Name
 	}
 	raw, err := json.Marshal(traits)
 	if err != nil {
 		return err
-	}
-	schemaID := o.d.Def.SchemaID
-	if schemaID == "" {
-		schemaID = store.DefaultSchemaID
 	}
 	source := store.IdentifierSourcePerson
 	hctx := hooks.Context{
@@ -65,16 +78,16 @@ func (o *op) register(passwordHash string) error {
 			return nil
 		}
 		if changed != nil {
-			// The hook cannot change the verified email address.
+			// The hook cannot change the identifier of the flow.
 			var got map[string]any
 			if json.Unmarshal(changed, &got) != nil {
 				o.status = http.StatusBadRequest
 				o.fb.step = append(o.fb.step, msgRegistrationFailed)
 				return nil
 			}
-			email, _ := got["email"].(string)
-			if norm, err := identity.NormalizeEmail(email); err != nil || norm != o.d.Identifier {
-				slog.WarnContext(o.ctx, "before_registration hook changed the email address", "tenant", o.t.ID)
+			v, _ := got[trait].(string)
+			if !sameIdentifier(typ, v, o.d.Identifier) {
+				slog.WarnContext(o.ctx, "before_registration hook changed the identifier", "tenant", o.t.ID, "type", typ)
 				o.status = http.StatusBadRequest
 				o.fb.step = append(o.fb.step, msgRegistrationFailed)
 				return nil
@@ -82,14 +95,15 @@ func (o *op) register(passwordHash string) error {
 			raw, source = changed, store.IdentifierSourceHook
 		}
 	}
-	// The person proved only the email address of the flow with the code. An
-	// identifier that the hook adds stays unverified, with the source "hook". An
-	// unverified identifier of the address on a different identity goes away first.
-	// The savepoint keeps that identifier if the identity cannot be made.
-	proved := identity.IdentifierRef{Type: "email", Value: o.d.Identifier}
+	// The person proved only the identifier of the flow (the email address or the
+	// phone number) with the code. An identifier that the hook adds stays unverified,
+	// with the source "hook". An unverified identifier of the same value on a
+	// different identity goes away first. The savepoint keeps that identifier if the
+	// identity cannot be made.
+	proved := identity.IdentifierRef{Type: typ, Value: o.d.Identifier}
 	var ident *store.Identity
 	err = o.q.Savepoint(o.ctx, func(q *store.Q) error {
-		if _, err := identity.RemoveUnproved(o.ctx, q, o.t.ID, "email", o.d.Identifier, o.f.ID); err != nil {
+		if _, err := identity.RemoveUnproved(o.ctx, q, o.t.ID, typ, o.d.Identifier, o.f.ID); err != nil {
 			return err
 		}
 		var err error
@@ -115,7 +129,7 @@ func (o *op) register(passwordHash string) error {
 			return err
 		}
 	}
-	o.addFactor(methodEmailCode, []string{"otp"}, false)
+	o.addCodeFactor()
 	if o.e.d.Hooks != nil {
 		traits := ident.Traits
 		o.after = append(o.after, func() { o.e.d.Hooks.AfterRegistration(o.t, ident.ID, traits, hctx) })
@@ -133,4 +147,37 @@ func (o *op) register(passwordHash string) error {
 		}
 	}
 	return o.complete()
+}
+
+// identifierTrait returns the name of the trait of the schema that holds an
+// identifier of the type typ. The default schema has the email trait "email". It
+// returns an empty string if the schema has no such trait.
+func (o *op) identifierTrait(schemaID, typ string) (string, error) {
+	sch, err := o.q.GetSchema(o.ctx, o.t.ID, schemaID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return "", err
+	}
+	trait := ""
+	// Without the schema, identity.Create gives the error of the missing schema.
+	if err == nil {
+		// A schema that OathID cannot read gives no trait.
+		trait, _ = identity.IdentifierTrait(sch, typ)
+	}
+	if trait == "" && typ == identity.TypeEmail {
+		trait = "email"
+	}
+	return trait, nil
+}
+
+// sameIdentifier tells if the value v is the identifier want of the type typ after
+// the normalization.
+func sameIdentifier(typ, v, want string) bool {
+	var norm string
+	var err error
+	if typ == identity.TypePhone {
+		norm, err = identity.NormalizePhone(v)
+	} else {
+		norm, err = identity.NormalizeEmail(v)
+	}
+	return err == nil && norm == want
 }

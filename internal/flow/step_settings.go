@@ -13,6 +13,7 @@ import (
 	"github.com/oathid/oathid/internal/audit"
 	"github.com/oathid/oathid/internal/events"
 	"github.com/oathid/oathid/internal/id"
+	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/store"
 )
 
@@ -413,7 +414,7 @@ func (o *op) removeCredential(credentialID string) error {
 
 // otherSignIn tells if the identity can sign in without the credential target: with
 // a different passkey, with a password if the sign_in flow has the password method,
-// or with an email code.
+// with an email code, or with an SMS code.
 func (o *op) otherSignIn(creds []*store.Credential, target *store.Credential) (bool, error) {
 	pwOK, err := o.passwordSignIn()
 	if err != nil {
@@ -427,7 +428,30 @@ func (o *op) otherSignIn(creds []*store.Credential, target *store.Credential) (b
 			return true, nil
 		}
 	}
-	return o.emailSignIn()
+	if ok, err := o.emailSignIn(); err != nil || ok {
+		return ok, err
+	}
+	return o.smsSignIn()
+}
+
+// smsSignIn tells if the identity of the flow can sign in with an SMS code: the
+// sign_in flow has the method sms_code, and the identity has a phone number of a
+// region of the tenant setting sms_countries.
+func (o *op) smsSignIn() (bool, error) {
+	methods, err := signInMethods(o.ctx, o.q, o.t.ID)
+	if err != nil || !slices.Contains(methods, methodSMSCode) {
+		return false, err
+	}
+	idfs, err := o.q.ListIdentifiers(o.ctx, o.t.ID, o.d.IdentityID)
+	if err != nil {
+		return false, err
+	}
+	for _, idf := range idfs {
+		if idf.Type == identity.TypePhone && slices.Contains(o.t.Settings.SMSCountries, identity.PhoneRegion(idf.Value)) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // buildPasswordGroup adds the nodes of the password group: the password with the
@@ -461,5 +485,5 @@ func (o *op) emailSignIn() (bool, error) {
 			hasEmail = true
 		}
 	}
-	return hasEmail && o.d.Identifier != "", nil
+	return hasEmail && o.d.Identifier != "" && !o.d.phone(), nil
 }

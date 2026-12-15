@@ -132,7 +132,7 @@ func TestRenderOneMinute(t *testing.T) {
 }
 
 func TestRenderErrors(t *testing.T) {
-	if _, err := Render(ChannelSMS, KindCode, "en", CodeData{Code: "123456", Minutes: 5}); !errors.Is(err, ErrNoTemplate) {
+	if _, err := Render(ChannelSMS, KindRecoveryCode, "en", CodeData{Code: "123456", Minutes: 5}); !errors.Is(err, ErrNoTemplate) {
 		t.Fatalf("sms: %v", err)
 	}
 	if _, err := Render(ChannelEmail, "unknown", "en", nil); !errors.Is(err, ErrNoTemplate) {

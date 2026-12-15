@@ -10,6 +10,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/risk"
 	"github.com/oathid/oathid/internal/session"
 	"github.com/oathid/oathid/internal/store"
@@ -182,10 +183,12 @@ func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error)
 	if len(m.totp) > 0 && !o.d.Auth.did(methodTOTP) {
 		offer = append(offer, methodTOTP)
 	}
-	// After a password, an identity with a second factor must use that factor: a
-	// password and an email code are not sufficient. Else a person with the password
-	// and the email account does not need the second factor.
-	if m.email && emailOK && !o.d.Auth.did(methodEmailCode) && !(m.mfa() && o.d.Auth.did(methodPassword)) {
+	// After a password or an SMS code, an identity with a second factor must use that
+	// factor: a password or an SMS code with an email code is not sufficient. Else a
+	// person with the password (or the phone) and the email account does not need the
+	// second factor.
+	if m.email && emailOK && !o.d.Auth.did(methodEmailCode) &&
+		!(m.mfa() && (o.d.Auth.did(methodPassword) || o.d.Auth.did(methodSMSCode))) {
 		offer = append(offer, methodEmailCode)
 	}
 	pwOK, err := o.passwordStepUp(m)
@@ -342,8 +345,23 @@ func totpAttributes() map[string]string {
 }
 
 // emailFactor sends an email code to the email address of the identity and goes to
-// the code step.
+// the code step. After a sign-in with a phone number, the email address of the
+// identity becomes the identifier of the flow.
 func (o *op) emailFactor() error {
+	if o.d.phone() {
+		ident, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID)
+		if err != nil {
+			return err
+		}
+		email := emailOf(ident)
+		if email == "" {
+			return invalidValue("method")
+		}
+		// The SMS of the first factor does not count as an email of the flow.
+		o.d.setIdentifier(identity.TypeEmail, email)
+		o.d.CodeSentAt, o.d.Resends = nil, 0
+		o.dirty = true
+	}
 	// A source with a block after incorrect codes gets no new code.
 	if until, err := o.e.d.Risk.SourceBlocked(o.ctx, o.q, o.t, o.riskInput()); err != nil || until != nil {
 		if until != nil {

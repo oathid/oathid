@@ -48,6 +48,9 @@ type TenantSettings struct {
 	// SignInForm selects the sign-in form (issue #41): SignInFormCombined (the
 	// default, also for an empty value) or SignInFormUniform.
 	SignInForm string `json:"sign_in_form,omitempty"`
+	// SMSCountries are the regions that can get an SMS, as ISO 3166-1 alpha-2 codes,
+	// for example "GB". Empty: no region (record 0032, item 7a).
+	SMSCountries []string `json:"sms_countries,omitempty"`
 }
 
 // The values of the tenant setting sign_in_form.
@@ -557,7 +560,8 @@ type Webhook struct {
 	UpdatedAt   time.Time
 }
 
-// OutboxEntry is an event, an email or a hook call that a worker will deliver.
+// OutboxEntry is an event, an email, an SMS or a hook call that a worker will
+// deliver.
 type OutboxEntry struct {
 	TenantID      string
 	ID            string
@@ -581,7 +585,17 @@ const (
 	// has the state delivered from the insert, thus no worker sends it. It holds no
 	// personal data.
 	OutboxDecoy = "decoy"
+	// OutboxSMS is a text message. After the delivery and after the last failed
+	// attempt, the worker removes the personal data from its payload
+	// (OutboxSMSPersonal).
+	OutboxSMS = "sms"
 )
+
+// OutboxSMSPersonal are the members of the payload of an SMS entry with personal
+// data: the phone number, the text, the code and the identity. The worker removes
+// them when the entry gets no more attempts. Thus only a pending SMS entry holds
+// personal data, and the erasure removes the pending entries only.
+var OutboxSMSPersonal = []string{"to", "text", "code", "identity_id"}
 
 // AuditEvent is one audit event. It holds no traits.
 type AuditEvent struct {

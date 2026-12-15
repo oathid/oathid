@@ -3,6 +3,7 @@ package flow
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/oathid/oathid/internal/audit"
@@ -65,20 +66,21 @@ func (a *authState) did(method string) bool {
 }
 
 // multiFactor tells if the factors are two factors: two different methods, but not
-// only a password and an email code. NIST SP 800-63B-4 does not accept email as an
-// out-of-band authenticator. Thus a password and an email code together are one
-// factor level: AAL1, without "mfa" (record 0032).
+// only a password and an email code, and not only an SMS code and an email code.
+// NIST SP 800-63B-4 does not accept email as an out-of-band authenticator. Thus a
+// password or an SMS code with an email code is one factor level: AAL1, without
+// "mfa" (record 0032). A password and an SMS code are two factors.
 func (a *authState) multiFactor() bool {
 	methods := a.methods()
 	if len(methods) < 2 {
 		return false
 	}
 	for _, m := range methods {
-		if m != methodPassword && m != methodEmailCode {
+		if m != methodPassword && m != methodEmailCode && m != methodSMSCode {
 			return true
 		}
 	}
-	return false
+	return slices.Contains(methods, methodPassword) && slices.Contains(methods, methodSMSCode)
 }
 
 // amr returns the AMR values of the factors, each value one time, in the sequence of

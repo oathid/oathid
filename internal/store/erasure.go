@@ -16,6 +16,10 @@ import (
 //     of its previous email addresses (the recipients of the notice of an email
 //     change)
 //   - the emails of the identity and the emails to its addresses in the outbox
+//   - the pending SMS entries of the identity and to its phone numbers in the outbox.
+//     The worker removes the personal data of an SMS entry after the delivery and
+//     after the last failed attempt (OutboxSMSPersonal), thus only a pending SMS
+//     entry has personal data.
 //
 // An unverified identifier from a hook or a connection is not an address of the
 // identity for the flows, the risk signals and the outbox: these rows stay until
@@ -74,6 +78,11 @@ func (q *Q) EraseIdentity(ctx context.Context, tenantID, identityID, keepFlowID 
 			[]any{tenantID, identityID, addresses, devices}},
 		{`DELETE FROM outbox WHERE tenant_id = $1 AND kind = 'email' AND (payload->>'to' = ANY($2) OR payload->>'identity_id' = $3)`,
 			[]any{tenantID, addresses, identityID}},
+		// The pending SMS entries: the index of the pending entries (outbox_pending_idx)
+		// gives them. The worker delivers each entry in seconds, thus a tenant has few
+		// pending entries.
+		{`DELETE FROM outbox WHERE tenant_id = $1 AND kind = 'sms' AND delivered_at IS NULL AND failed_at IS NULL
+			AND (payload->>'to' = ANY($2) OR payload->>'identity_id' = $3)`, []any{tenantID, values, identityID}},
 		{`UPDATE audit_events SET ip_address = NULL WHERE tenant_id = $1 AND ip_address IS NOT NULL AND actor_type <> 'api_key'
 			AND (actor_id = $2 OR target_id = $2 OR details->>'identity_id' = $2)`, []any{tenantID, identityID}},
 	}

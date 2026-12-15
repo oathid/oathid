@@ -488,3 +488,50 @@ func TestWorkerStaleUpload(t *testing.T) {
 		t.Fatalf("second queue: %v", err)
 	}
 }
+
+// emailOrPhone is an identity schema with an email trait and a phone trait.
+const emailOrPhone = `{
+  "type": "object",
+  "properties": {
+    "email": {"type": "string", "format": "email", "x-oathid": {"identifier": "email", "verifiable": true}},
+    "mobile": {"type": "string", "x-oathid": {"identifier": "phone", "verifiable": true}}
+  },
+  "additionalProperties": false
+}`
+
+// TestWorkerPhoneIdentifiers imports lines with phone identifiers (issue #33). The
+// schema marks the trait mobile as a phone identifier. The import, the flow and the
+// Admin API use the same normalization: a number that the phone metadata does not
+// know fails with invalid_phone.
+func TestWorkerPhoneIdentifiers(t *testing.T) {
+	ctx := context.Background()
+	s, tid := setup(t, emailOrPhone)
+	lines := []string{
+		/* 1 */ `{"traits":{"mobile":"+44 20 7946 0000"},"identifiers":[{"type":"phone","value":"+44 (20) 7946-0000","verified":true}]}`,
+		/* 2 */ `{"traits":{"email":"ada@example.com","mobile":"+33612345678"},"identifiers":[{"type":"email","value":"ada@example.com","verified":true},{"type":"phone","value":"+33 6 12 34 56 78","verified":false}]}`,
+		/* 3: a phone number of the line that is not in the traits */ `{"traits":{"mobile":"+12015550123"},"identifiers":[{"type":"phone","value":"+16135550123","verified":true}]}`,
+		/* 4: a number that the phone metadata does not know */ `{"traits":{"mobile":"+447700900123"},"identifiers":[{"type":"phone","value":"+447700900123","verified":true}]}`,
+	}
+	j := run(t, s, tid, start(t, s, tid, strings.Join(lines, "\n")+"\n"))
+	if j.State != store.ImportCompleted || j.Passed != 2 || j.Failed != 2 {
+		t.Fatalf("job %+v", j)
+	}
+	want := []store.ImportError{
+		{Line: 3, Code: importer.CodeNotInTraits, Field: "/identifiers/0/value"},
+		{Line: 4, Code: importer.CodeInvalidPhone, Field: "/identifiers/0/value"},
+	}
+	if len(j.Errors) != len(want) {
+		t.Fatalf("errors %+v", j.Errors)
+	}
+	for i := range want {
+		if j.Errors[i] != want[i] {
+			t.Fatalf("error %d: %+v, want %+v", i, j.Errors[i], want[i])
+		}
+	}
+	for phone, verified := range map[string]bool{"+442079460000": true, "+33612345678": false} {
+		idf, err := s.Q().FindIdentifier(ctx, tid, "phone", phone)
+		if err != nil || idf.Verified != verified {
+			t.Fatalf("%s: %+v %v", phone, idf, err)
+		}
+	}
+}
