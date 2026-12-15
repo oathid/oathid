@@ -102,6 +102,21 @@ type feedback struct {
 	nodes map[string][]message
 }
 
+// keptFeedback is a feedback that the flow keeps for the reads of the flow
+// (flowData.LinkFeedback).
+type keptFeedback struct {
+	Step  []message            `json:"step,omitempty"`
+	Nodes map[string][]message `json:"nodes,omitempty"`
+}
+
+// keep returns the messages of fb for the flow data, or nil if fb has no message.
+func (fb *feedback) keep() *keptFeedback {
+	if len(fb.step) == 0 && len(fb.nodes) == 0 {
+		return nil
+	}
+	return &keptFeedback{Step: fb.step, Nodes: fb.nodes}
+}
+
 func (fb *feedback) node(name string, m message) {
 	if fb.nodes == nil {
 		fb.nodes = map[string][]message{}
@@ -175,6 +190,9 @@ func render(f *store.Flow, d *flowData, fb *feedback) flowResponse {
 		resp.Step.Messages = []message{}
 		for i := range resp.Step.Nodes {
 			resp.Step.Nodes[i].Messages = []message{}
+		}
+		if fb == nil && d.LinkFeedback != nil {
+			fb = &feedback{step: d.LinkFeedback.Step, nodes: d.LinkFeedback.Nodes}
 		}
 		if fb != nil {
 			resp.Step.Messages = append(resp.Step.Messages, fb.step...)

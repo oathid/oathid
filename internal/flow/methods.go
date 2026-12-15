@@ -159,8 +159,9 @@ func (o *op) enterChoice(stepName string, m *identityMethods) error {
 func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error) {
 	var offer []string
 	// The flow definition limits the passkeys and the email codes. The settings
-	// flow uses the email code only if the sign_in flow has it.
-	emailOK := o.d.has(methodEmailCode)
+	// flow uses the email code only if the sign_in flow has it. The method
+	// magic_link also sends email codes.
+	emailOK := o.d.has(methodEmailCode) || o.d.has(methodMagicLink)
 	if o.f.Type == typeSettings {
 		var err error
 		if emailOK, err = o.emailSignIn(); err != nil {
@@ -187,7 +188,7 @@ func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error)
 	// factor: a password or an SMS code with an email code is not sufficient. Else a
 	// person with the password (or the phone) and the email account does not need the
 	// second factor.
-	if m.email && emailOK && !o.d.Auth.did(methodEmailCode) &&
+	if m.email && emailOK && !o.d.Auth.didEmail() &&
 		!(m.mfa() && (o.d.Auth.did(methodPassword) || o.d.Auth.did(methodSMSCode))) {
 		offer = append(offer, methodEmailCode)
 	}
@@ -388,7 +389,8 @@ func (o *op) emailFactor() error {
 	if o.d.CodeSentAt != nil {
 		o.d.Resends++
 	}
-	o.d.NoCode = false
+	// The email of a choice step has the code only, without a sign-in link.
+	o.d.NoCode, o.d.LinkChosen = false, false
 	if err := o.issueCode(true); err != nil {
 		return err
 	}

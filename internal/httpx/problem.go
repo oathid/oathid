@@ -40,6 +40,17 @@ type Problem struct {
 	// MaxAge is set only for the code reauthentication_required: the maximum age of
 	// the last authentication of the session, in seconds.
 	MaxAge *int `json:"max_age,omitempty"`
+	// ClientID and ReturnTo are set only for the code flow_expired of POST /v1/links,
+	// if OathID knows the flow of the token. ReturnTo is then a string or null.
+	ClientID string          `json:"client_id,omitempty"`
+	ReturnTo json.RawMessage `json:"return_to,omitempty"`
+}
+
+// FlowRef is the client and the return URL of a flow: the members client_id and
+// return_to of a problem.
+type FlowRef struct {
+	ClientID string
+	ReturnTo *string
 }
 
 // Code is a stable error code. Each code has a doc page in docs/errors.
@@ -102,6 +113,9 @@ type Error struct {
 	// MaxAge is the member max_age of the problem reauthentication_required, in
 	// seconds. Zero leaves out the member.
 	MaxAge int
+	// Flow gives the members client_id and return_to of the problem flow_expired of
+	// POST /v1/links. Nil leaves out the members.
+	Flow *FlowRef
 }
 
 func (e *Error) Error() string {
@@ -129,7 +143,9 @@ func Invalid(fields ...FieldError) *Error {
 func WriteProblem(w http.ResponseWriter, r *http.Request, err error) {
 	var e *Error
 	if !errors.As(err, &e) {
-		slog.ErrorContext(r.Context(), "internal error", "err", err, "path", r.URL.Path, "trace_id", TraceID(r.Context()))
+		// The log has the route pattern, not the path: a path can contain a token,
+		// for example the path of a sign-in link.
+		slog.ErrorContext(r.Context(), "internal error", "err", err, "route", RoutePattern(r), "trace_id", TraceID(r.Context()))
 		e = &Error{Code: ErrInternal}
 	}
 	p := Problem{
@@ -144,6 +160,10 @@ func WriteProblem(w http.ResponseWriter, r *http.Request, err error) {
 	if e.MaxAge > 0 {
 		v := e.MaxAge
 		p.MaxAge = &v
+	}
+	if e.Flow != nil {
+		p.ClientID = e.Flow.ClientID
+		p.ReturnTo, _ = json.Marshal(e.Flow.ReturnTo)
 	}
 	if e.RetryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(e.RetryAfter))

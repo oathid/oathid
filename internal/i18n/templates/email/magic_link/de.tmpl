@@ -1,0 +1,10 @@
+{{/* The email of the method magic_link: a sign-in link and a one-time code. The data is i18n.LinkData. */}}
+{{/* Machine translation. A native speaker must review this text before release 1.0. */}}
+{{define "subject"}}Ihr OathID-Anmeldelink{{end}}
+{{define "text"}}Öffnen Sie diesen Link, um sich anzumelden:
+
+{{.Link}}
+
+Oder geben Sie diesen Code ein: {{.Code}}
+
+Der Link und der Code laufen in {{.Minutes}} {{if eq .Minutes 1}}Minute{{else}}Minuten{{end}} ab. Sie können den Link oder den Code einmal verwenden. Wenn Sie diese E-Mail nicht angefordert haben, ignorieren Sie sie.{{end}}

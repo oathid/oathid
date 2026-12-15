@@ -473,7 +473,7 @@ func buildPasswordGroup(creds []*store.Credential, s *step) {
 }
 
 // emailSignIn tells if the identity can sign in with an email code: the sign_in flow
-// has the email_code method and the identity has an email address.
+// has the email_code or the magic_link method and the identity has an email address.
 func (o *op) emailSignIn() (bool, error) {
 	def, err := o.q.GetFlowDefinition(o.ctx, o.t.ID, typeSignIn)
 	if err != nil {
@@ -481,7 +481,7 @@ func (o *op) emailSignIn() (bool, error) {
 	}
 	hasEmail := false
 	for _, m := range def.Definition.Methods {
-		if m == methodEmailCode {
+		if isEmail(m) {
 			hasEmail = true
 		}
 	}

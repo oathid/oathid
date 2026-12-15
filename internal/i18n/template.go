@@ -35,6 +35,9 @@ const (
 	// KindAccountExists is the email of the registration flow to a known address,
 	// in place of a code, with the sign-in form uniform (issue #41). It has no data.
 	KindAccountExists = "account_exists"
+	// KindMagicLink is the email of the method magic_link: a sign-in link and a
+	// one-time code. Its data is LinkData.
+	KindMagicLink = "magic_link"
 )
 
 // The names of the templates in a template file.
@@ -52,6 +55,16 @@ type CodeData struct {
 	// Code is the one-time code.
 	Code string
 	// Minutes is the lifetime of the code in minutes.
+	Minutes int
+}
+
+// LinkData is the data of a KindMagicLink message.
+type LinkData struct {
+	// Code is the one-time code.
+	Code string
+	// Link is the sign-in link. The link and the code are one credential.
+	Link string
+	// Minutes is the lifetime of the link and the code in minutes.
 	Minutes int
 }
 

@@ -288,6 +288,14 @@ func ContractSamples() ([]ContractSample, error) {
 		d.settings.creds = append([]*store.Credential{pw}, d.settings.creds...)
 		d.settings.password = true
 	}
+	withLinks := func(d *flowData) {
+		d.Def.Methods = []string{methodPasskey, methodEmailCode, methodMagicLink}
+		d.PasskeyGetOptions = opts.get
+	}
+	linkSent := func(d *flowData) {
+		withLinks(d)
+		d.PasskeyGetOptions, d.LinkChosen = nil, true
+	}
 	codeResult := map[string]any{"type": "authorization_code", "code": "Y29kZS1zYW1wbGUtMDAx", "state": "af0ifjsldkj"}
 	withSMS := func(d *flowData) {
 		d.Def.Methods = []string{methodPasskey, methodEmailCode, methodSMSCode}
@@ -457,6 +465,12 @@ func ContractSamples() ([]ContractSample, error) {
 			typ: typeSignIn, mode: modeNative, step: stepCode, data: smsCode},
 		{id: "registration.native.identifier.sms", desc: "The start response of a registration with SMS codes only: an input of the type tel with the hint, and the SMS button.",
 			typ: typeRegistration, mode: modeNative, step: stepIdentifier, start: true, data: smsOnly},
+
+		// magic links
+		{id: "sign_in.browser.identifier.magic_link", desc: "The identifier step of a tenant with sign-in links: the button magic_link after the email code. A native flow has the same button.",
+			typ: typeSignIn, mode: modeBrowser, step: stepIdentifier, start: true, data: withLinks},
+		{id: "sign_in.browser.code.magic_link", desc: "The code step after the button magic_link in browser mode: the email has a sign-in link and the code, and the text node uses info.link_sent. In native mode, the email has the code only, and the text node uses info.code_sent.",
+			typ: typeSignIn, mode: modeBrowser, step: stepCode, data: linkSent},
 	}
 	out := make([]ContractSample, 0, len(specs))
 	for _, s := range specs {

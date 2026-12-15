@@ -48,6 +48,22 @@ func MaskEmail(v string) string {
 	return v[:1] + "...@" + v[at+1:]
 }
 
+// MaskEmailPreview returns the email address of the preview of a sign-in link
+// (record 0032, item 68): the first two characters and the last character of the
+// local part, and the domain, for example "ad•••e@example.com". A local part of 4 or
+// fewer characters keeps the first character only, for example "a•••@example.com".
+func MaskEmailPreview(v string) string {
+	at := strings.LastIndex(v, "@")
+	if at <= 0 {
+		return "•••"
+	}
+	local := []rune(v[:at])
+	if len(local) <= 4 {
+		return string(local[:1]) + "•••@" + v[at+1:]
+	}
+	return string(local[:2]) + "•••" + string(local[len(local)-1:]) + "@" + v[at+1:]
+}
+
 type schemaExt struct {
 	Identifier string `json:"identifier"`
 	Verifiable bool   `json:"verifiable"`

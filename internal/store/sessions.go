@@ -163,11 +163,14 @@ func (q *Q) GetFlowForUpdate(ctx context.Context, tenantID, id string) (*Flow, e
 	return scanFlow(q.db.QueryRow(ctx, `SELECT `+flowCols+` FROM flows WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, tenantID, id))
 }
 
-// UpdateFlow writes the state of a flow if its version is the expected version.
+// UpdateFlow writes the state of a flow if its version is the expected version. It
+// also writes the browser binding: a sign-in link can move a flow to a different
+// browser.
 func (q *Q) UpdateFlow(ctx context.Context, f *Flow) error {
 	got, err := scanFlow(q.db.QueryRow(ctx, `UPDATE flows SET state = $3, step = $4, data = $5, result = $6,
+		csrf_token = $8, browser_hash = $9,
 		version = version + 1, updated_at = now() WHERE tenant_id = $1 AND id = $2 AND version = $7 RETURNING `+flowCols,
-		f.TenantID, f.ID, f.State, f.Step, []byte(f.Data), nullJSON(f.Result), f.Version))
+		f.TenantID, f.ID, f.State, f.Step, []byte(f.Data), nullJSON(f.Result), f.Version, f.CSRFToken, f.BrowserHash))
 	if err == ErrNotFound {
 		return ErrVersion
 	}

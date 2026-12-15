@@ -222,8 +222,8 @@ func (a *API) putFlowDefinition(w http.ResponseWriter, r *http.Request) {
 			e.add("/methods/"+itoa(i), "invalid_enum", "the value must be passkey, security_key, totp or recovery_code")
 		case ft == "recovery" && m != "email_code" && m != "recovery_code":
 			e.add("/methods/"+itoa(i), "invalid_enum", "the value must be email_code or recovery_code")
-		case ft != "settings" && ft != "recovery" && m != "passkey" && m != "email_code" && m != "password" && m != "sms_code":
-			e.add("/methods/"+itoa(i), "invalid_enum", "the value must be passkey, email_code, password or sms_code")
+		case ft != "settings" && ft != "recovery" && m != "passkey" && m != "email_code" && m != "password" && m != "sms_code" && m != "magic_link":
+			e.add("/methods/"+itoa(i), "invalid_enum", "the value must be passkey, email_code, password, sms_code or magic_link")
 		case ft == "verification" && m != "email_code" && m != "sms_code":
 			e.add("/methods/"+itoa(i), "not_permitted", "the verification flow permits only email_code and sms_code")
 		case seen[m]:
