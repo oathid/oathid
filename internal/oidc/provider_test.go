@@ -183,7 +183,9 @@ func (e *env) signIn(email, name string) (*store.Identity, *store.Session, strin
 	err := e.s.Tx(e.ctx, func(q *store.Q) error {
 		traits, _ := json.Marshal(map[string]string{"email": email, "name": name})
 		var err error
-		ident, err = identity.Create(e.ctx, q, e.ten.ID, identity.CreateParams{Traits: traits, Verified: true})
+		ident, err = identity.Create(e.ctx, q, e.ten.ID, identity.CreateParams{
+			Traits: traits, Verified: []identity.IdentifierRef{{Type: "email", Value: email}},
+		})
 		if err != nil {
 			return err
 		}

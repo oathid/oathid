@@ -38,11 +38,11 @@ func (q *Q) CreateIdentity(ctx context.Context, i *Identity) error {
 	return nil
 }
 
-// AddIdentifier inserts an identifier.
+// AddIdentifier inserts an identifier with its source. An empty source is unknown.
 func (q *Q) AddIdentifier(ctx context.Context, id *Identifier) error {
-	err := q.db.QueryRow(ctx, `INSERT INTO identifiers (tenant_id, type, value, identity_id, verified, verified_at)
-		VALUES ($1,$2,$3,$4,$5,$6) RETURNING created_at`, id.TenantID, id.Type, id.Value, id.IdentityID, id.Verified,
-		id.VerifiedAt).Scan(&id.CreatedAt)
+	err := q.db.QueryRow(ctx, `INSERT INTO identifiers (tenant_id, type, value, identity_id, verified, verified_at, source)
+		VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7, '')) RETURNING created_at`, id.TenantID, id.Type, id.Value, id.IdentityID,
+		id.Verified, id.VerifiedAt, id.Source).Scan(&id.CreatedAt)
 	return mapErr(err)
 }
 
@@ -81,6 +81,56 @@ func (q *Q) FindIdentifier(ctx context.Context, tenantID, typ, value string) (*I
 	return &id, nil
 }
 
+// ownedIdentifier returns the SQL condition of an identifier that is an address of
+// its identity: a verified identifier, or an unverified identifier that no hook and
+// no connection added (record 0032, item 12). An unverified identifier of unknown
+// source (a row from before migration 0009) counts, as before. alias is the table
+// alias with its dot, or an empty string.
+func ownedIdentifier(alias string) string {
+	return "(" + alias + "verified OR " + alias + "source IS NULL OR " + alias + "source NOT IN ('hook', 'connection'))"
+}
+
+// ListIdentityAddresses returns the values of the identifiers that are addresses of
+// the identity (ownedIdentifier). An unverified identifier from a hook or a
+// connection can be the address of a different person: the operations on the data
+// of an address (the erasure, the unlock) skip it.
+func (q *Q) ListIdentityAddresses(ctx context.Context, tenantID, identityID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, `SELECT value FROM identifiers WHERE tenant_id = $1 AND identity_id = $2 AND `+
+		ownedIdentifier("")+` ORDER BY value COLLATE "C"`, tenantID, identityID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// FindSignInIdentifier reads the identifier that a sign-in can use: a verified
+// identifier, or an unverified identifier that no hook and no connection added
+// (record 0032, item 12). An unverified identifier of unknown source (a row from
+// before migration 0009) can sign in, as before. Each other identifier gives
+// ErrNotFound, as an unknown address.
+func (q *Q) FindSignInIdentifier(ctx context.Context, tenantID, typ, value string) (*Identifier, error) {
+	var id Identifier
+	err := q.db.QueryRow(ctx, `SELECT tenant_id, type, value, identity_id, verified, verified_at, created_at,
+		COALESCE(source, '') FROM identifiers WHERE tenant_id = $1 AND type = $2 AND value = $3
+		AND `+ownedIdentifier("")+` ORDER BY verified DESC LIMIT 1`, tenantID, typ, value).
+		Scan(&id.TenantID, &id.Type, &id.Value, &id.IdentityID, &id.Verified, &id.VerifiedAt, &id.CreatedAt, &id.Source)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &id, nil
+}
+
+// DeleteUnprovedIdentifier removes the identifier of the identity if it is
+// unverified and a hook or a connection added it. It returns the source of the
+// removed identifier, or ErrNotFound if the identity has no such identifier.
+func (q *Q) DeleteUnprovedIdentifier(ctx context.Context, tenantID, identityID, typ, value string) (string, error) {
+	var source string
+	err := q.db.QueryRow(ctx, `DELETE FROM identifiers WHERE tenant_id = $1 AND identity_id = $2 AND type = $3
+		AND value = $4 AND NOT verified AND source IN ('hook', 'connection') RETURNING source`,
+		tenantID, identityID, typ, value).Scan(&source)
+	return source, mapErr(err)
+}
+
 // ListIdentifiers lists the identifiers of an identity.
 func (q *Q) ListIdentifiers(ctx context.Context, tenantID, identityID string) ([]Identifier, error) {
 	rows, err := q.db.Query(ctx, `SELECT tenant_id, type, value, identity_id, verified, verified_at, created_at
@@ -100,31 +150,48 @@ func (q *Q) ListIdentifiers(ctx context.Context, tenantID, identityID string) ([
 	return out, rows.Err()
 }
 
-// SetIdentifierVerified marks an identifier as verified.
-func (q *Q) SetIdentifierVerified(ctx context.Context, tenantID, typ, value string, at time.Time) error {
-	return one(q.db.Exec(ctx, `UPDATE identifiers SET verified = true, verified_at = COALESCE(verified_at, $4)
-		WHERE tenant_id = $1 AND type = $2 AND value = $3`, tenantID, typ, value, at))
+// SetIdentifierVerified marks an identifier of the identity as verified. It gives
+// ErrNotFound if the identity does not have the identifier.
+func (q *Q) SetIdentifierVerified(ctx context.Context, tenantID, identityID, typ, value string, at time.Time) error {
+	return one(q.db.Exec(ctx, `UPDATE identifiers SET verified = true, verified_at = COALESCE(verified_at, $5)
+		WHERE tenant_id = $1 AND type = $2 AND value = $3 AND identity_id = $4`, tenantID, typ, value, identityID, at))
 }
 
-// ReplaceIdentifiers removes the identifiers of an identity and inserts the new
-// identifiers. A verified identifier that stays keeps its verified state.
+// ReplaceIdentifiers sets the identifiers of an identity to ids. It removes each
+// identifier that is not in ids, and inserts each identifier of ids that the
+// identity does not have. An identifier that stays keeps its row: its verified
+// state and its source do not change. A taken identifier gives ErrDuplicate.
 func (q *Q) ReplaceIdentifiers(ctx context.Context, tenantID, identityID string, ids []Identifier) error {
 	current, err := q.ListIdentifiers(ctx, tenantID, identityID)
 	if err != nil {
 		return err
 	}
-	keep := map[string]Identifier{}
-	for _, c := range current {
-		keep[c.Type+"\x00"+c.Value] = c
+	keys := map[string]bool{}
+	for _, id := range ids {
+		k := id.Type + "\x00" + id.Value
+		if keys[k] {
+			// Two traits have the same identifier.
+			return ErrDuplicate
+		}
+		keys[k] = true
 	}
-	if _, err := q.db.Exec(ctx, `DELETE FROM identifiers WHERE tenant_id = $1 AND identity_id = $2`, tenantID, identityID); err != nil {
-		return err
+	stays := map[string]bool{}
+	for _, c := range current {
+		k := c.Type + "\x00" + c.Value
+		if keys[k] {
+			stays[k] = true
+			continue
+		}
+		if _, err := q.db.Exec(ctx, `DELETE FROM identifiers WHERE tenant_id = $1 AND identity_id = $2 AND type = $3
+			AND value = $4`, tenantID, identityID, c.Type, c.Value); err != nil {
+			return err
+		}
 	}
 	for _, id := range ids {
-		id.TenantID, id.IdentityID = tenantID, identityID
-		if c, ok := keep[id.Type+"\x00"+id.Value]; ok && c.Verified {
-			id.Verified, id.VerifiedAt = true, c.VerifiedAt
+		if stays[id.Type+"\x00"+id.Value] {
+			continue
 		}
+		id.TenantID, id.IdentityID = tenantID, identityID
 		if err := q.AddIdentifier(ctx, &id); err != nil {
 			return err
 		}

@@ -241,7 +241,7 @@ func (o *op) saveProfile(values map[string]json.RawMessage) error {
 			return err
 		}
 		ident.Traits = raw
-		err = identity.Update(o.identityCtx(), o.q, ident, ident.Version)
+		err = identity.Update(o.identityCtx(), o.q, ident, ident.Version, store.IdentifierSourcePerson)
 		var he *httpx.Error
 		if errors.As(err, &he) && he.Code == httpx.ErrValidationFailed {
 			for _, fe := range he.Fields {
@@ -512,7 +512,12 @@ func (o *op) changeEmail(email string) error {
 	}
 	// The person controls the address, thus the message tells no more than
 	// necessary.
-	if _, err := o.q.FindIdentifier(o.ctx, o.t.ID, "email", email); err == nil {
+	if idf, err := o.q.FindIdentifier(o.ctx, o.t.ID, "email", email); err == nil && idf.IdentityID == ident.ID {
+		return o.settingsError("email", msgEmailTaken)
+	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if _, err := o.q.FindSignInIdentifier(o.ctx, o.t.ID, "email", email); err == nil {
 		return o.settingsError("email", msgEmailTaken)
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return err
@@ -529,15 +534,28 @@ func (o *op) changeEmail(email string) error {
 		return err
 	}
 	ident.Traits = raw
-	err = identity.Update(o.identityCtx(), o.q, ident, ident.Version)
+	// The person proved the address with the code. An unverified identifier of the
+	// address that a hook or a connection added to a different identity goes away
+	// (record 0032, item 12). The savepoint keeps that identifier if the update
+	// fails.
+	err = o.q.Savepoint(o.ctx, func(q *store.Q) error {
+		if _, err := identity.RemoveUnproved(o.identityCtx(), q, o.t.ID, "email", email, o.f.ID); err != nil {
+			return err
+		}
+		return identity.Update(o.identityCtx(), q, ident, ident.Version, store.IdentifierSourcePerson)
+	})
 	var he *httpx.Error
 	if errors.As(err, &he) && he.Code == httpx.ErrValidationFailed {
 		return o.settingsError("email", msgTraitsInvalid)
 	}
+	if errors.As(err, &he) && he.Code == httpx.ErrIdentifierTaken {
+		// A different flow took the address after the checks.
+		return o.settingsError("email", msgEmailTaken)
+	}
 	if err != nil {
 		return err
 	}
-	if err := o.q.SetIdentifierVerified(o.ctx, o.t.ID, "email", email, o.now); err != nil {
+	if err := o.q.SetIdentifierVerified(o.ctx, o.t.ID, ident.ID, "email", email, o.now); err != nil {
 		return err
 	}
 	o.d.Identifier = email

@@ -651,6 +651,64 @@ func TestIdentities(t *testing.T) {
 	h.expect(h.do("POST", base+"/"+iid+"/unlock", h.owner, nil), 404, "not_found")
 }
 
+// TestIdentityCreateVerified makes sure that "verified": true marks each identifier
+// from the traits as verified, and that "verified": false marks none.
+func TestIdentityCreateVerified(t *testing.T) {
+	h := newHarness(t)
+	tid := h.tenant("verified")
+	schema := map[string]any{"type": "object", "required": []string{"email"}, "properties": map[string]any{
+		"email":        map[string]any{"type": "string", "x-oathid": map[string]any{"identifier": "email"}},
+		"backup_email": map[string]any{"type": "string", "x-oathid": map[string]any{"identifier": "email"}},
+	}}
+	h.expect(h.do("POST", "/tenants/"+tid+"/schemas", h.owner, map[string]any{"id": "sch_two", "name": "Two", "schema": schema}), 201, "")
+	base := "/tenants/" + tid + "/identities"
+	for _, c := range []struct {
+		body map[string]any
+		want map[string]bool
+	}{
+		{map[string]any{"schema_id": "sch_two", "verified": true, "traits": map[string]any{"email": "Ada@Example.com", "backup_email": "bob@example.com"}},
+			map[string]bool{"ada@example.com": true, "bob@example.com": true}},
+		{map[string]any{"schema_id": "sch_two", "verified": false, "traits": map[string]any{"email": "cy@example.com", "backup_email": "dan@example.com"}},
+			map[string]bool{"cy@example.com": false, "dan@example.com": false}},
+		{map[string]any{"schema_id": "sch_two", "traits": map[string]any{"email": "eve@example.com"}},
+			map[string]bool{"eve@example.com": false}},
+		{map[string]any{"verified": true, "traits": map[string]any{"email": "fay@example.com"}},
+			map[string]bool{"fay@example.com": true}},
+	} {
+		r := h.do("POST", base, h.owner, c.body)
+		h.expect(r, 201, "")
+		var ident struct {
+			Identifiers []struct {
+				Value      string  `json:"value"`
+				Verified   bool    `json:"verified"`
+				VerifiedAt *string `json:"verified_at"`
+			} `json:"identifiers"`
+		}
+		r.decode(t, &ident)
+		if len(ident.Identifiers) != len(c.want) {
+			t.Fatalf("identifiers %s", r.body)
+		}
+		for _, idf := range ident.Identifiers {
+			if want, ok := c.want[idf.Value]; !ok || idf.Verified != want || (idf.VerifiedAt != nil) != want {
+				t.Fatalf("identifier %s: %s", idf.Value, r.body)
+			}
+		}
+	}
+
+	// Each identifier from the Admin API has the source admin.
+	var other int
+	if err := h.s.Pool().QueryRow(context.Background(), `SELECT count(*) FROM identifiers WHERE tenant_id = $1
+		AND source IS DISTINCT FROM 'admin'`, tid).Scan(&other); err != nil || other != 0 {
+		t.Fatalf("identifiers without the source admin: %d %v", other, err)
+	}
+
+	// With "verified": true, the errors of the traits stay the same.
+	h.expect(h.do("POST", base, h.owner, map[string]any{"verified": true, "schema_id": "sch_none", "traits": map[string]any{"email": "gus@example.com"}}),
+		400, "validation_failed")
+	h.expect(h.do("POST", base, h.owner, map[string]any{"verified": true, "traits": map[string]any{"name": "No email"}}), 400, "validation_failed")
+	h.expect(h.do("POST", base, h.owner, map[string]any{"verified": true, "traits": map[string]any{"email": "fay@example.com"}}), 409, "identifier_taken")
+}
+
 func TestIdempotency(t *testing.T) {
 	h := newHarness(t)
 	tid := h.tenant("idem")

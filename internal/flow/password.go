@@ -139,9 +139,10 @@ func (o *op) passwordSignIn() (bool, error) {
 }
 
 // lookupIdentity returns the identity of an email address, or nil. An unknown
-// address does the same reads as a known address.
+// address does the same reads as a known address. An unverified identifier from a
+// hook or a connection gives no sign-in: the address is unknown.
 func (o *op) lookupIdentity(email string) (*store.Identity, error) {
-	idf, err := o.q.FindIdentifier(o.ctx, o.t.ID, "email", email)
+	idf, err := o.q.FindSignInIdentifier(o.ctx, o.t.ID, "email", email)
 	known := ""
 	switch {
 	case err == nil:

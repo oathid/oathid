@@ -103,7 +103,9 @@ func (o *op) identifier(raw, name string) error {
 		o.fb.node("name", msgNameInvalid)
 		return nil
 	}
-	idf, err := o.q.FindIdentifier(o.ctx, o.t.ID, "email", email)
+	// An unverified identifier from a hook or a connection gives no sign-in: the
+	// address is unknown.
+	idf, err := o.q.FindSignInIdentifier(o.ctx, o.t.ID, "email", email)
 	known := ""
 	switch {
 	case err == nil:
@@ -244,8 +246,13 @@ func (o *op) passkeyLogin(raw json.RawMessage) error {
 	return o.factorDone()
 }
 
-// emailOf returns the email identifier of the identity, or an empty string.
+// emailOf returns the email identifier of the identity, or an empty string. A
+// verified identifier comes first: an unverified identifier can be an address that a
+// hook added and that the identity never proved.
 func emailOf(i *store.Identity) string {
+	if v := verifiedEmailOf(i); v != "" {
+		return v
+	}
 	for _, idf := range i.Identifiers {
 		if idf.Type == "email" {
 			return idf.Value

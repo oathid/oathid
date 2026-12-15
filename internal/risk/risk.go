@@ -666,13 +666,11 @@ func (e *Engine) Unlock(ctx context.Context, q *store.Q, tenantID, identityID st
 	if err := q.UnlockIdentity(ctx, tenantID, identityID); err != nil {
 		return err
 	}
-	idents, err := q.ListIdentifiers(ctx, tenantID, identityID)
+	// An unverified identifier from a hook or a connection can be the address of a
+	// different person: its counters stay (record 0032, item 12).
+	keys, err := q.ListIdentityAddresses(ctx, tenantID, identityID)
 	if err != nil {
 		return err
-	}
-	keys := make([]string, 0, len(idents))
-	for _, id := range idents {
-		keys = append(keys, id.Value)
 	}
 	devices, err := q.ListDeviceIDs(ctx, tenantID, identityID)
 	if err != nil {

@@ -130,9 +130,18 @@ func (a *API) createIdentity(w http.ResponseWriter, r *http.Request) {
 	tid := tenantFrom(ctx).ID
 	var ident *store.Identity
 	err = a.d.Store.Tx(ctx, func(q *store.Q) error {
+		// With "verified": true, the operator declares each identifier from the traits
+		// as verified.
+		var verified []identity.IdentifierRef
 		var err error
+		if body.Verified {
+			if verified, err = identity.TraitIdentifiers(ctx, q, tid, body.SchemaID, body.Traits); err != nil {
+				return err
+			}
+		}
 		ident, err = identity.Create(ctx, q, tid, identity.CreateParams{
-			SchemaID: body.SchemaID, State: body.State, Traits: body.Traits, Verified: body.Verified,
+			SchemaID: body.SchemaID, State: body.State, Traits: body.Traits, Verified: verified,
+			Source: store.IdentifierSourceAdmin,
 		})
 		return err
 	})
@@ -201,7 +210,7 @@ func (a *API) updateIdentity(w http.ResponseWriter, r *http.Request) {
 		if hasTraits {
 			cur.Traits = traits
 		}
-		if err := identity.Update(ctx, q, cur, cur.Version); err != nil {
+		if err := identity.Update(ctx, q, cur, cur.Version, store.IdentifierSourceAdmin); err != nil {
 			return err
 		}
 		if before != "disabled" && cur.State == "disabled" {

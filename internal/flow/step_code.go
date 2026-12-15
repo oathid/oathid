@@ -248,7 +248,15 @@ func (o *op) code(v string) error {
 		if err != nil {
 			return err
 		}
-		if err := o.q.SetIdentifierVerified(o.ctx, o.t.ID, "email", o.d.Identifier, o.now); err != nil && !errors.Is(err, store.ErrNotFound) {
+		err = o.q.SetIdentifierVerified(o.ctx, o.t.ID, ident.ID, "email", o.d.Identifier, o.now)
+		if errors.Is(err, store.ErrNotFound) {
+			// The address left the identity after the code went to it: the code is
+			// not a proof for that identity.
+			o.status = http.StatusBadRequest
+			o.fb.node("code", msgCodeInvalid)
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		o.consumeCode()
