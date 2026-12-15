@@ -4,6 +4,7 @@
 !go.mod
 !go.sum
 !cmd/
+!oathidcmd/
 !internal/
 !module/
 !ext/

@@ -34,6 +34,7 @@ sample app with one command, and signs in with an email code and with a passkey.
 
 To monitor the server, see the [observability guide](docs/how-to/observability.md).
 To set the rate limits, see the [rate limit guide](docs/how-to/rate-limits.md).
+To add modules, [make a custom binary](docs/how-to/custom-binary.md).
 
 ## Verify a release
 

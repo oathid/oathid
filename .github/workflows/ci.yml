@@ -215,7 +215,10 @@ jobs:
       - name: oathid version and the OCI labels show the build arguments
         run: |
           status=0
-          got=$(docker run --rm oathid:ci version)
+          # The first line of "oathid version" has the version. The next lines
+          # list the modules of the binary.
+          out=$(docker run --rm oathid:ci version) || { echo "::error::oathid version failed"; status=1; }
+          got=$(printf '%s\n' "$out" | head -n 1)
           want="oathid $IMAGE_VERSION (commit $IMAGE_COMMIT, built $IMAGE_DATE)"
           if [ "$got" != "$want" ]; then
             echo "::error::oathid version: got \"$got\", want \"$want\""
@@ -234,7 +237,8 @@ jobs:
         run: |
           docker build -f deploy/oathid.Dockerfile -t oathid:ci-default .
           status=0
-          got=$(docker run --rm oathid:ci-default version)
+          out=$(docker run --rm oathid:ci-default version) || { echo "::error::oathid version failed"; status=1; }
+          got=$(printf '%s\n' "$out" | head -n 1)
           want="oathid dev (commit none, built unknown)"
           if [ "$got" != "$want" ]; then
             echo "::error::oathid version: got \"$got\", want \"$want\""
@@ -289,7 +293,7 @@ jobs:
           # if it changes the server or the files of this job.
           run=true
           if [ "$EVENT" = pull_request ]; then
-            pattern='^(internal/|cmd/|module/|ext/|migrations/|go\.mod$|go\.sum$|deploy/oathid\.Dockerfile|scripts/conformance/|\.github/workflows/ci\.yml$)'
+            pattern='^(internal/|cmd/|oathidcmd/|module/|ext/|migrations/|go\.mod$|go\.sum$|deploy/oathid\.Dockerfile|scripts/conformance/|\.github/workflows/ci\.yml$)'
             if ! git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -Eq "$pattern"; then
               run=false
               echo "The pull request does not change the server or the conformance job. The suite does not run."
