@@ -9,6 +9,19 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-15
+
+### Added
+
+- OathID refuses a new password that is in a list of breached passwords. OathID ships
+  no list: the command `oathid intel build` makes a signed bundle from the SHA-1 file
+  of Pwned Passwords, and `oathid intel keygen` makes the signing keys. The server
+  loads the bundles of `OATHID_INTEL_DIR` and examines their signatures with the keys
+  of `OATHID_INTEL_PUBLIC_KEYS`. An air-gapped site carries the bundle file.
+- The read of one tenant in the Admin API gives the member `warnings`. The code
+  `breached_passwords_missing` tells that a flow of the tenant has passwords and no
+  list of breached passwords is loaded.
+
 ## [0.19.0] - 2026-12-15
 
 ### Security
@@ -775,7 +788,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/oathid/oathid/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/oathid/oathid/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/oathid/oathid/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/oathid/oathid/compare/v0.17.0...v0.17.1
