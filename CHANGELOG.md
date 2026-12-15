@@ -9,6 +9,40 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-15
+
+### Added
+
+- `oathid build` makes a custom binary with more modules, as `xcaddy` does for Caddy.
+  Give each module with `--with <package>@<version>`, or with `--with <package>=<folder>`
+  for a module in a local folder. `--oathid` sets the OathID release, and `--output` sets the file.
+  The Go toolchain must be on the computer. The command can operate without access to
+  the internet, with `GOPROXY=off` and a local Go module cache. If a module must have a
+  core API version that the OathID release does not have, the build stops. The message
+  gives the module and the core API versions. The enterprise binary uses the same
+  command. Read `docs/how-to/custom-binary.md`.
+- `oathid version` also lists the modules of the binary, with their interfaces and
+  their core API versions, and shows the warnings of the modules. The first line of the
+  output does not change. A binary from
+  `go install github.com/oathid/oathid/cmd/oathid@<version>` shows its release, not
+  `dev`.
+- The new public package `github.com/oathid/oathid/oathidcmd` has the command line of
+  the server. A custom binary imports it.
+- The Admin API imports identities with their password hashes from an NDJSON file
+  (`/admin/v1/tenants/{tenant_id}/identity-imports`). A worker runs the job. The job
+  gives the number of lines with each result (`passed`, `failed` and `skipped`), and the
+  line number of each error. A second run of the same file makes no duplicate identities.
+- The password sign-in accepts imported Argon2id, PBKDF2-SHA256, scrypt and bcrypt
+  (`$2a$`, `$2b$`, `$2y$`) hashes. After a correct password, OathID replaces the
+  imported hash with an Argon2id hash.
+- The tenant value `sign_in_form` selects the sign-in form: `combined` (the default) or
+  `uniform`. With `uniform`, the responses for a known and an unknown identifier have
+  the same status, body and time. The `sign_in` flow does not register: an unknown
+  identifier gets the same `code` or `password` step, and OathID refuses each code and
+  each password. The `registration` flow sends the new email `account_exists` to a
+  known address in place of a code, and shows the same `code` step. The rate limits
+  and the risk engine apply as with `combined`.
+
 ## [0.16.1] - 2026-12-14
 
 ### Fixed
@@ -657,7 +691,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/oathid/oathid/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/oathid/oathid/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/oathid/oathid/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/oathid/oathid/compare/v0.14.0...v0.15.0
