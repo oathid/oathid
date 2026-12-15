@@ -46,7 +46,7 @@ var responseSchemas = map[string]string{
 		"properties": {
 			"action": {"type": "string", "enum": ["migrate", "reject", "not_found"]},
 			"identity": {
-				"type": "object",
+				"type": ["object", "null"],
 				"required": ["traits", "identifiers"],
 				"properties": {
 					"traits": {"type": "object", "additionalProperties": true},

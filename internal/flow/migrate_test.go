@@ -622,13 +622,12 @@ func (h *harness) identifierState(typ, value string) map[string]string {
 	return out
 }
 
-// The identity of a migrate result is an account of the earlier store: each of its
-// identifiers gets the source import (record 0032, item 12). The identifier of the
-// request gets the verified state only if the result gives it that state. A different
-// identifier of the result stays unverified: a hook gives no proof for it. An
-// unverified identifier of the source import gives a sign-in. Thus the person can then
-// sign in with each identifier and the password, without a hook call. With the source
-// hook, the second identifier gives no sign-in, and the test gives a failure.
+// The identity of a migrate result is an account of the earlier store (record 0032,
+// item 12). The identifier of the request gets the source import, and it gets the
+// verified state only if the result gives it that state. It then gives a sign-in. Each
+// other identifier of the traits gets the source hook and stays unverified, also if
+// the result marks it as verified: it gives no sign-in. With the source import for
+// each identifier, the test gives a failure.
 func TestMigrateCredentialVerifiedState(t *testing.T) {
 	h := newHarness(t)
 	h.enablePasswords(false)
@@ -646,70 +645,193 @@ func TestMigrateCredentialVerifiedState(t *testing.T) {
 		}
 	}
 	want := map[string]map[string]string{
-		"one@example.com": {"one@example.com": "unverified import", "backup-one@example.com": "unverified import"},
-		"two@example.com": {"two@example.com": "verified import", "backup-two@example.com": "unverified import"},
+		"one@example.com": {"one@example.com": "unverified import", "backup-one@example.com": "unverified hook"},
+		"two@example.com": {"two@example.com": "verified import", "backup-two@example.com": "unverified hook"},
 	}
 	for email, w := range want {
 		if got := h.identifierState("email", email); !maps.Equal(got, w) {
 			t.Fatalf("%s: %v, want %v", email, got, w)
 		}
 	}
-	// The unverified identifiers of the identities sign in with the password.
-	for _, email := range []string{"one@example.com", "backup-one@example.com", "backup-two@example.com"} {
-		if _, res := signInPassword(t, h.browser(), email, legacyPassword); res.body["state"] != "completed" {
+	// The unverified identifier of the request signs in with the password, without a
+	// hook call.
+	if _, res := signInPassword(t, h.browser(), "one@example.com", legacyPassword); res.body["state"] != "completed" || lh.calls.Load() != 2 {
+		t.Fatalf("one: %d calls: %s", lh.calls.Load(), res.raw)
+	}
+	// The other identifiers give no sign-in: they are unknown, and the earlier store
+	// does not have them.
+	for _, email := range []string{"backup-one@example.com", "backup-two@example.com"} {
+		b := h.browser()
+		_, res := signInPassword(t, b, email, legacyPassword)
+		expectStatus(t, res, http.StatusBadRequest, "")
+		if keys := stepMessageKeys(t, res); !slices.Equal(keys, []string{"error.password_invalid"}) {
 			t.Fatalf("%s: %s", email, res.raw)
 		}
+		if res := b.do("GET", "/v1/session", nil, nil); res.status == http.StatusOK {
+			t.Fatalf("%s gave a session: %s", email, res.raw)
+		}
 	}
-	if n := lh.calls.Load(); n != 2 || h.identityCount() != 2 {
-		t.Fatalf("%d calls, %d identities", n, h.identityCount())
+	if n := h.identityCount(); n != 2 {
+		t.Fatalf("%d identities", n)
 	}
 }
 
-// An unverified identifier that a different hook added to a different identity gives
-// no sign-in (record 0032, item 12). Thus it is not in the store for the
-// migrate_credential hook, and the hook gets the call. The other identity keeps the
-// address: a migrate result cannot take it, because the result is no proof of the
-// address. OathID makes no identity, and the failure policy applies. With fail_open
-// and the form combined, the registration then continues with a code, and the code
-// takes the address. With a lookup of each identifier (FindIdentifier), the hook gets
-// no call, and the test gives a failure.
-func TestMigrateCredentialHookIdentifierIsUnknown(t *testing.T) {
-	for _, policy := range []string{"fail_closed", "fail_open"} {
-		t.Run(policy, func(t *testing.T) {
+// legacyWithAddress is a tenant with the hook and an earlier store with one account,
+// legacy@example.com. The traits of the result add a second address,
+// other.person@example.com, and the result marks it as verified. The sign_in flow
+// has registration.
+func legacyWithAddress(t *testing.T) (*harness, *legacyHook) {
+	t.Helper()
+	h := newHarness(t)
+	h.enablePasswords(true)
+	h.twoEmailSchema()
+	lh := h.useMigrateHook("fail_closed", map[string]string{"legacy@example.com": legacyPassword})
+	lh.identity = func(email string) string {
+		return `{"traits":{"email":"` + email + `","backup_email":"other.person@example.com"},"identifiers":[` +
+			`{"type":"email","value":"` + email + `","verified":true},{"type":"email","value":"other.person@example.com","verified":true}]}`
+	}
+	return h, lh
+}
+
+// The traits of a migrate result can contain an address that the earlier store did
+// not prove. That address gets the source hook and stays unverified (record 0032,
+// item 12). An email-code sign-in to the address does not reach the migrated identity:
+// it registers a new identity, and the code moves the address to it. The migrated
+// identity loses the address and its trait. With the source import for the address,
+// the code sign-in reaches the migrated identity, and the test gives a failure.
+func TestMigrateCredentialOtherAddressUnproved(t *testing.T) {
+	h, _ := legacyWithAddress(t)
+	b := h.browser()
+	if _, res := signInPassword(t, b, "legacy@example.com", legacyPassword); res.body["state"] != "completed" {
+		t.Fatalf("sign-in: %s", res.raw)
+	}
+	migrated := identityIDOf(t, b)
+	if got := h.identifierState("email", "legacy@example.com"); got["other.person@example.com"] != "unverified hook" {
+		t.Fatalf("identifiers %v", got)
+	}
+
+	owner := h.browser()
+	signInEmail(t, h, owner, "other.person@example.com")
+	if h.newestEmail().To != "other.person@example.com" {
+		t.Fatalf("the code went to %s", h.newestEmail().To)
+	}
+	id := identityIDOf(t, owner)
+	if id == migrated {
+		t.Fatal("the code sign-in reached the migrated identity")
+	}
+	idf, err := h.s.Q().FindIdentifier(context.Background(), h.ten.ID, "email", "other.person@example.com")
+	if err != nil || idf.IdentityID != id || !idf.Verified {
+		t.Fatalf("identifier %+v %v", idf, err)
+	}
+	if got := h.identifierState("email", "legacy@example.com"); !maps.Equal(got, map[string]string{"legacy@example.com": "verified import"}) {
+		t.Fatalf("the migrated identity: %v", got)
+	}
+	if _, ok := h.traitsOf(migrated)["backup_email"]; ok {
+		t.Fatalf("the migrated identity keeps the trait: %v", h.traitsOf(migrated))
+	}
+}
+
+// A different identity can have the identifier of the request as an unverified
+// identifier from a hook: the address is unknown for a sign-in, thus the hook gets the
+// call (record 0032, item 12).
+//
+//   - The result marks the identifier as verified: OathID removes it from the other
+//     identity, with its trait and the audit event identifier.removed, and makes the
+//     identity, in one savepoint.
+//   - The result does not mark it as verified: OathID uses the result as not_found,
+//     not as a failure of the hook. The form combined then continues as a
+//     registration, and the code moves the address.
+func TestMigrateCredentialRequestIdentifierOfOtherIdentity(t *testing.T) {
+	for _, verified := range []bool{true, false} {
+		t.Run("verified="+strconv.FormatBool(verified), func(t *testing.T) {
 			hi := newHookIdentifiers(t)
 			h := hi.h
 			attacker := hi.attack(t, h.browser())
 			h.enablePasswords(true)
-			lh := h.useMigrateHook(policy, map[string]string{"victim@example.com": legacyPassword})
+			lh := h.useMigrateHook("fail_closed", map[string]string{"victim@example.com": legacyPassword})
+			lh.identity = func(email string) string {
+				return `{"traits":{"email":"` + email + `"},"identifiers":[{"type":"email","value":"` + email + `","verified":` +
+					strconv.FormatBool(verified) + `}]}`
+			}
 			b := h.browser()
 			flowID, res := signInPassword(t, b, "victim@example.com", legacyPassword)
 			if n := lh.calls.Load(); n != 1 {
 				t.Fatalf("the hook got %d calls, want 1", n)
 			}
-			if got := h.identifierState("email", "victim@example.com"); got["victim@example.com"] != "unverified hook" {
-				t.Fatalf("the identifier of the attacker: %v", got)
-			}
-			if idf, err := h.s.Q().FindIdentifier(context.Background(), h.ten.ID, "email", "victim@example.com"); err != nil || idf.IdentityID != attacker {
-				t.Fatalf("identifier %+v %v", idf, err)
-			}
-			if policy == "fail_closed" {
-				expectStatus(t, res, http.StatusBadRequest, "")
-				if keys := stepMessageKeys(t, res); !slices.Equal(keys, []string{"error.sign_in_unavailable"}) || h.identityCount() != 1 {
-					t.Fatalf("messages %v, %d identities", keys, h.identityCount())
+			if !verified {
+				expectStatus(t, res, http.StatusOK, "")
+				if name, _ := stepOf(t, res); name != stepCode || h.newestEmail().To != "victim@example.com" {
+					t.Fatalf("step %s: %s", name, res.raw)
 				}
-				return
+				if got := h.identifierState("email", "victim@example.com"); got["victim@example.com"] != "unverified hook" {
+					t.Fatalf("before the code: %v", got)
+				}
+				expectStatus(t, b.submit(flowID, "code", map[string]any{"code": h.lastCode()}), http.StatusOK, "")
+				res = b.submit(flowID, "password_create", map[string]any{"password": "a new password of the victim"})
+				expectStatus(t, res, http.StatusOK, "")
+			} else if res.body["state"] != "completed" {
+				t.Fatalf("sign-in: %s", res.raw)
 			}
-			expectStatus(t, res, http.StatusOK, "")
-			if name, _ := stepOf(t, res); name != stepCode {
-				t.Fatalf("step %s: %s", name, res.raw)
+			victim := identityIDOf(t, b)
+			want := "verified person"
+			if verified {
+				want = "verified import"
 			}
-			expectStatus(t, b.submit(flowID, "code", map[string]any{"code": h.lastCode()}), http.StatusOK, "")
-			res = b.submit(flowID, "password_create", map[string]any{"password": "a new password of the victim"})
-			expectStatus(t, res, http.StatusOK, "")
-			if got := h.identifierState("email", "victim@example.com"); got["victim@example.com"] != "verified person" {
+			if got := h.identifierState("email", "victim@example.com"); victim == attacker || !maps.Equal(got, map[string]string{"victim@example.com": want}) {
 				t.Fatalf("the identifier of the victim: %v", got)
 			}
+			if _, ok := h.traitsOf(attacker)["backup_email"]; ok {
+				t.Fatalf("the other identity keeps the trait: %v", h.traitsOf(attacker))
+			}
+			evs := h.auditEvents("identifier.removed", attacker)
+			if len(evs) != 1 || !strings.Contains(string(evs[0].Details), flowID) {
+				t.Fatalf("audit events %+v", evs)
+			}
 		})
+	}
+}
+
+// A migrated identity gets the after_registration hook, as a registration does. The
+// hook gets the identity ID, the traits and the context of the flow.
+func TestMigrateCredentialAfterRegistration(t *testing.T) {
+	h := newHarness(t)
+	h.enablePasswords(false)
+	lh := h.useMigrateHook("fail_closed", map[string]string{"legacy@example.com": legacyPassword})
+	got := make(chan map[string]any, 4)
+	after := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		got <- body
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(after.Close)
+	h.ten.Settings.Hooks.AfterRegistration = &store.HookConfig{URL: after.URL, TimeoutMS: 2000, Secret: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"}
+	b := h.browser()
+	flowID, res := signInPassword(t, b, "legacy@example.com", legacyPassword)
+	if res.body["state"] != "completed" || lh.calls.Load() != 1 {
+		t.Fatalf("sign-in: %s", res.raw)
+	}
+	var body map[string]any
+	select {
+	case body = <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the after_registration hook got no call")
+	}
+	ident, _ := body["identity"].(map[string]any)
+	traits, _ := ident["traits"].(map[string]any)
+	hctx, _ := body["context"].(map[string]any)
+	if body["hook"] != "after_registration" || ident["id"] != identityIDOf(t, b) || traits["email"] != "legacy@example.com" ||
+		hctx["flow_id"] != flowID || hctx["flow_type"] != "sign_in" {
+		t.Fatalf("request body %v", body)
+	}
+	// The next sign-in is not a registration: no call.
+	if _, res := signInPassword(t, h.browser(), "legacy@example.com", legacyPassword); res.body["state"] != "completed" {
+		t.Fatalf("second sign-in: %s", res.raw)
+	}
+	select {
+	case body = <-got:
+		t.Fatalf("a second call: %v", body)
+	case <-time.After(300 * time.Millisecond):
 	}
 }
 

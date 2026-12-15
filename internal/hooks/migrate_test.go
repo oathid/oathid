@@ -121,6 +121,14 @@ func TestMigrateCredentialRequestAndResult(t *testing.T) {
 	if res, err := c.MigrateCredential(context.Background(), tn, migrateRequest()); err != nil || res.Action != NotFoundAction {
 		t.Fatalf("not_found: %+v %v", res, err)
 	}
+	// The value null of the member identity is the same as no member (record 0032,
+	// item 40).
+	for body, want := range map[string]string{`{"action":"reject","identity":null}`: RejectAction, `{"action":"not_found","identity":null}`: NotFoundAction} {
+		response.Store(body)
+		if res, err := c.MigrateCredential(context.Background(), tn, migrateRequest()); err != nil || res.Action != want {
+			t.Fatalf("%s: %+v %v", body, res, err)
+		}
+	}
 	// A tenant without the hook: not_found, without a call.
 	if res, err := c.MigrateCredential(context.Background(), tenantWith(store.HookSettings{}), migrateRequest()); err != nil || res.Action != NotFoundAction {
 		t.Fatalf("no hook: %+v %v", res, err)
@@ -165,7 +173,7 @@ func TestMigrateCredentialFailures(t *testing.T) {
 		"not JSON":            `{"action":`,
 		"unknown action":      `{"action":"allow"}`,
 		"deny":                `{"action":"deny"}`,
-		"null identity":       `{"action":"reject","identity":null}`,
+		"null identity":       `{"action":"migrate","identity":null}`,
 		"no identity":         `{"action":"migrate"}`,
 		"no identifiers":      `{"action":"migrate","identity":{"traits":{"email":"legacy.person@example.com"}}}`,
 		"other identifier":    `{"action":"migrate","identity":{"traits":{},"identifiers":[{"type":"email","value":"other@example.com","verified":true}]}}`,

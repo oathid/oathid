@@ -2,6 +2,9 @@ package admin_test
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -53,4 +56,54 @@ func TestTenantSettingsMigrateCredentialHook(t *testing.T) {
 	dev := newHarnessWith(t, func(d *admin.Deps) { d.Dev = true })
 	tid = dev.tenant("migrate-dev")
 	dev.expect(dev.do("PATCH", "/tenants/"+tid, dev.owner, hook("http://127.0.0.1:9000/migrate"), "If-Match", `"v1"`), 200, "")
+}
+
+// TestTenantWarningMigrateCredentialTiming: the read of a tenant gives the warning
+// migrate_credential_timing only while the tenant has a migrate_credential hook and
+// the sign-in form uniform (record 0032, item 41).
+func TestTenantWarningMigrateCredentialTiming(t *testing.T) {
+	h := newHarness(t)
+	tid := h.tenant("migrate-timing")
+	version := 1
+	patch := func(settings map[string]any) {
+		t.Helper()
+		h.expect(h.do("PATCH", "/tenants/"+tid, h.owner, map[string]any{"settings": settings},
+			"If-Match", `"v`+strconv.Itoa(version)+`"`), 200, "")
+		version++
+	}
+	warnings := func() []string {
+		t.Helper()
+		r := h.do("GET", "/tenants/"+tid, h.owner, nil)
+		h.expect(r, 200, "")
+		var out struct {
+			Warnings []string `json:"warnings"`
+		}
+		if err := json.Unmarshal(r.body, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Warnings
+	}
+	timing := []string{"migrate_credential_timing"}
+	patch(map[string]any{"sign_in_form": "uniform"})
+	if got := warnings(); len(got) != 0 {
+		t.Fatalf("uniform without the hook: %v", got)
+	}
+	patch(map[string]any{"hooks": map[string]any{"migrate_credential": map[string]any{
+		"url": "https://legacy.example.com/migrate", "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+	}}})
+	if got := warnings(); !slices.Equal(got, timing) {
+		t.Fatalf("uniform with the hook: %v", got)
+	}
+	patch(map[string]any{"sign_in_form": "combined"})
+	if got := warnings(); len(got) != 0 {
+		t.Fatalf("combined with the hook: %v", got)
+	}
+	patch(map[string]any{"sign_in_form": "uniform"})
+	if got := warnings(); !slices.Equal(got, timing) {
+		t.Fatalf("uniform again: %v", got)
+	}
+	patch(map[string]any{"hooks": map[string]any{"migrate_credential": nil}})
+	if got := warnings(); len(got) != 0 {
+		t.Fatalf("the hook removed: %v", got)
+	}
 }

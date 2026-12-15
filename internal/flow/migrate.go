@@ -29,10 +29,10 @@ import (
 //     in the store. The call occurs before the transaction of the submit. Thus no
 //     transaction and no lock of a row waits for the hook.
 //   - migrate: OathID makes the identity from the traits of the result, with an
-//     Argon2id hash of the password. Then the sign-in continues. The identity is an
-//     account of the earlier store: its identifiers get the source import. The
-//     identifier of the request gets the verified state only if the result gives it
-//     that state. The other identifiers do not get the verified state.
+//     Argon2id hash of the password. Then the sign-in continues, and the
+//     after_registration hook gets the identity. The identifier of the request gets
+//     the source import. It gets the verified state only if the result gives it that
+//     state. The other identifiers get the source hook and stay unverified (migrate).
 //   - reject: as an incorrect password. It counts for the risk engine.
 //   - not_found: with the form combined and registration, the flow continues as a
 //     registration (the code step, then the password_create step). Else, as an
@@ -116,14 +116,22 @@ func (o *op) migrateCredential(pw string) (done bool, err error) {
 	}
 	res, err := c.res, c.err
 	if err == nil && res.Action == hooks.MigrateAction {
-		done, cause, merr := o.migrate(pw, res)
-		if done || merr != nil || cause == "" {
-			return done, merr
+		out, cause, merr := o.migrate(pw, res)
+		switch {
+		case merr != nil:
+			return false, merr
+		case out == migrateDone:
+			return true, nil
+		case out == migrateStored:
+			return false, nil
+		case out == migrateNotFound:
+			res = hooks.MigrateResult{Action: hooks.NotFoundAction}
+		default:
+			// OathID cannot make the identity of the result: that is a failure of the
+			// hook. The log line has no value of the result.
+			slog.WarnContext(o.ctx, "migrate_credential result not used: "+cause, "tenant", o.t.ID, "flow", o.f.ID)
+			res, err = hooks.MigrateFailure(o.t)
 		}
-		// OathID cannot make the identity of the result: that is a failure of the
-		// hook. The log line has no value of the result.
-		slog.WarnContext(o.ctx, "migrate_credential result not used: "+cause, "tenant", o.t.ID, "flow", o.f.ID)
-		res, err = hooks.MigrateFailure(o.t)
 	}
 	if errors.Is(err, hooks.ErrFailed) {
 		o.status = http.StatusBadRequest
@@ -165,35 +173,60 @@ func (o *op) useStoredIdentity() (found bool, err error) {
 	return true, nil
 }
 
+// migrateOutcome is the outcome of migrate.
+type migrateOutcome int
+
+const (
+	// migrateUnusable: OathID cannot use the result. That is a failure of the hook.
+	// It is the zero value, thus the outcome of an error is never migrateDone.
+	migrateUnusable migrateOutcome = iota
+	// migrateDone: OathID made the identity, and the sign-in continues.
+	migrateDone
+	// migrateStored: a different flow added the identifier during the call. The
+	// check of the password uses that identity.
+	migrateStored
+	// migrateNotFound: OathID uses the result as the action not_found.
+	migrateNotFound
+)
+
 // migrate makes the identity of a migrate result with an Argon2id hash of the
-// password, and continues the sign-in (done). The identity is an account of the
-// earlier store: its identifiers get the source import, thus the person can sign in
-// with them. The identifier of the request gets the verified state only if the result
-// gives it that state. The other identifiers stay unverified: a hook gives no proof
-// for them. If OathID cannot make the identity, migrate returns the cause, and
-// changes nothing. If a different flow added the identifier during the call, migrate
-// returns neither: the check of the password then uses that identity.
-func (o *op) migrate(pw string, res hooks.MigrateResult) (done bool, cause string, err error) {
+// password, and continues the sign-in. The identity is an account of the earlier
+// store (record 0032, item 12):
+//
+//   - The identifier of the request gets the source import. It gets the verified
+//     state only if the result gives it that state.
+//   - Each other identifier of the traits gets the source hook, and stays
+//     unverified. It gives no sign-in, and a person who proves it takes it.
+//
+// A different identity can have the identifier of the request as an unverified
+// identifier from a hook or a connection. If the result gives the verified state to
+// the identifier, OathID removes it from that identity first, in the savepoint of the
+// new identity, as a registration does. Else migrate gives migrateNotFound.
+//
+// For migrateUnusable, migrate returns the cause and changes nothing. A new identity
+// gets the after_registration hook, as a registration does.
+func (o *op) migrate(pw string, res hooks.MigrateResult) (migrateOutcome, string, error) {
 	schemaID := o.d.Def.SchemaID
 	if schemaID == "" {
 		schemaID = store.DefaultSchemaID
 	}
 	sch, err := o.q.GetSchema(o.ctx, o.t.ID, schemaID)
 	if err != nil {
-		return false, "", err
+		return migrateUnusable, "", err
 	}
 	requested := identity.IdentifierRef{Type: o.d.identifierType(), Value: o.d.Identifier}
-	p := identity.CreateParams{Traits: res.Traits, Source: store.IdentifierSourceImport}
+	p := identity.CreateParams{Traits: res.Traits, Source: store.IdentifierSourceHook,
+		Sources: map[identity.IdentifierRef]string{requested: store.IdentifierSourceImport}}
 	if res.Verified {
 		p.Verified = []identity.IdentifierRef{requested}
 	}
 	var he *httpx.Error
 	ident, err := identity.Prepare(sch, p)
 	if errors.As(err, &he) {
-		return false, "the identity schema does not accept the traits", nil
+		return migrateUnusable, "the identity schema does not accept the traits", nil
 	}
 	if err != nil {
-		return false, "", err
+		return migrateUnusable, "", err
 	}
 	// The identity schema makes the identifiers from the traits. Each identifier of
 	// the result must be an identifier of the traits, and the identifier of the
@@ -203,47 +236,71 @@ func (o *op) migrate(pw string, res hooks.MigrateResult) (done bool, cause strin
 		ofTraits[identity.IdentifierRef{Type: idf.Type, Value: idf.Value}] = true
 	}
 	if !ofTraits[requested] {
-		return false, "the traits do not contain the identifier of the request", nil
+		return migrateUnusable, "the traits do not contain the identifier of the request", nil
 	}
 	for _, idf := range res.Identifiers {
 		if !ofTraits[normalizedRef(idf.Type, idf.Value)] {
-			return false, "an identifier of the result is not an identifier of the traits", nil
+			return migrateUnusable, "an identifier of the result is not an identifier of the traits", nil
 		}
 	}
+	// The identifier of the request is not a sign-in identifier (useStoredIdentity).
+	// Thus a different identity has it only as an unverified identifier from a hook
+	// or a connection.
+	requestTaken := false
 	for _, idf := range ident.Identifiers {
 		_, err := o.q.FindIdentifier(o.ctx, o.t.ID, idf.Type, idf.Value)
-		if err == nil {
-			return false, "an identifier of the result belongs to a different identity", nil
+		if errors.Is(err, store.ErrNotFound) {
+			continue
 		}
-		if !errors.Is(err, store.ErrNotFound) {
-			return false, "", err
+		if err != nil {
+			return migrateUnusable, "", err
 		}
+		if (identity.IdentifierRef{Type: idf.Type, Value: idf.Value}) != requested {
+			return migrateUnusable, "an identifier of the result belongs to a different identity", nil
+		}
+		requestTaken = true
+	}
+	if requestTaken && !res.Verified {
+		return migrateNotFound, "", nil
 	}
 	hash, err := password.Hash(o.ctx, pw)
 	if err != nil {
-		return false, "", err
+		return migrateUnusable, "", err
 	}
 	err = o.q.Savepoint(o.ctx, func(q *store.Q) error {
+		if res.Verified {
+			if _, err := identity.RemoveUnproved(o.ctx, q, o.t.ID, requested.Type, requested.Value, o.f.ID); err != nil {
+				return err
+			}
+		}
 		return identity.Insert(o.ctx, q, ident, map[string]any{"flow_id": o.f.ID, "hook": hooks.MigrateCredentialHook})
 	})
 	if errors.As(err, &he) && he.Code == httpx.ErrIdentifierTaken {
 		// A different transaction added an identifier after the check, for example
 		// the same migration in a different flow.
 		found, err := o.useStoredIdentity()
-		if err != nil || found {
-			return false, "", err
+		if err != nil {
+			return migrateUnusable, "", err
 		}
-		return false, "an identifier of the result belongs to a different identity", nil
+		if found {
+			return migrateStored, "", nil
+		}
+		return migrateUnusable, "an identifier of the result belongs to a different identity", nil
 	}
 	if err != nil {
-		return false, "", err
+		return migrateUnusable, "", err
 	}
 	o.d.IdentityID, o.d.Registered = ident.ID, true
 	if err := o.addPassword(hash); err != nil {
-		return false, "", err
+		return migrateUnusable, "", err
+	}
+	if o.e.d.Hooks != nil {
+		traits := ident.Traits
+		hctx := hooks.Context{FlowID: o.f.ID, FlowType: o.f.Type, ClientID: o.f.ClientID, IPAddress: o.ip, UserAgent: o.r.UserAgent()}
+		o.after = append(o.after, func() { o.e.d.Hooks.AfterRegistration(o.t, ident.ID, traits, hctx) })
 	}
 	o.addFactor(methodPassword, []string{"pwd"}, false)
-	return true, "", o.factorDone()
+	return migrateDone, "", o.factorDone()
 }
 
 // normalizedRef returns the reference of an identifier of a migrate result, with the
