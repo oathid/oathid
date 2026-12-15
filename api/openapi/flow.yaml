@@ -597,6 +597,8 @@ paths:
         button sends `POST /v1/links` with the token and `confirm` = `true`. The page
         shows only the address that the server gives, never a value from the URL.
         Cause: a different person can send a page URL with a false address.
+
+        A `HEAD` request (some mail gateways send it) gets the same `303`.
       security: []
       responses:
         '303':
@@ -680,7 +682,10 @@ paths:
             RateLimit-Policy:
               $ref: '#/components/headers/RateLimit-Policy'
             Set-Cookie:
-              description: Only after `confirm` = `true`. The cookie `__Host-oathid_flow` of the flow.
+              description: |
+                Only after `confirm` = `true`. The cookie `__Host-oathid_flow` of the
+                flow. If the flow ends at the confirm (no next step), the response also
+                sets the session cookie `__Host-oathid_session`.
               schema:
                 type: string
           content:

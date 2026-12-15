@@ -3666,8 +3666,11 @@ components:
           writeOnly: true
           maxLength: 8192
           description: |
-            The secret value, a maximum of 8 KiB. OathID encrypts it with the master key
-            and never returns it.
+            The secret value, a maximum of 8 KiB (8192 bytes of the UTF-8 value).
+            `maxLength` counts characters, thus it is the exact limit only for ASCII
+            text: a longer value in bytes gets `400 validation_failed` with the code
+            `too_long`. OathID encrypts the value with the master key and never returns
+            it.
     TenantSecret:
       type: object
       description: A secret of the tenant, without its value.
