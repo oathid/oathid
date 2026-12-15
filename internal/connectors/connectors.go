@@ -1,8 +1,9 @@
 // Package connectors has the built-in connector modules of the core, and keeps the
 // instances of the connector modules of a process.
 //
-// The built-in modules are email.smtp (email.Sender/v1) and sms.console
-// (sms.Sender/v1, only in the dev role). The core gives them their configuration in
+// The built-in modules are email.smtp (email.Sender/v1), sms.console
+// (sms.Sender/v1, only in the dev role), and social.oidc and social.oauth2
+// (social.Provider/v1). The core gives them their configuration in
 // the context of module.New. Thus a module of a different package cannot read the
 // configuration, for example the password in OATHID_SMTP_URL.
 package connectors
@@ -18,6 +19,7 @@ import (
 
 	"github.com/oathid/oathid/ext/email"
 	"github.com/oathid/oathid/ext/sms"
+	"github.com/oathid/oathid/ext/social"
 	"github.com/oathid/oathid/module"
 )
 
@@ -91,9 +93,10 @@ func DevOnly(id string) bool { return id == SMSConsole }
 // Set makes one instance of each connector module of a process, and keeps it. All
 // tenants use the same instance.
 type Set struct {
-	cfg   Config
-	email instances[email.Sender]
-	sms   instances[sms.Sender]
+	cfg    Config
+	email  instances[email.Sender]
+	sms    instances[sms.Sender]
+	social instances[social.Provider]
 }
 
 // NewSet makes a set with the configuration of the built-in connectors.
@@ -102,9 +105,10 @@ func NewSet(cfg Config) *Set {
 		cfg.Out = os.Stdout
 	}
 	return &Set{
-		cfg:   cfg,
-		email: instances[email.Sender]{iface: module.EmailSenderV1, core: cfg.Core},
-		sms:   instances[sms.Sender]{iface: module.SMSSenderV1, core: cfg.Core},
+		cfg:    cfg,
+		email:  instances[email.Sender]{iface: module.EmailSenderV1, core: cfg.Core},
+		sms:    instances[sms.Sender]{iface: module.SMSSenderV1, core: cfg.Core},
+		social: instances[social.Provider]{iface: module.SocialProviderV1, core: cfg.Core},
 	}
 }
 
@@ -119,6 +123,11 @@ func (s *Set) Email(id string) (email.Sender, error) {
 // SMS returns the instance of the SMS module with the ID.
 func (s *Set) SMS(id string) (sms.Sender, error) {
 	return s.sms.get(s.contextFor(id), id)
+}
+
+// Social returns the instance of the social provider module with the ID.
+func (s *Set) Social(id string) (social.Provider, error) {
+	return s.social.get(s.contextFor(id), id)
 }
 
 // contextFor returns the context of module.New for the module. Only a built-in

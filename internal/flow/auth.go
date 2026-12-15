@@ -72,19 +72,21 @@ func isEmail(method string) bool { return method == methodEmailCode || method ==
 // didEmail tells if the person completed a factor that proves the email address.
 func (a *authState) didEmail() bool { return a.did(methodEmailCode) || a.did(methodMagicLink) }
 
-// multiFactor tells if the factors are two factors: two different methods, but not
-// only a password and an email code, and not only an SMS code and an email code.
-// NIST SP 800-63B-4 does not accept email as an out-of-band authenticator. Thus a
-// password or an SMS code with an email code is one factor level: AAL1, without
-// "mfa" (record 0032). A password and an SMS code are two factors. A sign-in link
-// counts as an email code.
+// multiFactor tells if the factors are two factors. Two different methods are two
+// factors, with these exceptions. NIST SP 800-63B-4 does not accept email as an
+// out-of-band authenticator. Thus a password or an SMS code with an email code is one
+// factor level: AAL1, without "mfa" (record 0032). A sign-in link counts as an email
+// code. An upstream sign-in gives AAL1 (record 0032, item 12), and the account at the
+// provider often is the email account. Thus an upstream sign-in with a password, an
+// email code or an SMS code is also one factor level. A password and an SMS code are
+// two factors.
 func (a *authState) multiFactor() bool {
 	methods := a.methods()
 	if len(methods) < 2 {
 		return false
 	}
 	for _, m := range methods {
-		if m != methodPassword && !isEmail(m) && m != methodSMSCode {
+		if m != methodPassword && !isEmail(m) && m != methodSMSCode && m != methodConnection {
 			return true
 		}
 	}
@@ -240,7 +242,7 @@ func (o *op) complete() error {
 	f.Result = b
 	f.State, f.Step = stateCompleted, nil
 	d.CodeHash, d.PasskeyGet, d.PasskeyCreate, d.Pending, d.TOTPEnroll = nil, nil, nil, nil, nil
-	d.SecurityKeyCreate = nil
+	d.SecurityKeyCreate, d.Upstream, d.UpstreamAccount, d.Notice = nil, nil, nil, nil
 	o.dirty = true
 	if err := audit.Write(o.ctx, o.q, o.t.ID, audit.Entry{
 		Action: "flow.completed", TargetType: "flow", TargetID: f.ID,

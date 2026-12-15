@@ -108,42 +108,9 @@ func (o *op) prepareRegistration() (schemaID string, raw json.RawMessage, source
 	if err != nil {
 		return "", nil, "", false, err
 	}
-	source = store.IdentifierSourcePerson
-	if o.e.d.Hooks == nil {
-		return schemaID, raw, source, true, nil
-	}
-	changed, err := o.e.d.Hooks.BeforeRegistration(o.ctx, o.t, schemaID, raw, o.hookContext())
-	var denied *hooks.ErrDenied
-	if errors.As(err, &denied) {
-		o.status = http.StatusBadRequest
-		text := denied.Message.Text
-		if text == "" {
-			text = "The registration is not permitted."
-		}
-		o.fb.step = append(o.fb.step, message{Key: denied.Message.Key, Text: text, Type: "error"})
-		return "", nil, "", false, nil
-	}
-	if err != nil {
-		o.status = http.StatusBadRequest
-		o.fb.step = append(o.fb.step, msgRegistrationFailed)
-		return "", nil, "", false, nil
-	}
-	if changed != nil {
-		// The hook cannot change the identifier of the flow.
-		var got map[string]any
-		if json.Unmarshal(changed, &got) != nil {
-			o.status = http.StatusBadRequest
-			o.fb.step = append(o.fb.step, msgRegistrationFailed)
-			return "", nil, "", false, nil
-		}
-		v, _ := got[trait].(string)
-		if !sameIdentifier(typ, v, o.d.Identifier) {
-			slog.WarnContext(o.ctx, "before_registration hook changed the identifier", "tenant", o.t.ID, "type", typ)
-			o.status = http.StatusBadRequest
-			o.fb.step = append(o.fb.step, msgRegistrationFailed)
-			return "", nil, "", false, nil
-		}
-		raw, source = changed, store.IdentifierSourceHook
+	raw, source, ok, err = o.beforeRegistration(schemaID, raw, trait, typ, o.d.Identifier, store.IdentifierSourcePerson, o.hookContext())
+	if err != nil || !ok {
+		return "", nil, "", false, err
 	}
 	return schemaID, raw, source, true, nil
 }
@@ -236,8 +203,11 @@ func (o *op) identifierTrait(schemaID, typ string) (string, error) {
 }
 
 // sameIdentifier tells if the value v is the identifier want of the type typ after
-// the normalization.
+// the normalization. An empty want agrees only with an empty v.
 func sameIdentifier(typ, v, want string) bool {
+	if want == "" {
+		return v == ""
+	}
 	var norm string
 	var err error
 	if typ == identity.TypePhone {
@@ -246,4 +216,51 @@ func sameIdentifier(typ, v, want string) bool {
 		norm, err = identity.NormalizeEmail(v)
 	}
 	return err == nil && norm == want
+}
+
+// beforeRegistration runs the hook before_registration for the traits raw of a new
+// identity. The hook can change the traits, but not the identifier of the type typ
+// in the trait trait: keep is its normalized value, or an empty string if the
+// traits have no such identifier. It returns the traits and the source of their
+// identifiers: source, or store.IdentifierSourceHook if the hook changed the
+// traits. If ok is false, the registration stops, and the step has the message.
+func (o *op) beforeRegistration(schemaID string, raw json.RawMessage, trait, typ, keep, source string,
+	hctx hooks.Context) (json.RawMessage, string, bool, error) {
+	if o.e.d.Hooks == nil {
+		return raw, source, true, nil
+	}
+	changed, err := o.e.d.Hooks.BeforeRegistration(o.ctx, o.t, schemaID, raw, hctx)
+	var denied *hooks.ErrDenied
+	if errors.As(err, &denied) {
+		o.status = http.StatusBadRequest
+		text := denied.Message.Text
+		if text == "" {
+			text = "The registration is not permitted."
+		}
+		o.fb.step = append(o.fb.step, message{Key: denied.Message.Key, Text: text, Type: "error"})
+		return nil, "", false, nil
+	}
+	if err != nil {
+		o.status = http.StatusBadRequest
+		o.fb.step = append(o.fb.step, msgRegistrationFailed)
+		return nil, "", false, nil
+	}
+	if changed == nil {
+		return raw, source, true, nil
+	}
+	// The hook cannot change the identifier.
+	var got map[string]any
+	if json.Unmarshal(changed, &got) != nil {
+		o.status = http.StatusBadRequest
+		o.fb.step = append(o.fb.step, msgRegistrationFailed)
+		return nil, "", false, nil
+	}
+	v, _ := got[trait].(string)
+	if !sameIdentifier(typ, v, keep) {
+		slog.WarnContext(o.ctx, "before_registration hook changed the identifier", "tenant", o.t.ID, "type", typ)
+		o.status = http.StatusBadRequest
+		o.fb.step = append(o.fb.step, msgRegistrationFailed)
+		return nil, "", false, nil
+	}
+	return changed, store.IdentifierSourceHook, true, nil
 }

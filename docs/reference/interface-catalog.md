@@ -153,8 +153,18 @@ slot: the type of a connection of the tenant selects the module.
   this HTTP client. The dialer of the client refuses loopback, link-local and private
   addresses.
 - The claims use the names of OpenID Connect Core 1.0, section 5.1, where they exist,
-  for example `email` and `email_verified`.
-- The core does not call this interface in this release.
+  for example `email` and `email_verified`. `email_verified` is `true` only if the
+  account holder proved the email address to the provider.
+- The core has two modules of this interface. The type of the connection selects the
+  module:
+
+  | Type | Module | Function |
+  |---|---|---|
+  | `oidc` | `social.oidc` | OpenID Connect: the discovery document, the ID token with its signature, the nonce and PKCE |
+  | `oauth2` | `social.oauth2` | OAuth 2.0: PKCE, and the account from the userinfo endpoint |
+
+  The presets `google`, `apple` and `microsoft` are configurations of `social.oidc`.
+  The presets `facebook` and `github` are configurations of `social.oauth2`.
 
 ### Rules for connectors
 

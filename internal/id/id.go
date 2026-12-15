@@ -30,6 +30,7 @@ const (
 	Outbox      = "obx"
 	SigningKey  = "sig"
 	Device      = "dvc"
+	Connection  = "con"
 )
 
 // IdentityImport is the ID prefix of an identity import job.

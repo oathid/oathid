@@ -25,6 +25,14 @@ One or more fields of the request do not obey the schema of the API. The `errors
   implement the interface of its slot. The
   [interface catalog](../reference/interface-catalog.md) gives the codes of the field
   errors.
+- A connection has a value that this release does not support. The field error has
+  the code `not_supported`. These values are not available in this release: the type
+  `saml` (pointer `/type`), `button` = `false` (pointer `/button`) and a list of
+  `domains` (pointer `/domains`).
+- An update of a connection changes a member that does not change. The field error
+  has the code `not_permitted`. The type and the preset never change. A connection
+  with accounts also keeps its issuer, and the scheme and the host of its token
+  endpoint and its userinfo endpoint.
 - A configuration of `settings.module_config` of a tenant does not agree with the
   configuration schema of the module of its slot. The pointer of the field error gives
   the location in the configuration, for example

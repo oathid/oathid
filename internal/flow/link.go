@@ -397,9 +397,20 @@ func (o *op) moveTo(secret string) {
 // browser (record 0032, item 30). The account linking keeps the result of an upstream
 // sign-in in the flow, and removes it here. Else an attacker can sign in through a
 // provider account with the address of a victim, and send a sign-in link to the
-// victim: one click of the victim links the provider account of the attacker. At
-// this time the flow keeps no such state.
-func (d *flowData) dropBrowserState() {}
+// victim: one click of the victim links the provider account of the attacker. The
+// account of an upstream registration that waits for the profile step
+// (UpstreamAccount) is such state. A flow moves only at the code step, thus it does
+// not have that state at a move. The removal is a guard: after it, the flow cannot
+// complete that registration.
+func (d *flowData) dropBrowserState() {
+	if d.UpstreamAccount == nil {
+		return
+	}
+	d.UpstreamAccount = nil
+	if d.Profile.pending() && d.Profile.Kind == pendingConnection {
+		d.Profile = nil
+	}
+}
 
 // setFlowCookie sets the flow cookie with the browser secret.
 func setFlowCookie(w http.ResponseWriter, t *store.Tenant, secret string) {

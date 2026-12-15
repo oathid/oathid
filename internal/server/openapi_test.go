@@ -117,15 +117,7 @@ func diff(t *testing.T, what string, want, got map[string]bool) {
 //   - The list has an operation that the server serves.
 //   - The list has an operation that the documents do not have.
 var contractOnly = map[string]bool{
-	"GET /v1/flows/{}/connections/{}":            true,
-	"GET /v1/connections/{}/callback":            true,
-	"POST /v1/connections/{}/callback":           true,
-	"GET /v1/connections/{}/saml/metadata":       true,
-	"GET /admin/v1/tenants/{}/connections":       true,
-	"POST /admin/v1/tenants/{}/connections":      true,
-	"GET /admin/v1/tenants/{}/connections/{}":    true,
-	"PATCH /admin/v1/tenants/{}/connections/{}":  true,
-	"DELETE /admin/v1/tenants/{}/connections/{}": true,
+	"GET /v1/connections/{}/saml/metadata": true,
 }
 
 // withoutContractOnly removes the operations of contractOnly from want. It reports

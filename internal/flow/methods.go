@@ -189,12 +189,13 @@ func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error)
 	if len(m.totp) > 0 && !o.d.Auth.did(methodTOTP) {
 		offer = append(offer, methodTOTP)
 	}
-	// After a password or an SMS code, an identity with a second factor must use that
-	// factor: a password or an SMS code with an email code is not sufficient. Else a
-	// person with the password (or the phone) and the email account does not need the
-	// second factor.
-	if m.email && emailOK && !o.d.Auth.didEmail() &&
-		!(m.mfa() && (o.d.Auth.did(methodPassword) || o.d.Auth.did(methodSMSCode))) {
+	// After a password, an SMS code or an upstream sign-in, an identity with a second
+	// factor must use that factor: one of these with an email code is not
+	// sufficient. Else a person with the password (or the phone) and the email
+	// account does not need the second factor. The account at a provider often is
+	// the email account.
+	firstOnly := o.d.Auth.did(methodPassword) || o.d.Auth.did(methodSMSCode) || o.d.Auth.did(methodConnection)
+	if m.email && emailOK && !o.d.Auth.didEmail() && !(m.mfa() && firstOnly) {
 		offer = append(offer, methodEmailCode)
 	}
 	pwOK, err := o.passwordStepUp(m)

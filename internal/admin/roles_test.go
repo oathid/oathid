@@ -110,13 +110,7 @@ var pathParamRe = regexp.MustCompile(`\{([a-z_]+)\}`)
 // conditions:
 //   - A listed operation gets a response other than 404 not_found.
 //   - The list has an operation that admin.yaml does not have.
-var contractOnly = map[string]bool{
-	"GET /tenants/{tenant_id}/connections":                    true,
-	"POST /tenants/{tenant_id}/connections":                   true,
-	"GET /tenants/{tenant_id}/connections/{connection_id}":    true,
-	"PATCH /tenants/{tenant_id}/connections/{connection_id}":  true,
-	"DELETE /tenants/{tenant_id}/connections/{connection_id}": true,
-}
+var contractOnly = map[string]bool{}
 
 // TestOperationRoles compares the extension x-oathid-roles of each operation of
 // admin.yaml with the role checks of the router. For each operation and each role,

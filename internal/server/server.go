@@ -21,6 +21,7 @@ import (
 
 	"github.com/oathid/oathid/internal/admin"
 	"github.com/oathid/oathid/internal/config"
+	"github.com/oathid/oathid/internal/connectors"
 	"github.com/oathid/oathid/internal/events"
 	"github.com/oathid/oathid/internal/flow"
 	"github.com/oathid/oathid/internal/hooks"
@@ -37,6 +38,7 @@ import (
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/telemetry"
 	"github.com/oathid/oathid/internal/tenant"
+	"github.com/oathid/oathid/internal/upstream"
 	"github.com/oathid/oathid/module"
 )
 
@@ -121,6 +123,10 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("OATHID_TRUSTED_PROXIES: %w", err)
 	}
+	allowed, err := upstream.ParseNetworks(cfg.UpstreamAllowedNetworks)
+	if err != nil {
+		return nil, fmt.Errorf("OATHID_UPSTREAM_ALLOWED_NETWORKS: %w", err)
+	}
 	// A binary with an incorrect configuration schema of a module does not start.
 	if err := modconfig.CheckSchemas(); err != nil {
 		return nil, err
@@ -144,6 +150,10 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	a.Hooks.SetDev(cfg.Dev)
 	a.Flows = flow.New(flow.Deps{
 		Store: s, Tenants: a.Tenants, Sessions: a.Sessions, Keys: km, Risk: a.Risk, Hooks: a.Hooks, Breached: a.Intel,
+		Connectors: connectors.NewSet(connectors.Config{Dev: cfg.Dev, Core: km.ModuleCore()}),
+		// Only the dev role accepts http URLs of a connection (record 0032, item 70).
+		Upstream: upstream.NewClient(upstream.Config{AllowedNetworks: allowed, AllowHTTP: cfg.Dev}),
+		Dev:      cfg.Dev,
 	})
 	p, err := oidc.New(oidc.Deps{
 		Store: s, Tenants: a.Tenants, Sessions: a.Sessions, Keys: km, Risk: a.Risk, Hooks: a.Hooks, Flows: a.Flows,

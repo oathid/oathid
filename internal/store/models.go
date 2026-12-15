@@ -439,7 +439,16 @@ const (
 	CredentialRecoveryCodes = "recovery_codes"
 	// CredentialPassword is a password. Its data is PasswordData.
 	CredentialPassword = "password"
+	// CredentialConnection is the link to an account at an upstream provider. Its
+	// data is ConnectionData. The table connection_accounts holds the subject of
+	// the provider.
+	CredentialConnection = "connection"
 )
+
+// ConnectionData is the data of a credential of the type connection.
+type ConnectionData struct {
+	ConnectionID string `json:"connection_id"`
+}
 
 // PasswordData is the data of a password credential: the hash in the PHC string
 // format. No response contains it.
@@ -459,6 +468,54 @@ type Credential struct {
 	Data       json.RawMessage
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
+}
+
+// Connection is an upstream provider of a tenant: social sign-in, OpenID Connect or
+// OAuth 2.0 (issue #35).
+type Connection struct {
+	TenantID string
+	ID       string
+	// Type is oidc or oauth2.
+	Type string
+	// Preset is google, apple, microsoft, facebook, github, or nil for a generic
+	// connection.
+	Preset             *string
+	Name               string
+	Enabled            bool
+	TrustEmailVerified bool
+	// Config holds the members that are not secret.
+	Config ConnectionConfig
+	// ClientSecretEnc is the client secret, encrypted with the master key, or nil.
+	ClientSecretEnc []byte
+	// PrivateKeyEnc is the private key of the preset apple, encrypted with the
+	// master key, or nil.
+	PrivateKeyEnc []byte
+	Version       int
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// PresetName returns the preset of the connection, or an empty string.
+func (c *Connection) PresetName() string {
+	if c.Preset == nil {
+		return ""
+	}
+	return *c.Preset
+}
+
+// ConnectionConfig holds the members of a connection that are not secret.
+type ConnectionConfig struct {
+	ClientID              string            `json:"client_id,omitempty"`
+	Issuer                string            `json:"issuer,omitempty"`
+	AuthorizationEndpoint string            `json:"authorization_endpoint,omitempty"`
+	TokenEndpoint         string            `json:"token_endpoint,omitempty"`
+	UserinfoEndpoint      string            `json:"userinfo_endpoint,omitempty"`
+	Scopes                []string          `json:"scopes,omitempty"`
+	Mapping               map[string]string `json:"mapping,omitempty"`
+	// AppleTeamID and AppleKeyID are the values of the client secret JWT of the
+	// preset apple.
+	AppleTeamID string `json:"apple_team_id,omitempty"`
+	AppleKeyID  string `json:"apple_key_id,omitempty"`
 }
 
 // Session is a session of an identity.

@@ -141,6 +141,12 @@ func (a *API) Routes(r chi.Router) {
 			r.With(write, a.idempotentStream(importer.MaxBody)).Post("/identity-imports", a.startIdentityImport)
 			r.With(read).Get("/identity-imports/{import_id}", a.getIdentityImport)
 
+			r.With(read).Get("/connections", a.listConnections)
+			r.With(write, a.idempotent).Post("/connections", a.createConnection)
+			r.With(read).Get("/connections/{connection_id}", a.getConnection)
+			r.With(write).Patch("/connections/{connection_id}", a.updateConnection)
+			r.With(write).Delete("/connections/{connection_id}", a.deleteConnection)
+
 			r.With(all).Get("/audit-events", a.listAuditEvents)
 		})
 

@@ -298,6 +298,10 @@ func (o *op) run(values map[string]json.RawMessage) error {
 		o.d.LinkFeedback = nil
 		o.dirty = true
 	}
+	// The messages of an upstream sign-in apply until the next submit.
+	if len(o.d.Notice) > 0 {
+		o.d.Notice, o.dirty = nil, true
+	}
 	return def.handle(o, values)
 }
 
