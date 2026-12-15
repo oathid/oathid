@@ -9,6 +9,18 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-15
+
+### Added
+
+- Sign-in links (the method `magic_link`). A tenant adds the method to the `sign_in` or
+  `registration` flow definition. The email has a sign-in link and a code. The person
+  can use one of them, one time. The device that continues the sign-in from the link
+  gets the session. Mail security gateways can open the link: only the button of the
+  link page of the UI (`POST /v1/links`) uses the token. An expired or used link gives
+  `410 flow_expired` with `client_id` and `return_to` of the flow. In native mode, the
+  email has the code only.
+
 ## [0.20.0] - 2026-12-15
 
 ### Added
@@ -788,7 +800,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/oathid/oathid/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/oathid/oathid/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/oathid/oathid/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/oathid/oathid/compare/v0.17.1...v0.18.0
