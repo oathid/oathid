@@ -23,8 +23,9 @@ import (
 func init() {
 	module.Register(module.EmailSenderV1, module.Info[email.Sender]{
 		ID:      EmailSMTP,
-		CoreAPI: module.CoreAPIv1_1,
+		CoreAPI: module.CoreAPIv1_2,
 		New:     newSMTP,
+		Name:    "SMTP",
 	})
 }
 

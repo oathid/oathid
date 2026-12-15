@@ -13,8 +13,9 @@ import (
 func init() {
 	module.Register(module.SMSSenderV1, module.Info[sms.Sender]{
 		ID:      SMSConsole,
-		CoreAPI: module.CoreAPIv1_1,
+		CoreAPI: module.CoreAPIv1_2,
 		New:     newSMSConsole,
+		Name:    "Console (dev role)",
 	})
 }
 

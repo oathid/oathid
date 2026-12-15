@@ -35,8 +35,9 @@ type masterKeyKey struct{}
 func init() {
 	module.Register(module.KeyDriverV1, module.Info[extkeys.Driver]{
 		ID:      LocalDriver,
-		CoreAPI: module.CoreAPIv1_0,
+		CoreAPI: module.CoreAPIv1_2,
 		New:     newLocalDriver,
+		Name:    "Local (master key)",
 	})
 }
 
@@ -124,6 +125,7 @@ func (m *Manager) driverByID(id string) (extkeys.Driver, error) {
 		slot = &driverSlot{}
 		m.drivers[id] = slot
 	}
+	core := m.core
 	m.dmu.Unlock()
 
 	slot.mu.Lock()
@@ -138,7 +140,7 @@ func (m *Manager) driverByID(id string) (extkeys.Driver, error) {
 	if id == LocalDriver {
 		ctx = context.WithValue(ctx, masterKeyKey{}, m.mk)
 	}
-	d, err := module.New(module.KeyDriverV1, id, module.Context{Context: ctx, Logger: slog.Default()})
+	d, err := module.New(module.KeyDriverV1, id, module.Context{Context: ctx, Logger: slog.Default(), Core: core})
 	if err != nil {
 		slot.err, slot.failed = fmt.Errorf("%w: %s: %w", ErrDriver, id, err), time.Now()
 		return nil, slot.err

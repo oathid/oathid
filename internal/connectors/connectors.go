@@ -43,6 +43,10 @@ type Config struct {
 	Dev bool
 	// Out receives the messages of the console. The default is the standard output.
 	Out io.Writer
+	// Core gives each connector module the accesses that it declared: tenant
+	// secrets, outbound hosts and PII fields (module.Context). Without Core, a
+	// module gets module.ErrNoCore for each access.
+	Core module.Core
 }
 
 // EmailReady tells if email.smtp can send an email: through SMTP or to the console.
@@ -99,8 +103,8 @@ func NewSet(cfg Config) *Set {
 	}
 	return &Set{
 		cfg:   cfg,
-		email: instances[email.Sender]{iface: module.EmailSenderV1},
-		sms:   instances[sms.Sender]{iface: module.SMSSenderV1},
+		email: instances[email.Sender]{iface: module.EmailSenderV1, core: cfg.Core},
+		sms:   instances[sms.Sender]{iface: module.SMSSenderV1, core: cfg.Core},
 	}
 }
 
@@ -134,6 +138,7 @@ const retryAfter = 10 * time.Second
 // instances keeps the instances of the modules of one interface.
 type instances[T any] struct {
 	iface *module.Interface[T]
+	core  module.Core
 	mu    sync.Mutex
 	slots map[string]*slot[T]
 }
@@ -169,7 +174,7 @@ func (in *instances[T]) get(ctx context.Context, id string) (T, error) {
 		var zero T
 		return zero, sl.err
 	}
-	v, err := module.New(in.iface, id, module.Context{Context: ctx, Logger: slog.Default()})
+	v, err := module.New(in.iface, id, module.Context{Context: ctx, Logger: slog.Default(), Core: in.core})
 	if err != nil {
 		sl.err, sl.failed = fmt.Errorf("connectors: %w", err), time.Now()
 		var zero T

@@ -398,7 +398,7 @@ func testBuildMakesBinary(t *testing.T, goflags string) {
 	if err != nil {
 		t.Fatalf("oathid version: %v\n%s", err, out)
 	}
-	for _, re := range []*regexp.Regexp{acme, regexp.MustCompile(`(?m)^  keys\.local +keys\.Driver/v1 +1\.0$`)} {
+	for _, re := range []*regexp.Regexp{acme, regexp.MustCompile(`(?m)^  keys\.local +keys\.Driver/v1 +1\.2$`)} {
 		if !re.Match(out) {
 			t.Errorf("oathid version does not match %s:\n%s", re, out)
 		}

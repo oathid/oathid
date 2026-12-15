@@ -1,6 +1,9 @@
 // Package modconfig does the check of the configuration of a module for a tenant:
 // the member of settings.module_config for the slot of the module. The configuration
 // schema of the module (module.Info.ConfigSchema) is a JSON Schema, draft 2020-12.
+//
+// A member of the schema with "x-oathid-secret": true names a tenant secret. The
+// package finds the secrets that the configurations of a tenant name.
 package modconfig
 
 import (
@@ -8,6 +11,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -107,9 +113,10 @@ func Validate(id string, cfg json.RawMessage) ([]FieldError, error) {
 	if err != nil {
 		return []FieldError{{Detail: "the configuration is not valid JSON"}}, nil
 	}
+	names := secretNames(e, raw)
 	err = s.Validate(v)
 	if err == nil {
-		return nil, nil
+		return names, nil
 	}
 	var ve *jsonschema.ValidationError
 	if !errors.As(err, &ve) {
@@ -120,7 +127,74 @@ func Validate(id string, cfg json.RawMessage) ([]FieldError, error) {
 	if len(out) == 0 {
 		out = append(out, FieldError{Detail: "the configuration does not agree with the schema of the module"})
 	}
-	return out, nil
+	return append(names, out...), nil
+}
+
+// secretNames returns the field errors of the members of the configuration that
+// name a tenant secret: each value must be a valid secret name. A value that is not
+// a string gets an error from the schema.
+func secretNames(e module.Entry, raw []byte) []FieldError {
+	var cfg map[string]any
+	if json.Unmarshal(raw, &cfg) != nil {
+		return nil
+	}
+	var out []FieldError
+	for _, m := range e.Secrets {
+		if v, ok := cfg[m].(string); ok && !ValidSecretName(v) {
+			out = append(out, FieldError{Pointer: "/" + pointerToken(m),
+				Detail: "the value must be the name of a tenant secret: " + secretNamePattern})
+		}
+	}
+	return out
+}
+
+func pointerToken(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "~", "~0"), "/", "~1")
+}
+
+// secretNamePattern is the pattern of the name of a tenant secret.
+const secretNamePattern = `^[a-z][a-z0-9_.-]{0,62}$`
+
+var secretNameRe = regexp.MustCompile(secretNamePattern)
+
+// ValidSecretName tells if name is a valid name of a tenant secret.
+func ValidSecretName(name string) bool { return secretNameRe.MatchString(name) }
+
+// SecretRef is a reference of a module configuration to a tenant secret.
+type SecretRef struct {
+	// Slot is the slot of the configuration.
+	Slot string
+	// Module is the module ID of the slot.
+	Module string
+	// Member is the member of the configuration that names the secret.
+	Member string
+	// Name is the name of the secret.
+	Name string
+}
+
+// SecretRefs returns the references to tenant secrets in the module configuration
+// of a tenant, in the sequence of the slots and the members. The arguments are the
+// members modules and module_config of the tenant settings. A slot whose module the
+// binary does not have gives no reference.
+func SecretRefs(modules map[string]string, configs map[string]json.RawMessage) []SecretRef {
+	var out []SecretRef
+	for _, slot := range slices.Sorted(maps.Keys(configs)) {
+		id := module.Selected(modules, slot)
+		e, ok := module.Get(id)
+		if !ok || len(e.Secrets) == 0 {
+			continue
+		}
+		var cfg map[string]any
+		if json.Unmarshal(configs[slot], &cfg) != nil {
+			continue
+		}
+		for _, m := range e.Secrets {
+			if name, ok := cfg[m].(string); ok {
+				out = append(out, SecretRef{Slot: slot, Module: id, Member: m, Name: name})
+			}
+		}
+	}
+	return out
 }
 
 // collect adds a field error for each leaf of the validation error.
@@ -128,7 +202,7 @@ func collect(ve *jsonschema.ValidationError, out *[]FieldError) {
 	if len(ve.Causes) == 0 {
 		var p strings.Builder
 		for _, t := range ve.InstanceLocation {
-			p.WriteString("/" + strings.ReplaceAll(strings.ReplaceAll(t, "~", "~0"), "/", "~1"))
+			p.WriteString("/" + pointerToken(t))
 		}
 		*out = append(*out, FieldError{Pointer: p.String(), Detail: ve.ErrorKind.LocalizedString(printer)})
 		return

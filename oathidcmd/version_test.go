@@ -50,7 +50,7 @@ func TestVersionOfThisBinary(t *testing.T) {
 	if !strings.HasPrefix(got, "oathid dev (commit none, built unknown)\n") {
 		t.Errorf("first line:\n%s", got)
 	}
-	if !regexp.MustCompile(`(?m)^  keys\.local +keys\.Driver/v1 +1\.0$`).MatchString(got) {
+	if !regexp.MustCompile(`(?m)^  keys\.local +keys\.Driver/v1 +1\.2$`).MatchString(got) {
 		t.Errorf("no keys.local:\n%s", got)
 	}
 	if strings.Contains(got, "warnings:") {

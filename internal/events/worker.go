@@ -45,6 +45,8 @@ type WorkerConfig struct {
 	HTTPClient *http.Client
 	// Out receives the console emails. The default is stdout.
 	Out io.Writer
+	// ModuleCore gives each connector module the accesses that it declared.
+	ModuleCore module.Core
 }
 
 // Worker delivers the outbox entries. It delivers each email through the email
@@ -67,7 +69,7 @@ func NewWorker(cfg WorkerConfig) *Worker {
 		cfg.HTTPClient = hooks.OutboundClient(10 * time.Second)
 	}
 	return &Worker{cfg: cfg, connectors: connectors.NewSet(connectors.Config{
-		SMTPURL: cfg.SMTPURL, ConsoleEmail: cfg.Console, Dev: cfg.Dev, Out: cfg.Out,
+		SMTPURL: cfg.SMTPURL, ConsoleEmail: cfg.Console, Dev: cfg.Dev, Out: cfg.Out, Core: cfg.ModuleCore,
 	})}
 }
 
