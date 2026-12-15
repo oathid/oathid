@@ -25,7 +25,10 @@ import (
 //     registration, an unknown identifier also gets this step, and each password is
 //     incorrect. For an unknown identifier, a disabled identity and an identity
 //     without a password, the step does a check against a dummy hash. Thus the
-//     response and its time do not tell which case it is. The step_up step of the
+//     response and its time do not tell which case it is. With the
+//     migrate_credential hook, an unknown identifier also gets this step, and the
+//     hook examines its password (migrate.go). The time of the hook call can then
+//     show that the identifier is not in the store. The step_up step of the
 //     settings and step_up flows also offers this step, if a recent sign-in is
 //     sufficient for the flow (passwordStepUp).
 //   - password_create: a new password. A registration shows it after the code to the
@@ -149,10 +152,10 @@ func (o *op) lookupIdentity(typ, value string) (*store.Identity, error) {
 
 // passwordIdentifier processes the identifier step with the password method. In the
 // sign_in flow, a known identifier goes to the password step. Without registration,
-// and with the sign-in form uniform, an unknown identifier also goes to the password
-// step. Else an unknown identifier
-// registers: the code step to the new address, then the password_create step. In the
-// registration flow, the code step follows as for the email code.
+// with the sign-in form uniform, and with the migrate_credential hook, an unknown
+// identifier also goes to the password step. Else an unknown identifier registers: the
+// code step to the new address, then the password_create step. In the registration
+// flow, the code step follows as for the email code.
 func (o *op) passwordIdentifier(raw, name string) error {
 	if o.f.Type == typeSignIn {
 		// A known identifier gets no code here, thus the regions of the SMS do not
@@ -165,7 +168,7 @@ func (o *op) passwordIdentifier(raw, name string) error {
 		if err != nil {
 			return err
 		}
-		if ident != nil || !o.d.Def.RegistrationEnabled || o.uniform() {
+		if ident != nil || !o.d.Def.RegistrationEnabled || o.uniform() || o.migrateHook() {
 			o.d.setIdentifier(typ, value)
 			o.d.IdentityID = ""
 			if ident != nil && ident.State == "active" {
@@ -251,7 +254,8 @@ func (o *op) passwordCredential(identityID string) (*store.Credential, string, e
 
 // passwordFactor does a check of the password of the identifier of the flow. An
 // incorrect password counts for the identifier and for the source in the risk
-// engine. The message is the same for each failure.
+// engine. The message is the same for each failure. The migrate_credential hook gets
+// the password of an unknown identifier after the risk engine evaluated the submit.
 func (o *op) passwordFactor(pw string) error {
 	in := o.riskInput()
 	in.PasswordSubmit = true
@@ -261,6 +265,11 @@ func (o *op) passwordFactor(pw string) error {
 			o.problem = o.rateLimited(until)
 		}
 		return err
+	}
+	if o.d.IdentityID == "" && o.migrateHook() {
+		if done, err := o.migrateCredential(pw); done || err != nil {
+			return err
+		}
 	}
 	cred, hash, err := o.passwordCredential(o.d.IdentityID)
 	if err != nil {

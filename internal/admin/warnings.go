@@ -11,6 +11,7 @@ import (
 // Tenant). The admin UI shows each code with the key warning.<code>.
 const (
 	warningBreachedPasswordsMissing = "breached_passwords_missing"
+	warningMigrateCredentialTiming  = "migrate_credential_timing"
 )
 
 // warningCheck finds one problem of the configuration of a tenant.
@@ -23,6 +24,7 @@ type warningCheck struct {
 // response. A new warning code is one more entry.
 var warningChecks = []warningCheck{
 	{warningBreachedPasswordsMissing, (*API).breachedPasswordsMissing},
+	{warningMigrateCredentialTiming, (*API).migrateCredentialTiming},
 }
 
 // tenantWarnings returns the codes of the warnings of the tenant. The list is empty
@@ -48,4 +50,12 @@ func (a *API) breachedPasswordsMissing(ctx context.Context, t *store.Tenant) (bo
 		return false, nil
 	}
 	return a.d.Store.Q().FlowMethodUsed(ctx, t.ID, "password")
+}
+
+// migrateCredentialTiming tells if the tenant has a migrate_credential hook and the
+// sign-in form uniform. The time of the hook call can then show that an identifier is
+// not in the store (record 0032, item 41).
+func (a *API) migrateCredentialTiming(_ context.Context, t *store.Tenant) (bool, error) {
+	hc := t.Settings.Hooks.MigrateCredential
+	return hc != nil && hc.URL != "" && t.Settings.UniformSignIn(), nil
 }

@@ -1,7 +1,8 @@
 // Package hooks calls the synchronous hooks of a tenant: before_registration,
-// after_registration and before_token. Each request has the Standard Webhooks
-// signature headers. Each hook of each tenant has a circuit breaker. When the breaker
-// is open, the failure policy of the hook applies immediately, without a call.
+// after_registration, before_token and migrate_credential. Each request has the
+// Standard Webhooks signature headers. Each hook of each tenant has a circuit breaker.
+// When the breaker is open, the failure policy of the hook applies immediately,
+// without a call.
 package hooks
 
 import (
@@ -31,9 +32,7 @@ const (
 	BeforeRegistrationHook = "before_registration"
 	AfterRegistrationHook  = "after_registration"
 	BeforeTokenHook        = "before_token"
-	// MigrateCredentialHook has a response schema. Issue #43 adds the call of the
-	// hook to the client.
-	MigrateCredentialHook = "migrate_credential"
+	MigrateCredentialHook  = "migrate_credential"
 )
 
 // Context is the context of a hook call.
@@ -71,12 +70,18 @@ type Client struct {
 	mk       *keys.MasterKey
 	http     *http.Client
 	breakers *breakers
+	// dev is the dev role: the migrate_credential hook can then use an http URL.
+	dev bool
 }
 
 // New makes a hook client.
 func New(mk *keys.MasterKey) *Client {
 	return &Client{mk: mk, http: OutboundClient(10 * time.Second), breakers: newBreakers(time.Now)}
 }
+
+// SetDev sets the dev role. In the dev role, the migrate_credential hook can use an
+// http URL, for local tests. Call it before the first hook call.
+func (c *Client) SetDev(dev bool) { c.dev = dev }
 
 // Sign returns the Standard Webhooks signature of a message with a secret
 // ("whsec_" and Base64).
@@ -103,7 +108,9 @@ func NewSecret() string {
 // call sends the hook request through the circuit breaker of the hook, and decodes
 // the response into out. It returns (false, nil) if the hook is not configured. If
 // the breaker is open, it returns errOpen immediately and does not call the hook.
-func (c *Client) call(ctx context.Context, t *store.Tenant, name string, hc *store.HookConfig, body map[string]any, out *decision) (bool, error) {
+// check, if not nil, does a check of the decoded response. Its error is a failure of
+// the call, and the breaker counts it.
+func (c *Client) call(ctx context.Context, t *store.Tenant, name string, hc *store.HookConfig, body map[string]any, out *decision, check func() error) (bool, error) {
 	if hc == nil || hc.URL == "" {
 		return false, nil
 	}
@@ -112,6 +119,11 @@ func (c *Client) call(ctx context.Context, t *store.Tenant, name string, hc *sto
 		return true, errOpen
 	}
 	err := c.send(ctx, t, name, hc, body, out)
+	if err == nil && check != nil {
+		if err = check(); err != nil {
+			err = fmt.Errorf("hooks: %s: %w", name, err)
+		}
+	}
 	c.breakers.done(t.ID, name, trial, outcomeOf(ctx, err))
 	return true, err
 }
@@ -124,8 +136,8 @@ func (c *Client) call(ctx context.Context, t *store.Tenant, name string, hc *sto
 //   - A response body that is not valid or does not agree with the schema of the hook
 //
 // A response with status 200 and the action deny that does not agree with the schema
-// gives errDenyNotValid. The result is then a deny. outcomeOf tells which errors the
-// breaker counts as failures.
+// gives errDenyNotValid, for a hook with the action deny (hasDeny). The result is then
+// a deny. outcomeOf tells which errors the breaker counts as failures.
 func (c *Client) send(ctx context.Context, t *store.Tenant, name string, hc *store.HookConfig, body map[string]any, out *decision) error {
 	body["hook"] = name
 	body["tenant_id"] = t.ID
@@ -174,12 +186,12 @@ func (c *Client) send(ctx context.Context, t *store.Tenant, name string, hc *sto
 	}
 	err = validateResponse(name, data)
 	if err == nil {
-		if *out, err = decodeDecision(data); err != nil {
+		if *out, err = decodeDecision(name, data); err != nil {
 			err = errDecode
 		}
 	}
 	if err != nil {
-		if isDeny(data) {
+		if hasDeny(name) && isDeny(data) {
 			return fmt.Errorf("hooks: %s: %w", name, errDenyNotValid)
 		}
 		return fmt.Errorf("hooks: %s: %w", name, err)
@@ -215,13 +227,31 @@ type decision struct {
 	AccessTokenClaims map[string]any
 	IDTokenClaims     map[string]any
 	Message           *Message
+	// Identity is the identity of a migrate_credential result, or nil.
+	Identity *migratedIdentity
+}
+
+// migratedIdentity is the member identity of a migrate_credential result.
+type migratedIdentity struct {
+	Traits      json.RawMessage
+	Identifiers []migratedIdentifier
+}
+
+// migratedIdentifier is an identifier of a migrate_credential result.
+type migratedIdentifier struct {
+	Type     string
+	Value    string
+	Verified bool
 }
 
 // decodeDecision decodes a response body that agrees with the schema of the hook. It
 // reads each member by its exact name, as the schema does. The decoder of
 // encoding/json also accepts a name with different letter case, for example ACTION in
 // place of action.
-func decodeDecision(data []byte) (decision, error) {
+func decodeDecision(name string, data []byte) (decision, error) {
+	if name == MigrateCredentialHook {
+		return decodeMigrate(data)
+	}
 	var d decision
 	var msg json.RawMessage
 	err := decodeMembers(data, map[string]any{
@@ -237,6 +267,33 @@ func decodeDecision(data []byte) (decision, error) {
 			return decision{}, err
 		}
 	}
+	return d, nil
+}
+
+// decodeMigrate decodes a migrate_credential result. It reads only the members of the
+// schema of the hook, by their exact names.
+func decodeMigrate(data []byte) (decision, error) {
+	var d decision
+	var ident json.RawMessage
+	if err := decodeMembers(data, map[string]any{"action": &d.Action, "identity": &ident}); err != nil {
+		return decision{}, err
+	}
+	if len(ident) == 0 || string(ident) == "null" {
+		return d, nil
+	}
+	mi := &migratedIdentity{}
+	var items []json.RawMessage
+	if err := decodeMembers(ident, map[string]any{"traits": &mi.Traits, "identifiers": &items}); err != nil {
+		return decision{}, err
+	}
+	for _, raw := range items {
+		var v migratedIdentifier
+		if err := decodeMembers(raw, map[string]any{"type": &v.Type, "value": &v.Value, "verified": &v.Verified}); err != nil {
+			return decision{}, err
+		}
+		mi.Identifiers = append(mi.Identifiers, v)
+	}
+	d.Identity = mi
 	return d, nil
 }
 
@@ -264,7 +321,7 @@ func (c *Client) BeforeRegistration(ctx context.Context, t *store.Tenant, schema
 	var d decision
 	called, err := c.call(ctx, t, BeforeRegistrationHook, hc, map[string]any{
 		"traits": traits, "schema_id": schemaID, "context": hctx,
-	}, &d)
+	}, &d, nil)
 	if !called {
 		return nil, nil
 	}
@@ -304,7 +361,7 @@ func (c *Client) AfterRegistration(t *store.Tenant, identityID string, traits js
 		defer cancel()
 		if _, err := c.call(ctx, t, AfterRegistrationHook, hc, map[string]any{
 			"identity": map[string]any{"id": identityID, "traits": traits}, "context": hctx,
-		}, nil); err != nil {
+		}, nil, nil); err != nil {
 			logFailure(ctx, AfterRegistrationHook, t.ID, err)
 		}
 	}()
@@ -341,7 +398,7 @@ func (c *Client) BeforeToken(ctx context.Context, t *store.Tenant, r TokenReques
 	called, err := c.call(ctx, t, BeforeTokenHook, hc, map[string]any{
 		"grant_type": r.GrantType, "client_id": r.ClientID, "subject": subject, "session_id": sid,
 		"scopes": r.Scopes, "claims": r.Claims,
-	}, &d)
+	}, &d, nil)
 	if !called {
 		return TokenResult{}, nil
 	}

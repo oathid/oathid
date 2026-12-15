@@ -317,7 +317,7 @@ func TestExactMemberNames(t *testing.T) {
 			srv.Close()
 		}
 	}
-	d, err := decodeDecision([]byte(`{"action":"allow","Action":"deny","message":{"key":"a","KEY":"b"},"Traits":{"x":1}}`))
+	d, err := decodeDecision(BeforeRegistrationHook, []byte(`{"action":"allow","Action":"deny","message":{"key":"a","KEY":"b"},"Traits":{"x":1}}`))
 	if err != nil || d.Action != "allow" || d.Message.Key != "a" || d.Traits != nil {
 		t.Fatalf("decision %+v err %v", d, err)
 	}

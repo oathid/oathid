@@ -463,7 +463,7 @@ func TestBreakerAfterRegistration(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if _, err := c.call(context.Background(), tn, AfterRegistrationHook, tn.Settings.Hooks.AfterRegistration, map[string]any{}, nil); !errors.Is(err, errOpen) {
+	if _, err := c.call(context.Background(), tn, AfterRegistrationHook, tn.Settings.Hooks.AfterRegistration, map[string]any{}, nil, nil); !errors.Is(err, errOpen) {
 		t.Fatalf("err %v, want errOpen", err)
 	}
 	if n := hits.Load(); n != breakerThreshold {

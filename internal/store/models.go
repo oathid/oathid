@@ -79,6 +79,10 @@ type HookSettings struct {
 	BeforeRegistration *HookConfig `json:"before_registration,omitempty"`
 	AfterRegistration  *HookConfig `json:"after_registration,omitempty"`
 	BeforeToken        *HookConfig `json:"before_token,omitempty"`
+	// MigrateCredential moves an account of an earlier store at its first sign-in
+	// with a password (issue #43). Its request contains the password, thus its URL
+	// uses https.
+	MigrateCredential *HookConfig `json:"migrate_credential,omitempty"`
 }
 
 // HookConfig is the configuration of one hook.

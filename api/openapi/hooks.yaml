@@ -332,8 +332,8 @@ components:
           type: string
           enum: [migrate, reject, not_found]
         identity:
-          type: object
-          description: '`migrate` only, and then it is necessary. The identity schema validates the traits.'
+          type: [object, 'null']
+          description: '`migrate` only, and then it is necessary. The identity schema validates the traits. `null` is the same as no member.'
           required: [traits, identifiers]
           properties:
             traits:
