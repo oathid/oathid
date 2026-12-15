@@ -2247,7 +2247,8 @@ components:
               pointer gives the location in the configuration.
             - `not_found`: the binary has no module of the slot.
           additionalProperties:
-            type: object
+            type: [object, 'null']
+            description: The configuration of the slot. In a merge patch, `null` removes it. A response never gives `null`.
           example:
             sms.provider:
               region: eu

@@ -339,6 +339,11 @@ paths:
         the response is `404` with the problem `not_found`. A completed or failed flow
         gives `409` with the problem `flow_not_active`. An expired flow gives `410` with
         the problem `flow_expired`.
+
+        Credentials: the empty alternative `{}` of `security` applies only in native
+        mode, with the query parameter `start`. In browser mode, the flow cookie is
+        necessary (and the session cookie for the `settings` flow): without it, the
+        response is `403` with the problem `forbidden`.
       security:
         - flowCookie: []
         - flowCookie: []
@@ -450,6 +455,12 @@ paths:
 
         A disabled connection gives the step message `error.connection_failed` and the
         `303` to the UI. An unknown connection gives `404` with the problem `not_found`.
+
+        Credentials: the empty alternative `{}` of `security` applies only to a native
+        flow, where `state` binds the request to the flow. In browser mode, the flow
+        cookie is necessary, together with `state` (or `RelayState` and
+        `InResponseTo`). Without the flow cookie, the upstream sign-in stops with
+        `error.connection_failed`.
       security:
         - flowCookie: []
         - {}
@@ -497,6 +508,10 @@ paths:
         That `GET` is a top-level navigation to the issuer origin, thus it has the flow
         cookie. It does the cookie check and then uses the kept values. No cookie of
         OathID has `SameSite=None`.
+
+        Credentials: `security` is empty, because a browser does not send the flow
+        cookie with a cross-site `POST`. This `POST` only keeps the values. The `GET`
+        with `resume` does the check of the flow cookie in browser mode.
       security: []
       requestBody:
         required: true
