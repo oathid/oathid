@@ -15,6 +15,7 @@ import (
 	"github.com/oathid/oathid/internal/audit"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/id"
+	"github.com/oathid/oathid/internal/importer"
 	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/risk"
 	"github.com/oathid/oathid/internal/session"
@@ -124,6 +125,10 @@ func (a *API) Routes(r chi.Router) {
 			r.With(write).Patch("/webhooks/{webhook_id}", a.updateWebhook)
 			r.With(write).Delete("/webhooks/{webhook_id}", a.deleteWebhook)
 			r.With(write, a.idempotent).Post("/webhooks/{webhook_id}/test", a.testWebhook)
+
+			r.With(read).Get("/identity-imports", a.listIdentityImports)
+			r.With(write, a.idempotentStream(importer.MaxBody)).Post("/identity-imports", a.startIdentityImport)
+			r.With(read).Get("/identity-imports/{import_id}", a.getIdentityImport)
 
 			r.With(all).Get("/audit-events", a.listAuditEvents)
 		})

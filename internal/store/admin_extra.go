@@ -56,14 +56,24 @@ func (q *Q) ClaimIdempotent(ctx context.Context, scope, key string, requestHash 
 	return ok, nil
 }
 
-// FinishIdempotent writes the response of a claimed idempotency key.
+// FinishIdempotent writes the response of a claimed idempotency key, and the hash of
+// the request. The claim of a streamed request has no hash: the hash is known only
+// after the handler read the body.
 func (q *Q) FinishIdempotent(ctx context.Context, r *IdempotentResponse) error {
 	headers := []byte(r.Headers)
 	if len(headers) == 0 {
 		headers = []byte("{}")
 	}
-	return one(q.db.Exec(ctx, `UPDATE idempotency_keys SET status = $3, headers = $4, body = $5
-		WHERE scope = $1 AND key = $2 AND status = 0`, r.Scope, r.Key, r.Status, headers, r.Body))
+	return one(q.db.Exec(ctx, `UPDATE idempotency_keys SET status = $3, headers = $4, body = $5, request_hash = $6
+		WHERE scope = $1 AND key = $2 AND status = 0`, r.Scope, r.Key, r.Status, headers, r.Body, r.RequestHash))
+}
+
+// TouchIdempotent sets the time of the marker of a claimed idempotency key to now.
+// Thus a request that takes more than one minute keeps its key (ClaimIdempotent).
+func (q *Q) TouchIdempotent(ctx context.Context, scope, key string) error {
+	_, err := q.db.Exec(ctx, `UPDATE idempotency_keys SET created_at = now() WHERE scope = $1 AND key = $2 AND status = 0`,
+		scope, key)
+	return err
 }
 
 // ReleaseIdempotent removes the marker of a claimed idempotency key that got no

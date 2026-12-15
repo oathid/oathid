@@ -5,13 +5,17 @@
 // The verification reads the algorithm and the parameters from the hash. Thus a
 // hash with earlier parameters stays valid after a change of the parameters, and
 // NeedsRehash tells the caller to replace it at the next correct sign-in. Each
-// algorithm of the verification is one entry in the table verifiers. Other
-// algorithms, for example the hashes of an identity import, add their entries
-// there.
+// algorithm of the verification is one entry in the table verifiers.
+//
+// The hashes of an identity import (issue #42) can also be PBKDF2-SHA256, scrypt or
+// bcrypt hashes. Each algorithm has limits for its parameters. Thus a hash from an
+// import cannot make one verification use a very large quantity of memory or time.
 //
 // The package normalizes each password with Unicode NFKC before the length check, the
-// hash and the verification (NIST SP 800-63B-4). It never writes a password to a log
-// or to an error.
+// hash and the verification (NIST SP 800-63B-4). An imported hash can be the hash of
+// the password as the person typed it, because the earlier system did not normalize
+// it. Thus the verification also tries the typed form if the NFKC form does not
+// agree. The package never writes a password to a log or to an error.
 package password
 
 import (
@@ -40,14 +44,38 @@ func Normalize(p string) string { return norm.NFKC.String(p) }
 // normalization.
 func Length(p string) int { return utf8.RuneCountInString(Normalize(p)) }
 
-// verifier does a check of a normalized password against a hash of one algorithm.
-// It returns ErrMalformed if the hash is not valid for the algorithm.
-type verifier func(normalized, encoded string) (bool, error)
+// verifier is the check and the verification of the hashes of one algorithm.
+type verifier struct {
+	// check reads a hash without a hash calculation. It returns ErrMalformed if the
+	// hash does not have the syntax of the algorithm, or if a parameter is outside
+	// the limits.
+	check func(encoded string) error
+	// verify does a check of a password against a hash. It returns ErrMalformed as
+	// check does.
+	verify func(password, encoded string) (bool, error)
+}
 
 // verifiers are the algorithms of the verification, by the PHC identifier of the
-// algorithm.
+// algorithm. The identifier of a bcrypt hash is its version: 2a, 2b or 2y.
 var verifiers = map[string]verifier{
-	argon2idID: verifyArgon2id,
+	argon2idID: {check: checkArgon2id, verify: verifyArgon2id},
+	pbkdf2ID:   {check: checkPBKDF2, verify: verifyPBKDF2},
+	scryptID:   {check: checkScrypt, verify: verifyScrypt},
+	"2a":       {check: checkBcrypt, verify: verifyBcrypt},
+	"2b":       {check: checkBcrypt, verify: verifyBcrypt},
+	"2y":       {check: checkBcrypt, verify: verifyBcrypt},
+}
+
+// CheckHash tells if OathID can do a check of a password against the hash. The hash
+// must have a known algorithm, the syntax of that algorithm and parameters in the
+// limits. CheckHash does no hash calculation. It returns ErrMalformed if the hash is
+// not valid. The error does not contain the hash.
+func CheckHash(encoded string) error {
+	v, ok := verifiers[algorithm(encoded)]
+	if !ok {
+		return ErrMalformed
+	}
+	return v.check(encoded)
 }
 
 // algorithm returns the PHC identifier of a hash: the text between the first two "$"
@@ -97,18 +125,32 @@ func Hash(ctx context.Context, p string) (string, error) {
 // dummy hash, thus a hash that is not valid takes the same time as a valid hash. The
 // time of the check does not depend on the position of the first byte that is
 // different.
+//
+// Verify does a check of the NFKC form of the password first. If that form does not
+// agree, and the typed form is different, it does a check of the typed form. Cause:
+// an imported hash can be the hash of the typed form. The second check cannot agree
+// with a hash that OathID made. That hash is the hash of an NFKC form, and the NFKC
+// form of an NFKC form is the same text. The second check occurs for each algorithm
+// and for the dummy hash. Thus the number of checks does not tell if an account
+// exists.
 func Verify(ctx context.Context, p, encoded string) (bool, error) {
 	var match bool
 	var err error
 	serr := withSlot(ctx, func() {
 		normalized := Normalize(p)
 		if v, ok := verifiers[algorithm(encoded)]; ok {
-			match, err = v(normalized, encoded)
+			match, err = v.verify(normalized, encoded)
+			if err == nil && !match && p != normalized {
+				match, err = v.verify(p, encoded)
+			}
 		} else {
 			err = ErrMalformed
 		}
 		if errors.Is(err, ErrMalformed) {
 			_, _ = verifyArgon2id(normalized, Dummy())
+			if p != normalized {
+				_, _ = verifyArgon2id(p, Dummy())
+			}
 			match = false
 		}
 	})

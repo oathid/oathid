@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"hash"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oathid/oathid/internal/httpx"
@@ -246,12 +248,31 @@ func strPtr(s string) *string {
 // maxIdempotencyKey is the maximum length of an Idempotency-Key header.
 const maxIdempotencyKey = 255
 
+// idempotencyTouch is the interval of the updates of the marker of a streamed request.
+// A marker that is more than one minute old is free for a new claim
+// (store.ClaimIdempotent), and the upload of a large body can take more time.
+var idempotencyTouch = 20 * time.Second
+
 // idempotent returns the stored response again for a repeated Idempotency-Key. The
 // scope of a key is the API key, the method and the path. A repeated key with a
 // different body gets idempotency_key_reused. A repeated key while the first request
 // is in progress gets conflict. Only 2xx responses are stored. The stored body is
 // encrypted with the master key, because it can hold a secret.
-func (a *API) idempotent(next http.Handler) http.Handler {
+func (a *API) idempotent(next http.Handler) http.Handler { return a.idempotency(next, 0) }
+
+// idempotentStream is idempotent for a body that the handler reads as a stream, with
+// a maximum of limit bytes. The middleware does not keep the body in memory. It
+// calculates the hash of the body while the handler reads it. Thus the claim of the
+// key has no hash, and a repeated key while the first request is in progress gets
+// conflict for each body. For a repeated key after the first response, the
+// middleware reads the body to calculate its hash. A body that is larger than limit
+// gets payload_too_large.
+func (a *API) idempotentStream(limit int64) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler { return a.idempotency(next, limit) }
+}
+
+// idempotency is idempotent, or idempotentStream if stream is more than 0.
+func (a *API) idempotency(next http.Handler, stream int64) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 		if key == "" {
@@ -262,25 +283,32 @@ func (a *API) idempotent(next http.Handler) http.Handler {
 			httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "the Idempotency-Key header is too long"))
 			return
 		}
-		body, err := io.ReadAll(io.LimitReader(r.Body, httpx.MaxBody+1))
-		if err != nil {
-			httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "cannot read the body"))
-			return
+		// sum is the hash of the body. For a streamed body, the claim has an empty
+		// hash, and the stored response gets the hash.
+		sum := []byte{}
+		if stream == 0 {
+			body, err := io.ReadAll(io.LimitReader(r.Body, httpx.MaxBody+1))
+			if err != nil {
+				httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "cannot read the body"))
+				return
+			}
+			if len(body) > httpx.MaxBody {
+				httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "the body is too large"))
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			s := sha256.Sum256(body)
+			sum = s[:]
 		}
-		if len(body) > httpx.MaxBody {
-			httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "the body is too large"))
-			return
-		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		sum := sha256.Sum256(body)
 		scope := apiKeyFrom(r.Context()).ID + " " + r.Method + " " + r.URL.Path
 		aad := "idempotency:" + scope + "\x00" + key
 		ctx := r.Context()
 		q := a.d.Store.Q()
 
 		claimed := false
+		var err error
 		for attempt := 0; attempt < 2 && !claimed; attempt++ {
-			if claimed, err = q.ClaimIdempotent(ctx, scope, key, sum[:]); err != nil {
+			if claimed, err = q.ClaimIdempotent(ctx, scope, key, sum); err != nil {
 				httpx.WriteProblem(w, r, err)
 				return
 			}
@@ -296,7 +324,17 @@ func (a *API) idempotent(next http.Handler) http.Handler {
 				httpx.WriteProblem(w, r, err)
 				return
 			}
-			if !bytes.Equal(stored.RequestHash, sum[:]) {
+			if stream > 0 {
+				if stored.Status == 0 {
+					httpx.WriteProblem(w, r, httpx.E(httpx.ErrConflict, "a request with this idempotency key is in progress"))
+					return
+				}
+				if sum, err = streamHash(w, r.Body, stream); err != nil {
+					httpx.WriteProblem(w, r, err)
+					return
+				}
+			}
+			if !bytes.Equal(stored.RequestHash, sum) {
 				httpx.WriteProblem(w, r, httpx.E(httpx.ErrIdempotencyKeyReused, ""))
 				return
 			}
@@ -321,12 +359,46 @@ func (a *API) idempotent(next http.Handler) http.Handler {
 				}
 			}
 		}()
+		var hasher hash.Hash
+		stop := make(chan struct{})
+		var touching sync.WaitGroup
+		if stream > 0 {
+			hasher = sha256.New()
+			r.Body = struct {
+				io.Reader
+				io.Closer
+			}{io.TeeReader(r.Body, hasher), r.Body}
+			touching.Add(1)
+			go func() {
+				defer touching.Done()
+				t := time.NewTicker(idempotencyTouch)
+				defer t.Stop()
+				for {
+					select {
+					case <-stop:
+						return
+					case <-t.C:
+						if err := q.TouchIdempotent(bg, scope, key); err != nil {
+							slog.WarnContext(ctx, "update the idempotency key", "err", err)
+						}
+					}
+				}
+			}()
+		}
 		rec := &recorder{header: http.Header{}}
 		next.ServeHTTP(rec, r)
+		close(stop)
+		touching.Wait()
 		if rec.status == 0 {
 			rec.status = http.StatusOK
 		}
 		if rec.status >= 200 && rec.status < 300 {
+			if hasher != nil {
+				// The handler read the full body. The hash includes a rest that it
+				// did not read, with the limit.
+				_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, stream+1))
+				sum = hasher.Sum(nil)
+			}
 			headers := map[string]string{}
 			for _, name := range []string{"Content-Type", "ETag", "Location"} {
 				if v := rec.header.Get(name); v != "" {
@@ -335,7 +407,7 @@ func (a *API) idempotent(next http.Handler) http.Handler {
 			}
 			hb, _ := json.Marshal(headers)
 			if err := q.FinishIdempotent(bg, &store.IdempotentResponse{
-				Scope: scope, Key: key, RequestHash: sum[:], Status: rec.status, Headers: hb,
+				Scope: scope, Key: key, RequestHash: sum, Status: rec.status, Headers: hb,
 				Body: a.d.Keys.MasterKey().Seal(rec.body.Bytes(), aad),
 			}); err != nil {
 				slog.WarnContext(ctx, "store the idempotent response", "err", err)
@@ -349,6 +421,20 @@ func (a *API) idempotent(next http.Handler) http.Handler {
 		w.WriteHeader(rec.status)
 		_, _ = w.Write(rec.body.Bytes())
 	})
+}
+
+// streamHash reads a body of a maximum of limit bytes and returns its SHA-256 hash. It
+// does not keep the body in memory. A larger body gives payload_too_large.
+func streamHash(w http.ResponseWriter, body io.Reader, limit int64) ([]byte, error) {
+	h := sha256.New()
+	if _, err := io.Copy(h, http.MaxBytesReader(w, io.NopCloser(body), limit)); err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			return nil, httpx.E(httpx.ErrPayloadTooLarge, "the body is larger than the maximum of the endpoint")
+		}
+		return nil, httpx.E(httpx.ErrInvalidRequest, "cannot read the body")
+	}
+	return h.Sum(nil), nil
 }
 
 // replay writes a stored response again.

@@ -32,6 +32,9 @@ const (
 	Device      = "dvc"
 )
 
+// IdentityImport is the ID prefix of an identity import job.
+const IdentityImport = "imp"
+
 // New returns a new ID with the prefix, for example "flw_01JF6R...".
 func New(prefix string) string {
 	return prefix + "_" + ulid.Make().String()

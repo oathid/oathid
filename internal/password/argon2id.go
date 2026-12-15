@@ -126,12 +126,18 @@ func parseArgon2id(encoded string) (argonParams, error) {
 	return p, nil
 }
 
-// verifyArgon2id does a check of a normalized password against an Argon2id hash.
-func verifyArgon2id(normalized, encoded string) (bool, error) {
+// checkArgon2id reads an Argon2id hash without a hash calculation.
+func checkArgon2id(encoded string) error {
+	_, err := parseArgon2id(encoded)
+	return err
+}
+
+// verifyArgon2id does a check of a password against an Argon2id hash.
+func verifyArgon2id(password, encoded string) (bool, error) {
 	p, err := parseArgon2id(encoded)
 	if err != nil {
 		return false, err
 	}
-	key := argon2.IDKey([]byte(normalized), p.salt, p.time, p.memory, p.threads, uint32(len(p.key)))
+	key := argon2.IDKey([]byte(password), p.salt, p.time, p.memory, p.threads, uint32(len(p.key)))
 	return subtle.ConstantTimeCompare(key, p.key) == 1, nil
 }

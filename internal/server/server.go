@@ -25,6 +25,7 @@ import (
 	"github.com/oathid/oathid/internal/hooks"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/id"
+	"github.com/oathid/oathid/internal/importer"
 	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/modconfig"
 	"github.com/oathid/oathid/internal/oidc"
@@ -67,6 +68,8 @@ type App struct {
 	OIDC     *oidc.Provider
 	Admin    *admin.API
 	Worker   *events.Worker
+	// Imports runs the identity import jobs.
+	Imports *importer.Worker
 	// FlowLimit is the rate limit of the Flow API. Nil means no limit.
 	FlowLimit *httpx.RateLimiter
 	// Build is the build information of the oathid_build_info metric.
@@ -143,6 +146,7 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	a.Worker = events.NewWorker(events.WorkerConfig{
 		Store: s, MasterKey: km.MasterKey(), SMTPURL: cfg.SMTPURL, Console: consoleEmail(cfg), Dev: cfg.Dev,
 	})
+	a.Imports = importer.NewWorker(s, 0)
 	return a, nil
 }
 
@@ -370,7 +374,7 @@ func Run(ctx context.Context, cfg config.Config, build BuildInfo) error {
 		slog.WarnContext(ctx, w)
 	}
 
-	errc := make(chan error, 3)
+	errc := make(chan error, 4)
 	var servers []*http.Server
 	if cfg.RunsAPI() {
 		for _, l := range []struct {
@@ -392,6 +396,11 @@ func Run(ctx context.Context, cfg config.Config, build BuildInfo) error {
 		go func() {
 			if err := app.Worker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 				errc <- fmt.Errorf("worker: %w", err)
+			}
+		}()
+		go func() {
+			if err := app.Imports.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				errc <- fmt.Errorf("identity import worker: %w", err)
 			}
 		}()
 		go app.cleanup(ctx)
