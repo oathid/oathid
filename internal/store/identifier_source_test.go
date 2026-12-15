@@ -51,8 +51,9 @@ func sourceOf(t *testing.T, s *store.Store, tenantID, value string) string {
 }
 
 // TestIdentifierSource makes sure that a sign-in finds an identity only through a
-// verified identifier, or through an unverified identifier that no hook and no
-// connection added (record 0032, item 12).
+// verified identifier, or through an unverified identifier that no hook, no
+// connection and no person added (record 0032, items 12 and 28). A person gives an
+// unverified identifier in the profile step.
 func TestIdentifierSource(t *testing.T) {
 	s := storetest.New(t)
 	ctx := context.Background()
@@ -68,7 +69,8 @@ func TestIdentifierSource(t *testing.T) {
 		{"hook@example.com", store.IdentifierSourceHook, false, false},
 		{"conn@example.com", store.IdentifierSourceConnection, false, false},
 		{"hook-verified@example.com", store.IdentifierSourceHook, true, true},
-		{"person@example.com", store.IdentifierSourcePerson, false, true},
+		{"person@example.com", store.IdentifierSourcePerson, false, false},
+		{"person-verified@example.com", store.IdentifierSourcePerson, true, true},
 		{"admin@example.com", store.IdentifierSourceAdmin, false, true},
 		{"import@example.com", store.IdentifierSourceImport, false, true},
 		{"unknown@example.com", "", false, true},
@@ -103,17 +105,17 @@ func TestIdentifierSource(t *testing.T) {
 		}
 	}
 
-	// DeleteUnprovedIdentifier removes only an unverified identifier from a hook or a
-	// connection, and only of the named identity.
+	// DeleteUnprovedIdentifier removes only an unverified identifier from a hook, a
+	// connection or a person, and only of the named identity.
 	if _, err := q.DeleteUnprovedIdentifier(ctx, tid, "idn_b", "email", "hook@example.com"); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("a different identity: %v", err)
 	}
-	for _, v := range []string{"hook-verified@example.com", "person@example.com", "admin@example.com", "import@example.com", "unknown@example.com"} {
+	for _, v := range []string{"hook-verified@example.com", "person-verified@example.com", "admin@example.com", "import@example.com", "unknown@example.com"} {
 		if _, err := q.DeleteUnprovedIdentifier(ctx, tid, "idn_a", "email", v); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("%s: %v", v, err)
 		}
 	}
-	for v, want := range map[string]string{"hook@example.com": "hook", "conn@example.com": "connection"} {
+	for v, want := range map[string]string{"hook@example.com": "hook", "conn@example.com": "connection", "person@example.com": "person"} {
 		if src, err := q.DeleteUnprovedIdentifier(ctx, tid, "idn_a", "email", v); err != nil || src != want {
 			t.Errorf("%s: %q %v", v, src, err)
 		}
@@ -129,10 +131,10 @@ func TestIdentifierSource(t *testing.T) {
 	}
 
 	// SetIdentifierVerified changes only an identifier of the named identity.
-	if err := q.SetIdentifierVerified(ctx, tid, "idn_b", "email", "person@example.com", now); !errors.Is(err, store.ErrNotFound) {
+	if err := q.SetIdentifierVerified(ctx, tid, "idn_b", "email", "admin@example.com", now); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("a different identity: %v", err)
 	}
-	if err := q.SetIdentifierVerified(ctx, tid, "idn_a", "email", "person@example.com", now); err != nil {
+	if err := q.SetIdentifierVerified(ctx, tid, "idn_a", "email", "admin@example.com", now); err != nil {
 		t.Error(err)
 	}
 }
@@ -309,8 +311,10 @@ func TestEraseIdentitySkipsAddressesFromAHook(t *testing.T) {
 	ctx := context.Background()
 	q := s.Q()
 	tid := sourceTenant(t, s)
+	verifiedAt := time.Now().UTC()
 	for _, idf := range []*store.Identifier{
-		{TenantID: tid, Type: "email", Value: "a@example.com", IdentityID: "idn_a", Source: store.IdentifierSourcePerson},
+		{TenantID: tid, Type: "email", Value: "a@example.com", IdentityID: "idn_a", Source: store.IdentifierSourcePerson,
+			Verified: true, VerifiedAt: &verifiedAt},
 		{TenantID: tid, Type: "email", Value: "victim@example.com", IdentityID: "idn_a", Source: store.IdentifierSourceHook},
 		{TenantID: tid, Type: "email", Value: "old@example.com", IdentityID: "idn_b", Source: store.IdentifierSourceHook},
 	} {

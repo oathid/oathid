@@ -1303,6 +1303,124 @@
       }
     },
     {
+      "id": "sign_in.native.profile",
+      "description": "The profile step: one input for each necessary trait of the identity schema that the identity does not have. A string trait gives text, and an integer trait gives text with inputmode numeric.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "profile",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "profile_intro",
+                "text": {
+                  "key": "info.profile",
+                  "text": "Complete your profile to continue.",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "traits.name",
+                "input_type": "text",
+                "required": true,
+                "label": {
+                  "key": "field.name",
+                  "text": "Name"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "traits.customer_number",
+                "input_type": "text",
+                "required": true,
+                "label": {
+                  "key": "field.customer_number",
+                  "text": "Customer number"
+                },
+                "attributes": {
+                  "inputmode": "numeric"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "submit",
+                "label": {
+                  "key": "button.continue",
+                  "text": "Continue"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "profile",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "profile_intro",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "traits.name",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "traits.customer_number",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
       "id": "sign_in.native.completed",
       "description": "A completed native sign-in: the result authorization_code.",
       "source": "flow_api",
@@ -9227,124 +9345,6 @@
               {
                 "type": "redirect",
                 "name": "connection",
-                "group": null,
-                "messages": []
-              },
-              {
-                "type": "button",
-                "name": "action",
-                "group": null,
-                "messages": []
-              }
-            ]
-          },
-          "result": null
-        },
-        "unknown": [],
-        "ignored": []
-      }
-    },
-    {
-      "id": "sign_in.native.profile",
-      "description": "The profile step: one input for each necessary trait of the identity schema that the identity does not have. A string trait gives text, and an integer trait gives text with inputmode numeric.",
-      "source": "flow_api",
-      "response": {
-        "status": 200,
-        "headers": {
-          "Content-Type": "application/json"
-        },
-        "body": {
-          "client_id": "cli_sample",
-          "expires_at": "2026-12-14T09:15:00Z",
-          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-          "issued_at": "2026-12-14T09:00:00Z",
-          "locale": "en",
-          "mode": "native",
-          "result": null,
-          "return_to": null,
-          "state": "active",
-          "step": {
-            "messages": [],
-            "name": "profile",
-            "nodes": [
-              {
-                "messages": [],
-                "name": "profile_intro",
-                "text": {
-                  "key": "info.profile",
-                  "text": "Complete your profile to continue.",
-                  "type": "info"
-                },
-                "type": "text"
-              },
-              {
-                "input_type": "text",
-                "label": {
-                  "key": "field.name",
-                  "text": "Name"
-                },
-                "messages": [],
-                "name": "traits.name",
-                "required": true,
-                "type": "input"
-              },
-              {
-                "attributes": {
-                  "inputmode": "numeric"
-                },
-                "input_type": "text",
-                "label": {
-                  "key": "field.customer_number",
-                  "text": "Customer number"
-                },
-                "messages": [],
-                "name": "traits.customer_number",
-                "required": true,
-                "type": "input"
-              },
-              {
-                "label": {
-                  "key": "button.continue",
-                  "text": "Continue"
-                },
-                "messages": [],
-                "name": "action",
-                "type": "button",
-                "value": "submit"
-              }
-            ]
-          },
-          "type": "sign_in"
-        }
-      },
-      "expect": {
-        "outcome": "flow",
-        "flow": {
-          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-          "type": "sign_in",
-          "mode": "native",
-          "state": "active",
-          "flow_token": null,
-          "csrf_token": null,
-          "step": {
-            "name": "profile",
-            "messages": [],
-            "nodes": [
-              {
-                "type": "text",
-                "name": "profile_intro",
-                "group": null,
-                "messages": []
-              },
-              {
-                "type": "input",
-                "name": "traits.name",
-                "group": null,
-                "messages": []
-              },
-              {
-                "type": "input",
-                "name": "traits.customer_number",
                 "group": null,
                 "messages": []
               },

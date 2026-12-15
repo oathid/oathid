@@ -336,6 +336,13 @@ func ContractSamples() ([]ContractSample, error) {
 			typ: typeSignIn, mode: modeBrowser, step: stepConsent, data: func(d *flowData) {
 				d.Consent = &ConsentRequest{ClientName: "Partner shop", Scopes: []string{"openid", "email", "offline_access"}}
 			}},
+		{id: "sign_in.native.profile", desc: "The profile step: one input for each necessary trait of the identity schema that the identity does not have. A string trait gives text, and an integer trait gives text with inputmode numeric.",
+			typ: typeSignIn, mode: modeNative, step: stepProfile, data: func(d *flowData) {
+				d.profileView = &profileView{fields: []identity.Property{
+					{Name: "name", Type: "string", Required: true},
+					{Name: "customer_number", Type: "integer", Title: "Customer number", Required: true},
+				}}
+			}},
 		{id: "sign_in.native.completed", desc: "A completed native sign-in: the result authorization_code.",
 			typ: typeSignIn, mode: modeNative, state: stateCompleted, result: codeResult},
 		{id: "sign_in.browser.completed", desc: "A completed browser sign-in: the result session.",

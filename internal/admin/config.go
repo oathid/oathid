@@ -135,6 +135,7 @@ type flowDefOut struct {
 	Methods             []string  `json:"methods"`
 	RegistrationEnabled bool      `json:"registration_enabled"`
 	PasskeyEnrollment   string    `json:"passkey_enrollment,omitempty"`
+	ProfileStep         string    `json:"profile_step,omitempty"`
 	SchemaID            string    `json:"schema_id,omitempty"`
 	UpdatedAt           time.Time `json:"updated_at"`
 }
@@ -146,11 +147,19 @@ func flowDefView(d *store.FlowDefinition, t *store.Tenant) flowDefOut {
 	if d.Version == 0 || updated.IsZero() {
 		updated = t.CreatedAt
 	}
-	return flowDefOut{
+	out := flowDefOut{
 		Type: d.Type, Enabled: d.Definition.Enabled, Methods: nz(d.Definition.Methods),
 		RegistrationEnabled: d.Definition.RegistrationEnabled, PasskeyEnrollment: d.Definition.PasskeyEnrollment,
 		SchemaID: d.Definition.SchemaID, UpdatedAt: utc(updated),
 	}
+	// A definition of an earlier release has no profile_step: it uses the default.
+	if store.HasProfileStep(d.Type) {
+		out.ProfileStep = d.Definition.ProfileStep
+		if out.ProfileStep == "" {
+			out.ProfileStep = store.ProfileStepMissingTraits
+		}
+	}
+	return out
 }
 
 func flowType(r *http.Request) (string, error) {
@@ -197,6 +206,7 @@ func (a *API) putFlowDefinition(w http.ResponseWriter, r *http.Request) {
 		Methods             []string `json:"methods"`
 		RegistrationEnabled *bool    `json:"registration_enabled"`
 		PasskeyEnrollment   *string  `json:"passkey_enrollment"`
+		ProfileStep         *string  `json:"profile_step"`
 		SchemaID            *string  `json:"schema_id"`
 	}
 	if err := decodeInto(raw, &body); err != nil {
@@ -241,6 +251,16 @@ func (a *API) putFlowDefinition(w http.ResponseWriter, r *http.Request) {
 		}
 		doc.PasskeyEnrollment = *body.PasskeyEnrollment
 	}
+	if body.ProfileStep != nil {
+		switch {
+		case !store.HasProfileStep(ft):
+			e.add("/profile_step", "not_permitted", "only the sign_in and registration flows have the profile step")
+		case *body.ProfileStep != store.ProfileStepMissingTraits && *body.ProfileStep != store.ProfileStepRegistration:
+			e.add("/profile_step", "invalid_enum", "the value must be missing_traits or registration")
+		default:
+			doc.ProfileStep = *body.ProfileStep
+		}
+	}
 	if body.SchemaID != nil {
 		doc.SchemaID = *body.SchemaID
 	}
@@ -268,6 +288,11 @@ func (a *API) putFlowDefinition(w http.ResponseWriter, r *http.Request) {
 		}
 		if slices.Contains(doc.Methods, "sms_code") {
 			if err := checkSMSMethod(ctx, q, t.ID, doc.SchemaID); err != nil {
+				return err
+			}
+		}
+		if store.HasProfileStep(ft) {
+			if err := checkProfileSchema(ctx, q, t.ID, doc.SchemaID); err != nil {
 				return err
 			}
 		}
@@ -339,6 +364,30 @@ func checkSMSMethod(ctx context.Context, q *store.Q, tenantID, schemaID string) 
 	if trait, err := identity.IdentifierTrait(sch, identity.TypePhone); err != nil || trait == "" {
 		return httpx.Invalid(httpx.FieldError{Pointer: "/methods", Code: "not_permitted",
 			Detail: "the method sms_code needs an identity schema with a phone trait: \"x-oathid\": {\"identifier\": \"phone\"}"})
+	}
+	return nil
+}
+
+// checkProfileSchema makes sure that the identity schema of a sign_in or
+// registration flow definition has no necessary trait of the type object or array.
+// The profile step shows an input for each necessary trait that an identity does not
+// have, and it cannot show such a trait (record 0032, item 57).
+func checkProfileSchema(ctx context.Context, q *store.Q, tenantID, schemaID string) error {
+	if schemaID == "" {
+		schemaID = store.DefaultSchemaID
+	}
+	sch, err := q.GetSchema(ctx, tenantID, schemaID)
+	if err != nil {
+		return err
+	}
+	names, err := identity.StructuredNecessary(sch)
+	if err != nil {
+		return httpx.Invalid(httpx.FieldError{Pointer: "/schema_id", Code: "invalid_schema",
+			Detail: "OathID cannot read the properties of the schema"})
+	}
+	if len(names) > 0 {
+		return httpx.Invalid(httpx.FieldError{Pointer: "/schema_id", Code: "not_permitted",
+			Detail: "the profile step cannot show a necessary trait of the type object or array: " + strings.Join(names, ", ")})
 	}
 	return nil
 }

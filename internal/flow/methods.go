@@ -95,6 +95,11 @@ func signInAuthenticated(o *op) error {
 	if ident == nil || ident.State != "active" {
 		return failFlow(o.ctx, o.q, o.t, o.f, o.d, "identity_inactive")
 	}
+	// The profile step comes before the session. Thus the person cannot use the
+	// session without the necessary traits.
+	if asked, err := o.askProfile(); asked || err != nil {
+		return err
+	}
 	if err := o.authenticate(o.d.IdentityID); err != nil {
 		return err
 	}
