@@ -263,7 +263,7 @@ func TestCatalog(t *testing.T) {
 	if !slices.Equal(ids, want) {
 		t.Fatalf("Interfaces: %v", ids)
 	}
-	if got := module.CoreAPI().String(); got != "1.1" {
+	if got := module.CoreAPI().String(); got != "1.2" {
 		t.Fatalf("CoreAPI: %s", got)
 	}
 	for _, c := range []struct {

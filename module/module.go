@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"sync"
 )
@@ -41,7 +42,7 @@ import (
 // version is necessary for a module, an older core does not have its variable. Then
 // the Go compiler stops the build of the binary with this message:
 //
-//	undefined: module.CoreAPIv1_2
+//	undefined: module.CoreAPIv1_3
 //
 // In a new major version of the core API, the core removes the variables of the
 // previous major version. Then the build of a module for the previous major version
@@ -60,10 +61,15 @@ var (
 	// (Info.ConfigSchema) and the connector interfaces email.Sender/v1,
 	// sms.Sender/v1 and social.Provider/v1.
 	CoreAPIv1_1 = APIVersion{major: 1, minor: 1}
+	// CoreAPIv1_2 is the core API version 1.2: the permissions of a module. These
+	// are the members Name, Hosts and PII of Info, the member "x-oathid-secret" of
+	// a configuration schema, and the methods Secret, HTTPClient and PII of
+	// Context.
+	CoreAPIv1_2 = APIVersion{major: 1, minor: 2}
 )
 
 // CoreAPI returns the newest core API version of this core.
-func CoreAPI() APIVersion { return CoreAPIv1_1 }
+func CoreAPI() APIVersion { return CoreAPIv1_2 }
 
 // Major returns the major version.
 func (v APIVersion) Major() int { return v.major }
@@ -86,11 +92,23 @@ func (v APIVersion) Less(w APIVersion) bool {
 }
 
 // Context is the environment of a module when the core makes an instance of it.
+//
+// A module keeps the Context for its calls. It reads a tenant secret with Secret,
+// calls an outbound host with the client of HTTPClient, and reads a PII field with
+// PII. The core enforces the declarations of Info for each call. It writes each
+// read of a secret or a PII field to the audit log of the tenant.
 type Context struct {
 	context.Context
 	// Logger writes the logs of the module. The logs must not contain personal data
 	// or secrets.
 	Logger *slog.Logger
+	// Core makes the access of the module to the data of the core. The core sets it
+	// before it calls New. New gives the module an access for the module ID, and
+	// removes Core from the Context of the module. Thus a module cannot get the
+	// access of a different module. A module does not use Core.
+	Core Core
+
+	access Access
 }
 
 // Info is the registration of a module. T is the Go interface of the interface of
@@ -113,7 +131,36 @@ type Info[T any] struct {
 	// the module has no configuration: the Admin API accepts only an empty object.
 	// The configuration must not contain secret values. Core API 1.1 or newer is
 	// necessary for a module with a ConfigSchema.
+	//
+	// A member of the "properties" of the root schema with "x-oathid-secret": true
+	// names a tenant secret. Its type must be "string", and the value in the
+	// configuration is the name of a secret, never a secret value. The module reads
+	// the secret with Context.Secret. Core API 1.2 or newer is necessary for such
+	// a member.
 	ConfigSchema json.RawMessage
+	// Name is the display name of the module, for example "Twilio". The Admin API
+	// gives it. If Name is empty, the Admin API gives the module ID. Its maximum
+	// length is 100 characters. Core API 1.2 or newer is necessary for a Name.
+	Name string
+	// Hosts are the outbound hosts that the module can call with the client of
+	// Context.HTTPClient. A host is one of these values:
+	//   - A DNS name in lowercase, for example "api.twilio.com".
+	//   - "*." and a DNS name, for all its subdomains, for example "*.twilio.com".
+	//   - An IP address.
+	//
+	// A host has no port: each port of the host is permitted. The client refuses
+	// each request to a different host. Core API 1.2 or newer is necessary for
+	// Hosts.
+	Hosts []string
+	// PII are the fields of personal data that the module can read with
+	// Context.PII:
+	//   - "traits.<name>" for a top-level member of the traits of an identity, for
+	//     example "traits.name".
+	//   - "identifiers.email" or "identifiers.phone" for the identifiers of a type.
+	//
+	// Context.PII refuses a different field. Core API 1.2 or newer is necessary for
+	// PII.
+	PII []string
 }
 
 // Entry gives the data of a registered module.
@@ -128,6 +175,16 @@ type Entry struct {
 	// ConfigSchema is the JSON Schema of the configuration of the module, or nil
 	// if the module has no configuration.
 	ConfigSchema json.RawMessage
+	// Name is the display name of the module, or an empty string.
+	Name string
+	// Secrets are the members of the configuration schema with "x-oathid-secret":
+	// true, in sequence. The value of such a member in the configuration of a
+	// tenant is the name of a tenant secret that the module can read.
+	Secrets []string
+	// Hosts are the outbound hosts that the module can call.
+	Hosts []string
+	// PII are the fields of personal data that the module can read.
+	PII []string
 }
 
 type registered struct {
@@ -169,6 +226,7 @@ func Register[T any](iface *Interface[T], m Info[T]) {
 			m.ID, iface.info.ID, iface.info.Since, m.CoreAPI))
 	}
 	var schema json.RawMessage
+	var secrets []string
 	if len(m.ConfigSchema) > 0 {
 		if m.CoreAPI.Less(CoreAPIv1_1) {
 			panic(fmt.Sprintf("module: Register: the module %s has a configuration schema, which needs core API 1.1 or newer: the module gives %s",
@@ -178,10 +236,22 @@ func Register[T any](iface *Interface[T], m Info[T]) {
 			panic(fmt.Sprintf("module: Register: the configuration schema of the module %s is not a JSON object", m.ID))
 		}
 		schema = bytes.Clone(m.ConfigSchema)
+		var err error
+		if secrets, err = secretMembers(schema); err != nil {
+			panic(fmt.Sprintf("module: Register: the configuration schema of the module %s: %v", m.ID, err))
+		}
+	}
+	if err := checkPermissions(m.Name, m.Hosts, m.PII); err != nil {
+		panic(fmt.Sprintf("module: Register: the module %s: %v", m.ID, err))
+	}
+	if (m.Name != "" || len(m.Hosts) > 0 || len(m.PII) > 0 || len(secrets) > 0) && m.CoreAPI.Less(CoreAPIv1_2) {
+		panic(fmt.Sprintf("module: Register: the module %s declares a name, hosts, PII fields or secrets, which need core API 1.2 or newer: the module gives %s",
+			m.ID, m.CoreAPI))
 	}
 	newT := m.New
 	r := &registered{
-		Entry:  Entry{ID: m.ID, Interface: iface.info.ID, CoreAPI: m.CoreAPI, ConfigSchema: schema},
+		Entry: Entry{ID: m.ID, Interface: iface.info.ID, CoreAPI: m.CoreAPI, ConfigSchema: schema,
+			Name: m.Name, Secrets: secrets, Hosts: slices.Clone(m.Hosts), PII: slices.Clone(m.PII)},
 		newAny: func(c Context) (any, error) { return newT(c) },
 	}
 	mu.Lock()
@@ -209,11 +279,14 @@ func Get(id string) (Entry, bool) {
 	return r.entry(), true
 }
 
-// entry returns a copy of the entry. The caller cannot change the schema of the
-// registry.
+// entry returns a copy of the entry. The caller cannot change the schema or the
+// declarations of the registry.
 func (r *registered) entry() Entry {
 	e := r.Entry
 	e.ConfigSchema = bytes.Clone(e.ConfigSchema)
+	e.Secrets = slices.Clone(e.Secrets)
+	e.Hosts = slices.Clone(e.Hosts)
+	e.PII = slices.Clone(e.PII)
 	return e
 }
 
@@ -259,6 +332,11 @@ func New[T any](iface *Interface[T], id string, c Context) (T, error) {
 		c.Logger = slog.Default()
 	}
 	c.Logger = c.Logger.With("module", id)
+	// The module gets an access for its own ID only.
+	if c.Core != nil {
+		c.access = c.Core.Access(r.entry())
+	}
+	c.Core = nil
 	v, err := r.newAny(c)
 	if err != nil {
 		return zero, fmt.Errorf("module: make the module %s: %w", id, err)

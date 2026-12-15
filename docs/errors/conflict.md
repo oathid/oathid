@@ -14,6 +14,8 @@ The operation conflicts with the state of the resource, for example a duplicate 
 
 - A resource with the same ID or slug exists.
 - The operation does not apply to this resource.
+- A module configuration of the tenant names the tenant secret that the request deletes.
+  Remove the name from `settings.module_config` first.
 
 ## What to do
 

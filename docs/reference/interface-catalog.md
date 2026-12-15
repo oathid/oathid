@@ -17,6 +17,8 @@ procedure with `oathid build`.
 | Slot | A member of `settings.modules` of a tenant. It selects the module of the tenant for an interface. |
 | Built-in module | The module of the core for a slot. A tenant without a value for the slot uses it. |
 | Module configuration | A member of `settings.module_config` of a tenant: the configuration of the module of a slot for the tenant |
+| Tenant secret | A secret value of a tenant for its modules, for example the API token of an SMS gateway. The Admin API keeps it in `/tenants/{tenant_id}/secrets`. |
+| Permissions | The data that a module declares: the tenant secrets, the outbound hosts and the PII fields that it can access |
 | Core API version | The version of the package `module`, of `module.Context` and of the interfaces of the catalog |
 
 ## Interfaces
@@ -220,7 +222,9 @@ of a slot. It is an object from a slot to a JSON object:
 - A module without a schema has no configuration: the Admin API accepts only an empty
   object.
 - The configuration must not contain a secret value, for example a password or an API
-  key.
+  key. A member of the schema with `"x-oathid-secret": true` names a tenant secret. Its
+  value in the configuration is the name of the secret. See
+  [Permissions of a module](#permissions-of-a-module).
 - The Admin API examines the configuration of a slot when the configuration or the
   module of the slot changes. Thus, when you change the module of a slot, also change
   its configuration.
@@ -236,11 +240,114 @@ starts with `/settings/module_config/<slot>`:
 
 | Code | Cause |
 |---|---|
-| `invalid` | The slot does not exist, the slot has no module, or the configuration does not agree with the schema. The pointer gives the location in the configuration. |
+| `invalid` | The slot does not exist, the slot has no module, or the configuration does not agree with the schema. The pointer gives the location in the configuration. A member with `"x-oathid-secret": true` must have a valid secret name. |
 | `not_found` | The binary does not have the module of the slot, thus the configuration cannot get a check. |
 
 The built-in modules `keys.local`, `email.smtp` and `sms.console` have no module
 configuration.
+
+`GET /admin/v1/modules` lists the modules of the binary with the slot, the display name,
+the interface and the configuration schema of each module. The admin app makes the form
+of a module configuration from the schema. The list has no configuration value and no
+secret. `permitted` is `false` for a module that the deployment refuses, for example
+`sms.console` outside the dev role.
+
+## Permissions of a module
+
+Each module declares the data that it can access. The core enforces each declaration at
+runtime, and writes each read of a secret or a PII field to the audit log of the tenant.
+Record 0011 and issue #30 give the rule.
+
+| Data | Declaration | Access |
+|---|---|---|
+| Tenant secrets | A member of the configuration schema with `"x-oathid-secret": true` | `Context.Secret(ctx, tenantID, name)` |
+| Outbound hosts | `module.Info.Hosts` | The HTTP client of `Context.HTTPClient()` |
+| PII fields | `module.Info.PII` | `Context.PII(ctx, tenantID, identityID, field)` |
+
+The module gets its `module.Context` from the core in `New`. It keeps the context for
+its calls. All tenants use the same instance of a module, thus each method has the
+tenant ID.
+
+A module is Go code in the process of OathID. The core cannot stop a module that does
+not use these methods, for example a module that uses `http.DefaultClient`. Thus, when
+you review a module, make sure that it uses only these methods for secrets, outbound
+calls and personal data.
+
+### Tenant secrets
+
+- A tenant keeps its secret values with the Admin API:
+  `PUT /admin/v1/tenants/{tenant_id}/secrets/{name}`. See
+  [Keep the secrets of a module](../how-to/tenant-secrets.md).
+- The configuration schema of the module marks each member that names a secret with
+  `"x-oathid-secret": true`. The type of the member must be `"string"`. Only a member of
+  the `properties` of the root schema can have the marker.
+- The value of the member in the configuration of the tenant is the name of a secret,
+  never the secret value.
+- `Context.Secret` returns the value of a secret only if the configuration of the module
+  for the tenant names the secret in a marked member. For a different secret, it
+  returns `module.ErrNotPermitted`. For a named secret that does not exist, it returns
+  `module.ErrNotFound`.
+- Each read writes the audit event `module.secret_read`. The target is the secret. The
+  details have the module ID (`module_id`). The event does not have the value.
+- The Admin API refuses to delete a secret that a module configuration names
+  ([`conflict`](../errors/conflict.md)).
+
+### Outbound hosts
+
+- `module.Info.Hosts` lists the hosts that the module can call. A host is one of these
+  values:
+  - A DNS name in lowercase, for example `api.twilio.com`. Its last label is not only
+    digits.
+  - `*.` and a DNS name with two or more labels, for example `*.twilio.com`. It matches
+    each subdomain, but not the DNS name itself. It never matches an IP address.
+  - An IP address, for example `192.0.2.10`.
+- A host has no port: each port of the host is permitted.
+- The client of `Context.HTTPClient()` refuses a request to a different host, or a
+  request with a scheme that is not `http` or `https`. The error wraps
+  `module.ErrNotPermitted`, and the request does not go to the network. The log of the
+  core gets a warning with the module ID and the host.
+- The client refuses link-local addresses after the DNS lookup, as the client of the
+  hooks does. It does not follow redirects. Its timeout is 10 seconds.
+- A module without hosts can call no host.
+
+### PII fields
+
+- `module.Info.PII` lists the fields of personal data that the module can read:
+
+  | Field | Value of `Context.PII` |
+  |---|---|
+  | `traits.<name>` | The top-level member `<name>` of the traits of the identity, or `null` |
+  | `identifiers.email` | An array of the email addresses of the identity |
+  | `identifiers.phone` | An array of the phone numbers of the identity |
+
+- `Context.PII` returns the value only if the module declares the field and a slot of the
+  tenant selects the module. Else it returns `module.ErrNotPermitted`.
+- Each read writes the audit event `module.pii_read`. The target is the identity. The
+  details have the module ID (`module_id`) and the field (`field`). The event does not
+  have the value.
+- The recipient of a message (`To` of an email or an SMS) is a part of the message that
+  the interface gives to the module. It is not a read of a PII field.
+
+### Audit events of the accesses
+
+| Action | Target | Details |
+|---|---|---|
+| `module.secret_read` | `secret` and the name of the secret | `module_id` |
+| `module.pii_read` | `identity` and the identity ID | `module_id`, `field` |
+
+The actor is the actor of the request, for example the identity of a flow. An access
+without an actor, for example in the outbox worker, has the actor `system`. If the core
+cannot write the audit event, the module gets an error and no value.
+
+### Errors
+
+| Error | Cause |
+|---|---|
+| `module.ErrNotPermitted` | The declarations of the module do not include the access, or the tenant does not use the module. |
+| `module.ErrNotFound` | The tenant has no secret with the name, or no identity with the ID. |
+| `module.ErrNoCore` | The core gave the module no access, for example in a test that calls `module.New` without a core. |
+
+Do not write a secret value or a PII value to a log, to a metric or to an error.
 
 ## Register a module
 
@@ -282,13 +389,44 @@ func init() {
 }
 ```
 
+A module with permissions gives its name, its hosts, its PII fields and the marked
+members of its schema. Core API 1.2 or newer is necessary for these declarations:
+
+```go
+func init() {
+	module.Register(module.SMSSenderV1, module.Info[sms.Sender]{
+		ID:      "sms.acme",
+		CoreAPI: module.CoreAPIv1_2,
+		New:     newSender, // keeps the module.Context for Send
+		Name:    "Acme SMS",
+		Hosts:   []string{"api.acme.example"},
+		PII:     []string{"traits.name"},
+		ConfigSchema: []byte(`{
+			"type": "object",
+			"properties": {
+				"account": {"type": "string"},
+				"api_token": {"type": "string", "x-oathid-secret": true}
+			},
+			"required": ["account", "api_token"],
+			"additionalProperties": false
+		}`),
+	})
+}
+```
+
 - The module ID has words of lowercase letters, digits and `_`, with a `.` between two
   words. Its maximum length is 100 characters.
+- The display name (`Name`) has a maximum of 100 characters. Without a name, the Admin
+  API gives the module ID.
 - The type parameter of `module.Info` must be the Go interface of the variable. Thus
   the Go compiler finds a module that does not implement the interface.
 - `module.Register` stops the start of the binary if the registration is not correct.
-  For example, the ID is not unique, the module gives no core API version, or the
-  configuration schema is not a JSON object.
+  Examples:
+  - The ID is not unique.
+  - The module gives no core API version.
+  - The configuration schema is not a JSON object.
+  - A host or a PII field is not valid.
+  - A marked member of the schema is not a string.
 - The core calls `New` when it first needs the module. All tenants use the same
   instance.
 - `module.List` gives the modules of the binary. `module.Get` gives one module.
@@ -300,6 +438,7 @@ func init() {
 |---|---|
 | 1.0 | The package `module` and the interfaces `keys.Driver/v1`, `intelligence.Source/v1`, `audit.Sink/v1` and `replication.Replicator/v1` |
 | 1.1 | The configuration schema of a module (`module.Info.ConfigSchema`) and the connector interfaces `email.Sender/v1`, `sms.Sender/v1` and `social.Provider/v1` |
+| 1.2 | The permissions of a module: `module.Info.Name`, `module.Info.Hosts`, `module.Info.PII`, the marker `x-oathid-secret` of a configuration schema, and the methods `Secret`, `HTTPClient` and `PII` of `module.Context` |
 
 A module gives the core API version that is necessary for it. Use the variable of the
 version in the package `module`, for example `module.CoreAPIv1_0`. A module cannot
@@ -310,7 +449,7 @@ is necessary for the module, the variable does not exist. Then the Go compiler s
 the build of the binary with this message:
 
 ```text
-undefined: module.CoreAPIv1_2
+undefined: module.CoreAPIv1_3
 ```
 
 `oathid build` then shows a message. The message gives the module, the core API version

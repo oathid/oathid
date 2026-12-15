@@ -33,6 +33,12 @@ func WithActor(ctx context.Context, a Actor) context.Context {
 	return context.WithValue(ctx, ctxKey{}, a)
 }
 
+// HasActor tells if the context has an actor.
+func HasActor(ctx context.Context) bool {
+	_, ok := ctx.Value(ctxKey{}).(Actor)
+	return ok
+}
+
 // ActorFrom returns the actor of the context, or the anonymous actor.
 func ActorFrom(ctx context.Context) Actor {
 	if a, ok := ctx.Value(ctxKey{}).(Actor); ok {

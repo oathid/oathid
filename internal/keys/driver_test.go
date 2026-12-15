@@ -8,7 +8,9 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -314,5 +316,49 @@ func TestSlowDriverStartDoesNotBlockOtherDrivers(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the tenant of keys.local waits for the start of keys.test_slow")
+	}
+}
+
+// coreDriver is a key driver that keeps the module.Context that it gets.
+type coreDriver struct {
+	*keystest.Driver
+	c module.Context
+}
+
+// coreDrv registers itself with the ID keys.test_core.
+var coreDrv = &coreDriver{Driver: keystest.New()}
+
+func init() {
+	d := coreDrv
+	module.Register(module.KeyDriverV1, module.Info[extkeys.Driver]{ID: "keys.test_core", CoreAPI: module.CoreAPIv1_2,
+		New: func(c module.Context) (extkeys.Driver, error) {
+			d.c = c
+			return d, nil
+		}})
+}
+
+// testCore gives each module an access that names the module.
+type testCore struct{}
+
+func (testCore) Access(e module.Entry) module.Access { return testAccess(e.ID) }
+
+type testAccess string
+
+func (a testAccess) Secret(context.Context, string, string) (string, error) { return string(a), nil }
+func (a testAccess) HTTPClient() *http.Client                               { return &http.Client{} }
+func (a testAccess) PII(context.Context, string, string, string) (json.RawMessage, error) {
+	return nil, errors.New("not used")
+}
+
+// The manager gives each key driver the access of the core part for the modules.
+func TestKeyDriverGetsModuleAccess(t *testing.T) {
+	s := storetest.New(t)
+	e := &keyEnv{t: t, ctx: context.Background(), s: s, km: keys.NewManager(s, storetest.MasterKey(t))}
+	e.km.SetModuleCore(testCore{})
+	if _, err := e.newTenant("core", map[string]string{module.SlotKeyDriver: "keys.test_core"}); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := coreDrv.c.Secret(e.ctx, "ten_1", "x"); err != nil || v != "keys.test_core" {
+		t.Fatalf("the driver has no access: %q %v", v, err)
 	}
 }

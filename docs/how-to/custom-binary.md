@@ -84,13 +84,13 @@ Run `oathid version` with the new binary:
 
 ```text
 oathid 1.4.0 (commit none, built unknown)
-core API 1.1
+core API 1.2
 modules:
   ID           INTERFACE        CORE API
-  email.smtp   email.Sender/v1  1.1
+  email.smtp   email.Sender/v1  1.2
   keys.acme    keys.Driver/v1   1.1
-  keys.local   keys.Driver/v1   1.0
-  sms.console  sms.Sender/v1    1.1
+  keys.local   keys.Driver/v1   1.2
+  sms.console  sms.Sender/v1    1.2
 ```
 
 - The first line gives the OathID release. A custom binary has no commit and no build
@@ -114,8 +114,8 @@ not have that version, the build stops with this message:
 
 ```text
 oathid: build: the module example.com/acme/keys is not compatible with OathID v1.4.0.
-  The module must have the core API version 1.2. OathID v1.4.0 has the core API versions 1.0, 1.1.
-  Use a release of OathID with the core API version 1.2, or a release of the module for the core API version 1.1.
+  The module must have the core API version 1.3. OathID v1.4.0 has the core API versions 1.0, 1.1, 1.2.
+  Use a release of OathID with the core API version 1.3, or a release of the module for the core API version 1.2.
 ```
 
 The `go.mod` file of a module gives the oldest OathID release for the module. If that

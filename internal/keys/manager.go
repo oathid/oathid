@@ -20,6 +20,7 @@ import (
 	extkeys "github.com/oathid/oathid/ext/keys"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/store"
+	"github.com/oathid/oathid/module"
 )
 
 // Key is a signing key of a tenant.
@@ -96,9 +97,12 @@ type Manager struct {
 	mu    sync.Mutex
 	cache map[string]*tenantKeys
 
-	// dmu protects drivers: the instance of each key driver, by module ID.
+	// dmu protects drivers: the instance of each key driver, by module ID. It also
+	// protects core.
 	dmu     sync.Mutex
 	drivers map[string]*driverSlot
+	// core gives each key driver the accesses that it declared.
+	core module.Core
 }
 
 // NewManager makes a key manager.
@@ -109,6 +113,22 @@ func NewManager(s *store.Store, mk *MasterKey) *Manager {
 
 // MasterKey returns the master key, for secrets of other modules.
 func (m *Manager) MasterKey() *MasterKey { return m.mk }
+
+// SetModuleCore sets the core part that gives each key driver the accesses that it
+// declared (module.Context). Set it before the manager uses a key driver for the
+// first time: a driver that the manager made before gets no access.
+func (m *Manager) SetModuleCore(c module.Core) {
+	m.dmu.Lock()
+	defer m.dmu.Unlock()
+	m.core = c
+}
+
+// ModuleCore returns the core part of SetModuleCore, or nil.
+func (m *Manager) ModuleCore() module.Core {
+	m.dmu.Lock()
+	defer m.dmu.Unlock()
+	return m.core
+}
 
 // ErrNoKey tells that the tenant has no current signing key for the algorithm.
 var ErrNoKey = errors.New("keys: the tenant has no current signing key")

@@ -119,6 +119,10 @@ func (a *API) Routes(r chi.Router) {
 			r.With(read).Get("/keys", a.listKeys)
 			r.With(write, a.idempotent).Post("/keys/rotate", a.rotateKeys)
 
+			r.With(read).Get("/secrets", a.listSecrets)
+			r.With(write).Put("/secrets/{name}", a.putSecret)
+			r.With(write).Delete("/secrets/{name}", a.deleteSecret)
+
 			r.With(read).Get("/webhooks", a.listWebhooks)
 			r.With(write, a.idempotent).Post("/webhooks", a.createWebhook)
 			r.With(read).Get("/webhooks/{webhook_id}", a.getWebhook)
@@ -134,6 +138,8 @@ func (a *API) Routes(r chi.Router) {
 		})
 
 		r.With(owner).Get("/audit-events", a.listInstallAuditEvents)
+
+		r.With(read).Get("/modules", a.listModules)
 
 		r.With(owner).Get("/api-keys", a.listAPIKeys)
 		r.With(owner, a.idempotent).Post("/api-keys", a.createAPIKey)
