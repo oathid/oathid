@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -480,6 +481,15 @@ func (d *tenantDoc) validate(create bool) error {
 			e.add("/domain", "invalid", "the domain is a host and an optional port")
 		} else {
 			d.Domain = &v
+			if create {
+				// A new tenant gets the canonical form. A change of the domain gets
+				// it in updateTenant.
+				if c, ok := canonicalDomain(d.Domain); ok {
+					d.Domain = c
+				} else {
+					e.add("/domain", "invalid", "the domain is a host and an optional port")
+				}
+			}
 		}
 	}
 	if d.Issuer == "" && d.Domain != nil && create {
@@ -785,6 +795,9 @@ func (a *API) updateTenant(w http.ResponseWriter, r *http.Request) {
 		if err := d.validate(false); err != nil {
 			return err
 		}
+		if err := a.checkHostChange(ctx, cur, &d); err != nil {
+			return err
+		}
 		// While a flow definition has the method sms_code, the tenant must have at
 		// least one SMS region (record 0032, item 44).
 		if len(d.Settings.SMSCountries) == 0 {
@@ -806,12 +819,20 @@ func (a *API) updateTenant(w http.ResponseWriter, r *http.Request) {
 			return httpx.Invalid(httpx.FieldError{Pointer: "/settings/modules/" + module.SlotKeyDriver, Code: "not_permitted",
 				Detail: "the key driver of a tenant cannot change after the creation of the tenant"})
 		}
+		prevDomain, prevIssuer := cur.Domain, cur.Issuer
 		t = cur
 		t.Name, t.Domain, t.Issuer, t.UIURL, t.Settings = d.Name, d.Domain, d.Issuer, d.UIURL, d.Settings.store()
 		if err := q.UpdateTenant(ctx, t, cur.Version); err != nil {
 			return err
 		}
-		return audit.Write(ctx, q, t.ID, audit.Entry{Action: "tenant.updated", TargetType: "tenant", TargetID: t.ID})
+		// A change of the domain or the issuer changes the hosts of the tenant. The
+		// audit event records the earlier and the new values. The store keeps the
+		// canonical form of the domain.
+		var details map[string]any
+		if !sameDomain(prevDomain, t.Domain) || prevIssuer != t.Issuer {
+			details = map[string]any{"previous_domain": prevDomain, "domain": t.Domain, "previous_issuer": prevIssuer, "issuer": t.Issuer}
+		}
+		return audit.Write(ctx, q, t.ID, audit.Entry{Action: "tenant.updated", TargetType: "tenant", TargetID: t.ID, Details: details})
 	})
 	if err != nil {
 		fail(w, r, err)
@@ -819,6 +840,31 @@ func (a *API) updateTenant(w http.ResponseWriter, r *http.Request) {
 	}
 	a.invalidateTenants()
 	writeTagged(w, http.StatusOK, t.Version, tenantView(t))
+}
+
+// checkHostChange does the checks of a change of the domain or the issuer of the
+// tenant cur to the values of d. Only the role owner can change them. They select
+// the host of the tenant, as at the create of a tenant, and only the role owner can
+// make a new tenant. A domain with the same canonical form as the stored domain is
+// not a change. The store applies the host rules to each write of a tenant
+// (store.HostError).
+func (a *API) checkHostChange(ctx context.Context, cur *store.Tenant, d *tenantDoc) error {
+	domainChanged := !sameDomain(cur.Domain, d.Domain)
+	issuerChanged := d.Issuer != cur.Issuer
+	if !domainChanged && !issuerChanged {
+		return nil
+	}
+	if k := apiKeyFrom(ctx); k == nil || k.Role != RoleOwner {
+		var e fieldErrs
+		if domainChanged {
+			e.add("/domain", "not_permitted", "only the role owner can change the domain of a tenant")
+		}
+		if issuerChanged {
+			e.add("/issuer", "not_permitted", "only the role owner can change the issuer of a tenant")
+		}
+		return e.err()
+	}
+	return nil
 }
 
 func (a *API) deleteTenant(w http.ResponseWriter, r *http.Request) {

@@ -63,3 +63,28 @@ func (s *Store) MigrateFS(ctx context.Context, fsys fs.FS) ([]string, error) {
 
 // SplitSQL is splitSQL for the tests.
 var SplitSQL = splitSQL
+
+// IsolationLevel returns the isolation level of the transaction of q. Tests use it.
+func (q *Q) IsolationLevel(ctx context.Context) (string, error) {
+	var level string
+	err := q.db.QueryRow(ctx, `SELECT current_setting('transaction_isolation')`).Scan(&level)
+	return level, err
+}
+
+// SetAfterHostLock sets the function that runs after the lock of each host of a
+// write of a tenant. At the end of the test, it puts the previous function back.
+// Do not use it in a parallel test.
+func SetAfterHostLock(t interface{ Cleanup(func()) }, f func()) {
+	prev := afterHostLock
+	afterHostLock = f
+	t.Cleanup(func() { afterHostLock = prev })
+}
+
+// SetAfterHostCheck sets the function that runs between the check of the hosts of a
+// tenant and the write. At the end of the test, it puts the previous function back.
+// Do not use it in a parallel test.
+func SetAfterHostCheck(t interface{ Cleanup(func()) }, f func()) {
+	prev := afterHostCheck
+	afterHostCheck = f
+	t.Cleanup(func() { afterHostCheck = prev })
+}

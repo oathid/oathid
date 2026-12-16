@@ -187,7 +187,20 @@ paths:
       operationId: updateTenant
       x-oathid-roles: [owner, tenant_admin]
       summary: Update a tenant
-      description: A JSON Merge Patch (RFC 7396). The request must send `If-Match`.
+      description: |
+        A JSON Merge Patch (RFC 7396). The request must send `If-Match`.
+
+        Only the role `owner` can change `domain` and `issuer`. For a different role,
+        a change of one of these fields gives `validation_failed` with the code
+        `not_permitted`. A `domain` with the same canonical form as the stored domain
+        is not a change. An `issuer` is a change if it is not exactly the stored
+        issuer. The host rules of `TenantCreate` apply to a change of these fields.
+        The audit event `tenant.updated` of such a change records `previous_domain`,
+        `domain`, `previous_issuer` and `issuer`.
+
+        Each server instance keeps the tenant of a host for up to 10 seconds. After
+        a change of `domain` or `issuer`, a different instance can serve the earlier
+        tenant on that host for up to 10 seconds.
       parameters:
         - $ref: '#/components/parameters/IfMatch'
       requestBody:
@@ -2566,13 +2579,28 @@ components:
           type: string
         domain:
           type: [string, 'null']
-          description: The host (and optional port) of the tenant. If set and `issuer` is not set, the issuer is `https://{domain}`.
+          description: |
+            The host (and optional port) of the tenant. If set and `issuer` is not set,
+            the issuer is `https://{domain}`. OathID stores the canonical form: lower
+            case, the IDNA ASCII form and no dot at the end.
+
+            A host that ends in a number must be an IPv4 address in the dotted decimal
+            form. The port cannot be the default port of the scheme of the issuer
+            (`443` with `https`, `80` with `http`), because a browser does not send
+            that port. The host without the port cannot be a host of a different
+            tenant (its domain or its issuer), because browsers do not separate cookies
+            by port. Else the request gives the code `taken`.
         issuer:
           type: string
           format: uri
           description: |
             The issuer URL. It is required if `domain` is not set. A tenant without a
-            domain must have an issuer that ends with `/t/{slug}`.
+            domain must have an issuer that ends with `/t/{slug}`. The host of the
+            issuer must be in the canonical form (lower case, IDNA ASCII form, no dot
+            at the end). It cannot be a host of a different tenant with a domain, and
+            for a tenant with a domain it cannot be a host of a different tenant (the
+            code `taken`). Tenants without a domain can share a host. The issuer can
+            be on a host that is not the domain, for example behind a proxy.
         ui_url:
           type: string
           format: uri
@@ -2586,9 +2614,11 @@ components:
           type: string
         domain:
           type: [string, 'null']
+          description: Only the role `owner` can change it. The rules of `TenantCreate` apply.
         issuer:
           type: string
           format: uri
+          description: Only the role `owner` can change it. The rules of `TenantCreate` apply.
         ui_url:
           type: string
           format: uri

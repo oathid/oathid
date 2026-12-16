@@ -76,9 +76,18 @@ func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 // Q returns queries that run on the pool, without a transaction.
 func (s *Store) Q() *Q { return &Q{db: s.pool} }
 
-// Tx runs fn in one transaction. If fn returns an error, the transaction rolls back.
+// readCommitted is the isolation level of each transaction of the store. The
+// advisory locks of OathID serialize writes only in read committed. In repeatable
+// read and serializable, a transaction gets its snapshot before the grant of the
+// lock, thus it does not see the commit of the transaction that had the lock. Each
+// transaction sets the level, because the default of the server can be different,
+// and a connection pooler can refuse or ignore a startup parameter.
+var readCommitted = pgx.TxOptions{IsoLevel: pgx.ReadCommitted}
+
+// Tx runs fn in one transaction, in the isolation level read committed. If fn
+// returns an error, the transaction rolls back.
 func (s *Store) Tx(ctx context.Context, fn func(q *Q) error) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return pgx.BeginTxFunc(ctx, s.pool, readCommitted, func(tx pgx.Tx) error {
 		return fn(&Q{db: tx})
 	})
 }

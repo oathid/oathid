@@ -11,12 +11,20 @@ info:
     know.
 
     All paths are relative to the issuer URL of the tenant. The public listener finds
-    the tenant from the host, and then from the `/t/{slug}` prefix.
+    the tenant from the `/t/{slug}` prefix, and then from the host. A host of a tenant
+    with a domain (the host of its domain or of its issuer, on each port) serves only
+    that tenant. A `Host` header that is not a host name serves no tenant. Each server
+    instance keeps the tenant of a host for up to 10 seconds.
 
     Browser mode uses the cookie `__Host-oathid_flow` and the CSRF header
     `X-OathID-CSRF`. Native mode uses the header `X-OathID-Flow-Token`. If the issuer
     URL uses `http` (local development only), the cookie names have no `__Host-`
     prefix and no `Secure` attribute.
+
+    A tenant without a domain, or with an issuer that has the `/t/{slug}` prefix,
+    adds `_{slug}` to the name of each cookie. Examples are `__Host-oathid_flow_{slug}`,
+    `__Host-oathid_session_{slug}` and `__Host-oathid_device_{slug}`. This document
+    gives the names without the slug.
 
     The OAuth and OIDC endpoints (`/oauth2/*`, `/.well-known/*`) obey their standards.
     Their discovery document is at `/.well-known/openid-configuration`.
@@ -1098,7 +1106,11 @@ components:
       type: apiKey
       in: cookie
       name: __Host-oathid_flow
-      description: Browser mode. Each submit must also send the header `X-OathID-CSRF`.
+      description: |
+        Browser mode. Each submit must also send the header `X-OathID-CSRF`. The name
+        is `__Host-oathid_flow_{slug}` for a tenant without a domain or with an issuer
+        that has the `/t/{slug}` prefix. With an `http` issuer, the name has no
+        `__Host-` prefix.
     flowToken:
       type: apiKey
       in: header
@@ -1108,6 +1120,10 @@ components:
       type: apiKey
       in: cookie
       name: __Host-oathid_session
+      description: |
+        The name is `__Host-oathid_session_{slug}` for a tenant without a domain or
+        with an issuer that has the `/t/{slug}` prefix. With an `http` issuer, the
+        name has no `__Host-` prefix.
     bearerToken:
       type: http
       scheme: bearer

@@ -34,6 +34,10 @@ func mapErr(err error) error {
 	case errors.Is(err, store.ErrVersion):
 		return httpx.E(httpx.ErrPreconditionFailed, "the resource changed")
 	}
+	var he *store.HostError
+	if errors.As(err, &he) {
+		return httpx.Invalid(httpx.FieldError{Pointer: "/" + he.Field, Code: he.Code, Detail: he.Detail})
+	}
 	return err
 }
 

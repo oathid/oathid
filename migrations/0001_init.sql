@@ -6,13 +6,24 @@ CREATE TABLE tenants (
     slug        text NOT NULL UNIQUE,
     name        text NOT NULL,
     domain      text UNIQUE,
+    -- The canonical host of the domain, without the port (lower case, IDNA ASCII
+    -- form, no dot at the end). The application writes it. Browsers do not
+    -- separate cookies by port, thus each canonical host is the domain of one
+    -- tenant only.
+    domain_host text COLLATE "C" UNIQUE,
     issuer      text NOT NULL UNIQUE,
+    -- The canonical host of the issuer. The application writes it.
+    issuer_host text COLLATE "C" NOT NULL,
     ui_url      text NOT NULL,
     settings    jsonb NOT NULL DEFAULT '{}'::jsonb,
     version     integer NOT NULL DEFAULT 1,
     created_at  timestamptz NOT NULL DEFAULT now(),
-    updated_at  timestamptz NOT NULL DEFAULT now()
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    -- A tenant has a canonical host of its domain only if it has a domain.
+    CONSTRAINT tenants_domain_host_check CHECK ((domain IS NULL) = (domain_host IS NULL) AND domain_host <> ''),
+    CONSTRAINT tenants_issuer_host_check CHECK (issuer_host <> '')
 );
+CREATE INDEX tenants_issuer_host_idx ON tenants (issuer_host);
 
 CREATE TABLE identity_schemas (
     tenant_id   text NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
