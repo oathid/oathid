@@ -9,6 +9,25 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-16
+
+### Added
+
+- Three SMS connectors for the slot `sms.provider`:
+  - `sms.http` sends each SMS to the HTTP API of an SMS gateway, from a request
+    template.
+  - `sms.smpp` sends each SMS to the SMS center of a network operator with SMPP 3.4,
+    also in an air gap.
+  - `sms.twilio` sends each SMS through the Messaging API of Twilio.
+- The password or the token of an SMS connector is a tenant secret. Each connector
+  connects only to the host of its configuration. It refuses loopback, link-local and
+  private addresses, unless `OATHID_UPSTREAM_ALLOWED_NETWORKS` lets OathID use the
+  network. The HTTP connectors use `https` only (`http` also in the `dev` role).
+- `sms.smpp` uses TLS by default. With `"tls": false`, it sends only to an SMS center
+  at a private, loopback, link-local or unique local address. The read of the tenant
+  then gives the warning `sms_smpp_plaintext`, and the server writes a warning to its
+  log when it starts.
+
 ## [0.29.0] - 2026-12-16
 
 ### Added
@@ -976,7 +995,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/oathid/oathid/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/oathid/oathid/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/oathid/oathid/compare/v0.27.1...v0.28.0
 [0.27.1]: https://github.com/oathid/oathid/compare/v0.27.0...v0.27.1
