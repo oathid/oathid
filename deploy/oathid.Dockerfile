@@ -19,6 +19,9 @@
 # The release image does not use this file. GoReleaser builds it with
 # deploy/goreleaser.Dockerfile and sets the same values from the tag.
 
+# The minor line of the go version of go.mod. The image of this line has the
+# newest patch release: it must not be older than the go line of go.mod. Use
+# "docker build --pull" if a copy of the image in the cache is older.
 ARG GO_VERSION=1.27
 
 FROM golang:${GO_VERSION}-trixie AS build
