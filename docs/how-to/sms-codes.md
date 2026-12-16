@@ -108,7 +108,7 @@ A reply with a `2xx` status is a success. A different status is an error.
 |---|---|
 | `host` | Necessary. The DNS name or the IP address of the SMSC, without a port |
 | `port` | The port of the SMSC. The default is `2775`. |
-| `tls` | `true`: the connection uses TLS. The default is `false`. |
+| `tls` | `true` (the default): the connection uses TLS. `false`: the connection has no TLS (see below). |
 | `ca_pem` | The PEM certificates of the certificate authorities for TLS. Without a value, the connector uses the certificates of the system. |
 | `system_id` | Necessary. The system ID of the bind, a maximum of 15 characters |
 | `password` | Necessary. The name of the tenant secret with the password of the bind |
@@ -125,8 +125,22 @@ have a character of the text, the connector uses UCS-2. A text that is longer th
 SMS goes into the TLV `message_payload`, and the SMSC divides it. The connector sets
 no request for a delivery receipt (`registered_delivery` 0).
 
-> **CAUTION:** Use TLS, or a private connection to the SMSC. Without `tls`, the
-> password of the bind and the messages go through the network as clear text.
+A connection without TLS (`"tls": false`) has these rules (record 0032, item 82):
+
+- The connector sends only to an SMSC at a private, loopback, link-local or unique
+  local address. The operator configuration `OATHID_UPSTREAM_ALLOWED_NETWORKS` must
+  let OathID use that network. Other addresses are public, for example the shared
+  address space `100.64.0.0/10`.
+- `ca_pem` is not permitted.
+- For an SMSC at a public address, the connector sends no PDU. The delivery stops
+  with an error.
+- The read of the tenant (`GET /admin/v1/tenants/{tenant_id}`) gives the warning
+  `sms_smpp_plaintext` in `warnings`. When the server starts, it writes a warning
+  with the tenant ID to its log.
+
+> **CAUTION:** Without TLS, the system ID, the password of the bind and the messages
+> go through the link as clear text. Use `"tls": false` only on a private link to the
+> SMSC.
 
 SMPP 3.4 permits a password of 8 characters. The connector sends a longer password, and
 the SMSC does the check.

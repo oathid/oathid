@@ -8,3 +8,7 @@
   connects only to the host of its configuration. It refuses loopback, link-local and
   private addresses, unless `OATHID_UPSTREAM_ALLOWED_NETWORKS` lets OathID use the
   network. The HTTP connectors use `https` only (`http` also in the `dev` role).
+- `sms.smpp` uses TLS by default. With `"tls": false`, it sends only to an SMS center
+  at a private, loopback, link-local or unique local address. The read of the tenant
+  then gives the warning `sms_smpp_plaintext`, and the server writes a warning to its
+  log when it starts.

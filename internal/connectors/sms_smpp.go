@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -34,8 +35,8 @@ const smsSMPPSchema = `{
 			"pattern": "^([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*\\.?|[0-9A-Fa-f.]*:[0-9A-Fa-f.:]*:[0-9A-Fa-f.:]*)$",
 			"description": "The DNS name or the IP address of the SMSC, without a port."},
 		"port": {"type": "integer", "minimum": 1, "maximum": 65535, "default": 2775},
-		"tls": {"type": "boolean", "default": false,
-			"description": "true: the connection uses TLS."},
+		"tls": {"type": "boolean", "default": true,
+			"description": "true (the default): the connection uses TLS. false: the connection has no TLS, and only an SMSC at a private, loopback, link-local or unique local address gets it."},
 		"ca_pem": {"type": "string", "maxLength": 65536,
 			"description": "The PEM certificates of the certificate authorities for the TLS connection. Without a value, the connector uses the certificates of the system."},
 		"system_id": {"type": "string", "minLength": 1, "maxLength": 15, "pattern": "^[\\x20-\\x7E]*$"},
@@ -50,6 +51,8 @@ const smsSMPPSchema = `{
 			"description": "The encoding of the text: gsm7 (data_coding 0), latin1 (data_coding 3) or ucs2 (data_coding 8). With gsm7 or latin1, a text with a character outside the alphabet uses UCS-2."}
 	},
 	"required": ["host", "system_id", "password", "source_addr"],
+	"if": {"properties": {"tls": {"const": false}}, "required": ["tls"]},
+	"then": {"not": {"required": ["ca_pem"]}},
 	"additionalProperties": false
 }`
 
@@ -73,7 +76,7 @@ type smsSMPP struct {
 type smppConfig struct {
 	Host          string `json:"host"`
 	Port          int    `json:"port"`
-	TLS           bool   `json:"tls"`
+	TLS           *bool  `json:"tls"`
 	CAPEM         string `json:"ca_pem"`
 	SystemID      string `json:"system_id"`
 	Password      string `json:"password"`
@@ -199,7 +202,13 @@ func (s *smsSMPP) Send(ctx context.Context, m sms.Message) error {
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
-	if cfg.TLS {
+	useTLS := cfg.TLS == nil || *cfg.TLS
+	if !useTLS && !notPublic(conn.RemoteAddr()) {
+		// The password and the codes must not go through a public network as clear
+		// text (record 0032, item 82). The module sends no PDU.
+		return fmt.Errorf("sms.smpp: the SMSC %s has a public address: a connection without TLS is permitted only to a private, loopback, link-local or unique local address", host)
+	}
+	if useTLS {
 		tc := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}
 		if cfg.CAPEM != "" {
 			pool := x509.NewCertPool()
@@ -241,6 +250,34 @@ func (s *smsSMPP) Send(ctx context.Context, m sms.Message) error {
 		return fmt.Errorf("sms.smpp: the SMSC refused the message with the status %s", statusText(st))
 	}
 	return nil
+}
+
+// SMPPPlaintext tells if the members modules and module_config of the settings of a
+// tenant select sms.smpp with "tls": false (record 0032, item 82). Then the system
+// ID and the password of the bind go over the link without encryption.
+func SMPPPlaintext(modules map[string]string, configs map[string]json.RawMessage) bool {
+	if module.Selected(modules, module.SlotSMSProvider) != SMSSMPP {
+		return false
+	}
+	var cfg struct {
+		TLS *bool `json:"tls"`
+	}
+	if json.Unmarshal(configs[module.SlotSMSProvider], &cfg) != nil {
+		return false
+	}
+	return cfg.TLS != nil && !*cfg.TLS
+}
+
+// notPublic tells if the address of a connection is a private (also unique local),
+// loopback or link-local address. The dialer of the core connects to such an
+// address only in a network of OATHID_UPSTREAM_ALLOWED_NETWORKS.
+func notPublic(a net.Addr) bool {
+	ap, err := netip.ParseAddrPort(a.String())
+	if err != nil {
+		return false
+	}
+	ip := ap.Addr().Unmap()
+	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()
 }
 
 // submitBody returns the body of the submit_sm PDU. A text of more than one SMS

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -299,6 +300,8 @@ func TestSMSConnectorConfiguration(t *testing.T) {
 			"source_addr": "Acme"}), p + "/host"},
 		{"SMPP host as a URL", withSMS("sms.smpp", map[string]any{"host": "https://smsc.example.com", "system_id": "oathid", "password": "smsc_pw",
 			"source_addr": "Acme"}), p + "/host"},
+		{"SMPP certificate authorities without TLS", withSMS("sms.smpp", map[string]any{"host": "smsc.example.com", "tls": false,
+			"ca_pem": "-----BEGIN CERTIFICATE-----", "system_id": "oathid", "password": "smsc_pw", "source_addr": "Acme"}), p},
 		{"SMPP system ID with a control character", withSMS("sms.smpp", map[string]any{"host": "smsc.example.com", "system_id": "oat\u0000hid",
 			"password": "smsc_pw", "source_addr": "Acme"}), p + "/system_id"},
 	} {
@@ -322,4 +325,42 @@ func TestSMSConnectorConfiguration(t *testing.T) {
 	}
 	// The dev role accepts an http URL.
 	dev.expect(createTenant(dev, "dev", withSMS("sms.http", httpCfg("http://gateway:8080/send"))), 201, "")
+}
+
+// A tenant with sms.smpp and "tls": false gets the warning sms_smpp_plaintext in the
+// read of the tenant (record 0032, item 82). With TLS, the tenant gets no warning.
+func TestSMPPPlaintextWarning(t *testing.T) {
+	h := newHarness(t)
+	smpp := func(tls any) map[string]any {
+		cfg := map[string]any{"host": "smsc.example.com", "system_id": "oathid", "password": "smsc_pw", "source_addr": "Acme"}
+		if tls != nil {
+			cfg["tls"] = tls
+		}
+		return map[string]any{"modules": map[string]any{"sms.provider": "sms.smpp"}, "module_config": map[string]any{"sms.provider": cfg}}
+	}
+	warnings := func(id string) []string {
+		t.Helper()
+		r := h.do("GET", "/tenants/"+id, h.owner, nil)
+		h.expect(r, 200, "")
+		var out struct {
+			Warnings []string `json:"warnings"`
+		}
+		r.decode(t, &out)
+		return out.Warnings
+	}
+	tid := h.tenant("smpp")
+	for _, c := range []struct {
+		tls  any
+		want []string
+	}{
+		{nil, []string{}},
+		{true, []string{}},
+		{false, []string{"sms_smpp_plaintext"}},
+		{true, []string{}},
+	} {
+		h.expect(patchSettings(h, tid, smpp(c.tls)), 200, "")
+		if got := warnings(tid); !slices.Equal(got, c.want) {
+			t.Fatalf("tls %v: warnings %v, want %v", c.tls, got, c.want)
+		}
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -43,6 +44,9 @@ const (
 type fakeCore struct {
 	client  *http.Client
 	secrets map[string]string // tenant ID + "/" + name to the value
+	// remote replaces the remote address of each connection of Dial, if it is
+	// not empty.
+	remote string
 
 	mu    sync.Mutex
 	reads []string // tenant ID + "/" + name of each read
@@ -75,8 +79,20 @@ func (a fakeAccess) TenantHTTPClient(context.Context, string) (*http.Client, err
 
 func (a fakeAccess) Dial(ctx context.Context, _, network, address string) (net.Conn, error) {
 	var d net.Dialer
-	return d.DialContext(ctx, network, address)
+	c, err := d.DialContext(ctx, network, address)
+	if err != nil || a.f.remote == "" {
+		return c, err
+	}
+	return remoteConn{Conn: c, remote: netip.MustParseAddrPort(a.f.remote)}, nil
 }
+
+// remoteConn is a connection with a different remote address.
+type remoteConn struct {
+	net.Conn
+	remote netip.AddrPort
+}
+
+func (c remoteConn) RemoteAddr() net.Addr { return net.TCPAddrFromAddrPort(c.remote) }
 
 func (f *fakeCore) httpClient() *http.Client {
 	if f.client != nil {
@@ -512,7 +528,7 @@ func ucs2(text string) []byte {
 }
 
 func smppConfig(srv *smpptest.Server, extra map[string]any) map[string]any {
-	cfg := map[string]any{"host": srv.Host(), "port": srv.Port(), "system_id": "oathid", "password": "smsc_pw",
+	cfg := map[string]any{"host": srv.Host(), "port": srv.Port(), "tls": false, "system_id": "oathid", "password": "smsc_pw",
 		"system_type": "OTP", "source_addr": "Acme"}
 	maps.Copy(cfg, extra)
 	return cfg
@@ -698,5 +714,54 @@ func TestSMPPOverTLS(t *testing.T) {
 	}
 	if n := len(srv.Binds()); n != 1 {
 		t.Fatalf("binds without a trusted certificate: %d", n)
+	}
+}
+
+// Without TLS, the module sends only to an SMSC at a private, loopback, link-local
+// or unique local address (record 0032, item 82). For a public address, it sends no
+// PDU. Without the member tls, the connection uses TLS.
+func TestSMPPWithoutTLSOnlyToANonPublicAddress(t *testing.T) {
+	srv := smpptest.New(t)
+	text := "Code " + testCode
+	for _, c := range []struct {
+		remote string
+		ok     bool
+	}{
+		{"", true}, // the loopback address of the test server
+		{"10.20.0.5:2775", true},
+		{"[fd12:3456::5]:2775", true},
+		{"[fe80::1]:2775", true},
+		{"203.0.113.10:2775", false},
+		{"[2001:db8::10]:2775", false},
+		{"[::ffff:198.51.100.7]:2775", false},
+		{"100.64.0.1:2775", false},
+	} {
+		t.Run(c.remote, func(t *testing.T) {
+			core := &fakeCore{secrets: map[string]string{"ten_1/smsc_pw": testSMSCPW}, remote: c.remote}
+			s := newSMS(t, connectors.SMSSMPP, core)
+			before := len(srv.Binds())
+			err := s.Send(context.Background(), sms.Message{TenantID: "ten_1", To: testPhone, Text: text, Config: config(t, smppConfig(srv, nil))})
+			if c.ok {
+				if err != nil || len(srv.Binds()) != before+1 {
+					t.Fatalf("error %v, binds %d", err, len(srv.Binds())-before)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "public address") || len(srv.Binds()) != before {
+				t.Fatalf("error %v, binds %d", err, len(srv.Binds())-before)
+			}
+			noPersonalData(t, err, text)
+		})
+	}
+
+	// Without the member tls, the module starts a TLS handshake: the SMSC without TLS
+	// gets no bind.
+	cfg := smppConfig(srv, nil)
+	delete(cfg, "tls")
+	before := len(srv.Binds())
+	s := newSMS(t, connectors.SMSSMPP, &fakeCore{secrets: map[string]string{"ten_1/smsc_pw": testSMSCPW}})
+	err := s.Send(context.Background(), sms.Message{TenantID: "ten_1", To: testPhone, Text: text, Config: config(t, cfg)})
+	if err == nil || !strings.Contains(err.Error(), "TLS") || len(srv.Binds()) != before {
+		t.Fatalf("default TLS: error %v, binds %d", err, len(srv.Binds())-before)
 	}
 }

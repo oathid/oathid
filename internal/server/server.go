@@ -181,6 +181,32 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	return a, nil
 }
 
+// logTenantWarnings writes a warning to the log for each tenant that uses sms.smpp
+// with "tls": false (record 0032, item 82). The warning has the tenant ID and the
+// module ID only.
+func (a *App) logTenantWarnings(ctx context.Context) {
+	q := a.Store.Q()
+	ids, err := q.ListTenantIDs(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "tenant warnings: list the tenants", "err", err)
+		return
+	}
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return
+		}
+		ms, err := q.GetTenantModuleSettings(ctx, id)
+		if err != nil {
+			slog.WarnContext(ctx, "tenant warnings: read the module settings", "tenant", id, "err", err)
+			continue
+		}
+		if connectors.SMPPPlaintext(ms.Modules, ms.Config) {
+			slog.WarnContext(ctx, "the SMPP connector of the tenant sends the password without encryption: set tls to true",
+				"tenant", id, "module", connectors.SMSSMPP)
+		}
+	}
+}
+
 // intelConfig reads the public keys of the intelligence bundles and makes sure that
 // the directory of the bundles is a directory. An incorrect value stops the start.
 // Only the API role uses the bundles: a worker process ignores the two variables.
@@ -461,6 +487,8 @@ func Run(ctx context.Context, cfg config.Config, build BuildInfo) error {
 	for _, w := range module.Warnings() {
 		slog.WarnContext(ctx, w)
 	}
+	// The tenant warnings do not delay the listeners.
+	go app.logTenantWarnings(ctx)
 
 	errc := make(chan error, 4)
 	var servers []*http.Server
