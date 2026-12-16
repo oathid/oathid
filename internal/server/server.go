@@ -195,6 +195,15 @@ func (a *App) logTenantWarnings(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		// The resolver does not look up a domain that is not valid. The Admin API
+		// does not store one, but a different version of Go can parse a domain in a
+		// different way.
+		if t, err := q.GetTenant(ctx, id); err != nil {
+			slog.WarnContext(ctx, "tenant warnings: read the tenant", "tenant", id, "err", err)
+		} else if t.Domain != nil && !tenant.ValidDomain(*t.Domain) {
+			slog.WarnContext(ctx, "the domain of the tenant is not a valid host: the tenant resolver does not find the tenant by its host",
+				"tenant", id, "domain", *t.Domain)
+		}
 		ms, err := q.GetTenantModuleSettings(ctx, id)
 		if err != nil {
 			slog.WarnContext(ctx, "tenant warnings: read the module settings", "tenant", id, "err", err)
@@ -312,10 +321,14 @@ func withPrefixStrip(next http.Handler, res *tenant.Resolver) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/t/") {
 			t, path, err := res.Resolve(r)
-			if err == nil && t != nil {
+			switch {
+			case err == nil && t != nil:
 				r.URL.Path = path
 				r.URL.RawPath = ""
 				r = r.WithContext(tenant.WithTenant(r.Context(), t))
+			case err == nil:
+				// The tenant middleware gives not_found without a second lookup.
+				r = r.WithContext(tenant.WithNoTenant(r.Context()))
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -457,7 +470,22 @@ const maxHeaderBytes = 64 << 10
 
 // listener returns the HTTP server of the public or the admin listener.
 func listener(addr string, h http.Handler) *http.Server {
-	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: maxHeaderBytes}
+	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second,
+		MaxHeaderBytes: maxHeaderBytes}
+}
+
+// namedServer is a listener and its name.
+type namedServer struct {
+	name string
+	srv  *http.Server
+}
+
+// apiListeners returns the public and the admin listeners of the API role.
+func (a *App) apiListeners() []namedServer {
+	return []namedServer{
+		{"public", listener(a.Cfg.PublicAddr, a.PublicHandler())},
+		{"admin", listener(a.Cfg.AdminAddr, a.AdminHandler())},
+	}
 }
 
 // Run runs the process until ctx ends.
@@ -504,13 +532,9 @@ func Run(ctx context.Context, cfg config.Config, build BuildInfo) error {
 	if cfg.RunsAPI() {
 		// The flows and the Admin API use the bundles.
 		go app.LoadIntel(ctx)
-		for _, l := range []struct {
-			name, addr string
-			h          http.Handler
-		}{{"public", cfg.PublicAddr, app.PublicHandler()}, {"admin", cfg.AdminAddr, app.AdminHandler()}} {
-			srv := listener(l.addr, l.h)
+		for _, l := range app.apiListeners() {
+			srv, name := l.srv, l.name
 			servers = append(servers, srv)
-			name := l.name
 			go func() {
 				slog.InfoContext(ctx, "listener started", "listener", name, "addr", srv.Addr)
 				if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

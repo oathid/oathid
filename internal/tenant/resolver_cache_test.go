@@ -46,7 +46,7 @@ func resolve(r *Resolver, host, path string) (*store.Tenant, error) {
 func (r *Resolver) sizes() (hits, misses int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return len(r.byKey), len(r.misses)
+	return len(r.byKey), len(r.misses) + len(r.oldMisses)
 }
 
 // cacheEnv is a database with the dev tenant (host localhost:8000) and the tenant
@@ -86,13 +86,16 @@ func known(t *testing.T, r *Resolver) {
 	if got, err := resolve(r, "id.example.net", "/t/acme/oauth2/jwks"); err != nil || got == nil || got.Slug != "acme" {
 		t.Fatalf("tenant acme: %v %v", got, err)
 	}
+	if got, err := resolve(r, "LOCALHOST:8000", "/v1/flows"); err != nil || got == nil || got.Slug != DevSlug {
+		t.Fatalf("dev tenant with an uppercase host: %v %v", got, err)
+	}
 }
 
 // refused are slugs and hosts that the Admin API cannot give to a tenant.
 var (
 	refusedSlugs = []string{"a", "A1", "-ab", "ab_c", "ab.c", strings.Repeat("a", 64), strings.Repeat("b", 4000)}
-	refusedHosts = []string{"", "a b", "a/b", "user@a.example", "a.example?x", "a#b", strings.Repeat("h", 254),
-		strings.Repeat("h", 4000) + ".example"}
+	refusedHosts = []string{"", "a b", "a/b", "user@a.example", "a.example?x", "a#b", ":8000", "a%c3%bcb",
+		"[fe80::1%25en0]:8443", strings.Repeat("h", 254), strings.Repeat("h", 4000) + ".example"}
 )
 
 // TestResolverRefusedKeysMakeNoQuery: a slug or a host that is not valid gets no
@@ -170,8 +173,8 @@ func TestResolverCacheBounds(t *testing.T) {
 		serve(fmt.Sprintf("x%d.unknown.example", i), fmt.Sprintf("/t/unknown-%d/v1/flows", i))
 	}
 	hits, misses := r.sizes()
-	if hits != hits0 || misses != maxMisses {
-		t.Fatalf("cache after unknown keys: %d tenants, %d misses, want %d and %d", hits, misses, hits0, maxMisses)
+	if hits != hits0 || misses < maxMisses/2 || misses > maxMisses {
+		t.Fatalf("cache after unknown keys: %d tenants, %d misses, want %d and %d to %d", hits, misses, hits0, maxMisses/2, maxMisses)
 	}
 
 	// Refused keys of 4 KB: no entry and a small heap growth.
@@ -265,8 +268,9 @@ func TestResolverSweep(t *testing.T) {
 	if _, err := resolve(r, "after.unknown.example", "/v1/flows"); err != nil {
 		t.Fatal(err)
 	}
+	hits, misses := r.sizes()
 	r.mu.Lock()
-	hits, misses, origins, apps := len(r.byKey), len(r.misses), len(r.origins), len(r.apps)
+	origins, apps := len(r.origins), len(r.apps)
 	r.mu.Unlock()
 	if hits != 0 || misses != 1 || origins != 0 || apps != 0 {
 		t.Fatalf("cache after the sweep: %d tenants, %d misses, %d origins, %d apps, want 0, 1, 0, 0", hits, misses, origins, apps)
@@ -331,4 +335,259 @@ func TestResolverConcurrent(t *testing.T) {
 		t.Fatalf("%d misses, want %d or fewer", misses, maxMisses)
 	}
 	known(t, r)
+}
+
+// TestResolverFullMissSet: the set of misses is full. A new key goes in, and a key
+// that the request added stays. Thus a new slug and host cost 2 loads, and the same
+// request again costs 0. A key without a pair changes the parity of the count each
+// 100 requests: thus the change of the halves occurs after the slug and also after
+// the host.
+func TestResolverFullMissSet(t *testing.T) {
+	e := newCacheEnv(t)
+	r := NewResolver(e.s, "")
+	for i := range 2 * maxMisses {
+		if _, err := resolve(r, fmt.Sprintf("x%d.unknown.example", i), "/v1/flows"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, misses := r.sizes(); misses < maxMisses/2 {
+		t.Fatalf("%d misses, want a full set", misses)
+	}
+	for i := range 3 * maxMisses {
+		if i%100 == 99 {
+			if _, err := resolve(r, fmt.Sprintf("p%d.unknown.example", i), "/v1/flows"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		host, path := fmt.Sprintf("n%d.unknown.example", i), fmt.Sprintf("/t/new-%d/v1/flows", i)
+		before := r.Loads()
+		if got, err := resolve(r, host, path); got != nil || err != nil {
+			t.Fatalf("new key: %v %v", got, err)
+		}
+		if n := r.Loads() - before; n != 2 {
+			t.Fatalf("request %d: a new slug and host made %d loads, want 2", i, n)
+		}
+		before = r.Loads()
+		if _, err := resolve(r, host, path); err != nil {
+			t.Fatal(err)
+		}
+		if n := r.Loads() - before; n != 0 {
+			t.Fatalf("request %d: the same request made %d loads, want 0", i, n)
+		}
+	}
+	if _, misses := r.sizes(); misses > maxMisses {
+		t.Fatalf("%d misses, want %d or fewer", misses, maxMisses)
+	}
+}
+
+// TestResolverHitReloads: a tenant in the cache loads again after cacheTTL, without
+// Invalidate.
+func TestResolverHitReloads(t *testing.T) {
+	e := newCacheEnv(t)
+	clk := &fakeClock{t: time.Now()}
+	r := NewResolver(e.s, "")
+	r.clock = clk.now
+	known(t, r)
+	if _, err := e.s.Pool().Exec(context.Background(), `UPDATE tenants SET name = 'Acme 2' WHERE slug = 'acme'`); err != nil {
+		t.Fatal(err)
+	}
+	before := r.Loads()
+	if got, _ := resolve(r, "", "/t/acme/v1/flows"); got == nil || got.Name != "Acme" || r.Loads() != before {
+		t.Fatalf("acme in the time of the cache: %v, %d loads", got, r.Loads()-before)
+	}
+	clk.add(cacheTTL)
+	if got, err := resolve(r, "", "/t/acme/v1/flows"); err != nil || got == nil || got.Name != "Acme 2" || r.Loads() != before+1 {
+		t.Fatalf("acme after the time of the cache: %v %v, %d loads", got, err, r.Loads()-before)
+	}
+}
+
+// holdLoad stops the first load that gets to stage until release is closed.
+func holdLoad(t *testing.T, stage string) (stopped, release chan struct{}) {
+	t.Helper()
+	stopped, release = make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	h := func(s string) {
+		if s == stage {
+			once.Do(func() {
+				close(stopped)
+				<-release
+			})
+		}
+	}
+	testHook.Store(&h)
+	t.Cleanup(func() { testHook.Store(nil) })
+	return stopped, release
+}
+
+// TestResolverLoadBeforeInvalidate: a load starts, the data changes, and Invalidate
+// runs. Then the load ends. The load does not write its expired result to the cache.
+func TestResolverLoadBeforeInvalidate(t *testing.T) {
+	ctx := context.Background()
+	newOrigin, appID := "https://new.example", "ABCDE12345.com.example.app"
+	for _, c := range []struct {
+		name   string
+		stage  string
+		call   func(r *Resolver, dev *store.Tenant) any
+		change func(t *testing.T, e *cacheEnv)
+		want   func(r *Resolver, dev *store.Tenant) bool
+	}{
+		{"tenant", "lookup.loaded",
+			func(r *Resolver, dev *store.Tenant) any { got, _ := resolve(r, "", "/t/newco/v1/flows"); return got },
+			func(t *testing.T, e *cacheEnv) {
+				e.create(t, &store.Tenant{Slug: "newco", Name: "NewCo", Issuer: "https://id.example.net/t/newco", UIURL: "https://id.example.net/t/newco"})
+			},
+			func(r *Resolver, dev *store.Tenant) bool {
+				got, _ := resolve(r, "", "/t/newco/v1/flows")
+				return got != nil
+			}},
+		{"origins", "origins.loaded",
+			func(r *Resolver, dev *store.Tenant) any { return r.AllowedOrigin(ctx, dev, newOrigin) },
+			func(t *testing.T, e *cacheEnv) {
+				e.updateDevClient(t, func(c *store.Client) { c.AllowedOrigins = append(c.AllowedOrigins, newOrigin) })
+			},
+			func(r *Resolver, dev *store.Tenant) bool { return r.AllowedOrigin(ctx, dev, newOrigin) }},
+		{"native apps", "apps.loaded",
+			func(r *Resolver, dev *store.Tenant) any { a, _ := r.NativeApps(ctx, dev); return a },
+			func(t *testing.T, e *cacheEnv) {
+				e.updateDevClient(t, func(c *store.Client) { c.IOSAppIDs = []string{appID} })
+			},
+			func(r *Resolver, dev *store.Tenant) bool {
+				a, _ := r.NativeApps(ctx, dev)
+				return len(a.IOSAppIDs) == 1
+			}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newCacheEnv(t)
+			r := NewResolver(e.s, "")
+			dev, err := resolve(r, "localhost:8000", "/v1/flows")
+			if err != nil || dev == nil {
+				t.Fatalf("dev tenant: %v %v", dev, err)
+			}
+			stopped, release := holdLoad(t, c.stage)
+			done := make(chan any, 1)
+			go func() { done <- c.call(r, dev) }()
+			<-stopped
+			c.change(t, e)
+			r.Invalidate()
+			close(release)
+			<-done
+			if !c.want(r, dev) {
+				t.Fatal("the cache has the result of the load before Invalidate")
+			}
+		})
+	}
+}
+
+// updateDevClient changes the sample client of the dev tenant.
+func (e *cacheEnv) updateDevClient(t *testing.T, change func(c *store.Client)) {
+	t.Helper()
+	ctx := context.Background()
+	dev, err := e.s.Q().GetTenantBySlug(ctx, DevSlug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := e.s.Q().GetClient(ctx, dev.ID, DevClientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change(c)
+	if err := e.s.Q().UpdateClient(ctx, c, c.Version); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// inFlight counts the goroutines in singleflight.Group.Do.
+func inFlight() int {
+	buf := make([]byte, 8<<20)
+	return strings.Count(string(buf[:runtime.Stack(buf, true)]), "golang.org/x/sync/singleflight.(*Group).Do(")
+}
+
+// TestResolverOneLoadForConcurrentCalls: concurrent calls for one key wait for one
+// load. The first load stops until all calls wait for it.
+func TestResolverOneLoadForConcurrentCalls(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name  string
+		stage string
+		call  func(r *Resolver, dev *store.Tenant)
+	}{
+		{"tenant", "lookup.loaded", func(r *Resolver, dev *store.Tenant) { _, _ = resolve(r, "", "/t/flight/v1/flows") }},
+		{"origins", "origins.loaded", func(r *Resolver, dev *store.Tenant) { r.AllowedOrigin(ctx, dev, "https://flight.example") }},
+		{"native apps", "apps.loaded", func(r *Resolver, dev *store.Tenant) { _, _ = r.NativeApps(ctx, dev) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newCacheEnv(t)
+			r := NewResolver(e.s, "")
+			dev, err := resolve(r, "localhost:8000", "/v1/flows")
+			if err != nil || dev == nil {
+				t.Fatalf("dev tenant: %v %v", dev, err)
+			}
+			stopped, release := holdLoad(t, c.stage)
+			before := r.Loads()
+			const n = 8
+			var wg sync.WaitGroup
+			for range n {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					c.call(r, dev)
+				}()
+			}
+			<-stopped
+			deadline := time.Now().Add(10 * time.Second)
+			for inFlight() < n && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			waiting := inFlight()
+			close(release)
+			wg.Wait()
+			if waiting < n {
+				t.Fatalf("%d of %d calls wait for the load", waiting, n)
+			}
+			if got := r.Loads() - before; got != 1 {
+				t.Fatalf("%d concurrent calls made %d loads, want 1", n, got)
+			}
+		})
+	}
+}
+
+// TestMiddlewareNoTenant: for a request with the context of WithNoTenant, Middleware
+// gives not_found and does not resolve again. The store is closed, thus a lookup
+// gives an error.
+func TestMiddlewareNoTenant(t *testing.T) {
+	s := storetest.New(t)
+	r := NewResolver(s, "")
+	s.Close()
+	h := r.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("the request got a tenant") }))
+	req := httptest.NewRequest(http.MethodGet, "http://placeholder/t/unknown/v1/flows", nil)
+	req.Host = "unknown.example"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req.WithContext(WithNoTenant(req.Context())))
+	if rec.Code != http.StatusNotFound || r.Loads() != 0 {
+		t.Fatalf("status %d, %d loads, want 404 and 0", rec.Code, r.Loads())
+	}
+}
+
+// TestResolverLoadAfterCancel: the request that started a load stops before the
+// query. The load continues, because other requests can wait for it.
+func TestResolverLoadAfterCancel(t *testing.T) {
+	e := newCacheEnv(t)
+	r := NewResolver(e.s, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := func(s string) {
+		if s == "lookup.load" {
+			cancel()
+		}
+	}
+	testHook.Store(&h)
+	t.Cleanup(func() { testHook.Store(nil) })
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://placeholder/t/acme/v1/flows", nil)
+	got, _, err := r.Resolve(req)
+	if ctx.Err() == nil {
+		t.Fatal("the load did not get to the stage lookup.load")
+	}
+	if err != nil || got == nil || got.Slug != "acme" {
+		t.Fatalf("acme after the cancel of the request: %v %v", got, err)
+	}
 }
