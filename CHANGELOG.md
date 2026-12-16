@@ -9,6 +9,16 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.33.5] - 2026-12-16
+
+### Fixed
+
+- In the audit log of a tenant, each event `api_key.created` and `api_key.revoked`
+  has no `ip_address` and no `trace_id`. Before, the copies of the events of a key
+  with a list of tenants showed these values. This rule also applies to the copies
+  that the store has from before this release. The stored events do not change:
+  `GET /admin/v1/audit-events` without `tenant_id` shows these values.
+
 ## [0.33.4] - 2026-12-16
 
 ### Fixed
@@ -1146,7 +1156,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.4...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.5...HEAD
+[0.33.5]: https://github.com/oathid/oathid/compare/v0.33.4...v0.33.5
 [0.33.4]: https://github.com/oathid/oathid/compare/v0.33.3...v0.33.4
 [0.33.3]: https://github.com/oathid/oathid/compare/v0.33.2...v0.33.3
 [0.33.2]: https://github.com/oathid/oathid/compare/v0.33.1...v0.33.2
