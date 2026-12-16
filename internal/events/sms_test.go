@@ -42,6 +42,14 @@ func (r *smsRecorder) messages() []sms.Message {
 	return append([]sms.Message(nil), r.msgs...)
 }
 
+// reset removes the kept messages. Thus a test that runs more than one time (-count)
+// sees only its own messages.
+func (r *smsRecorder) reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.msgs = nil
+}
+
 var smsGateway, smsBroken = &smsRecorder{}, &smsRecorder{fail: true}
 
 func init() {
@@ -101,6 +109,7 @@ func TestSMSThroughTheModuleOfTheTenant(t *testing.T) {
 		ModuleConfig: map[string]json.RawMessage{module.SlotSMSProvider: json.RawMessage(`{"sender_id": "OathID"}`)},
 	})
 	sendSMS(t, s, tn.ID, events.SMS{To: "+442079460000", Text: "Your OathID code is 123456.", Code: "123456", Kind: "code", IdentityID: "idn_1"})
+	smsGateway.reset()
 	var out bytes.Buffer
 	w := events.NewWorker(events.WorkerConfig{Store: s, MasterKey: mk, Out: &out})
 	if n, err := w.RunOnce(ctx); err != nil || n != 1 {

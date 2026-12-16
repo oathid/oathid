@@ -38,6 +38,14 @@ func (r *recorder) messages() []email.Message {
 	return append([]email.Message(nil), r.msgs...)
 }
 
+// reset removes the kept messages. Thus a test that runs more than one time (-count)
+// sees only its own messages.
+func (r *recorder) reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.msgs = nil
+}
+
 var senderA, senderB = &recorder{}, &recorder{}
 
 func init() {
@@ -86,6 +94,8 @@ func TestTwoTenantsWithDifferentEmailModules(t *testing.T) {
 	sendEmail(t, s, tb.ID, events.Email{To: "bob@example.com", Subject: "Code B", Text: "Your code is 222222.", Code: "222222", Kind: "recovery_code"})
 	sendEmail(t, s, tc.ID, events.Email{To: "cy@example.com", Subject: "Code C", Text: "Your code is 333333.", Code: "333333", Kind: "code"})
 
+	senderA.reset()
+	senderB.reset()
 	w := events.NewWorker(events.WorkerConfig{Store: s, MasterKey: mk, SMTPURL: srv.URL()})
 	if n, err := w.RunOnce(ctx); err != nil || n != 3 {
 		t.Fatalf("n=%d err=%v", n, err)
