@@ -38,9 +38,9 @@ func TestExportIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	support, supportID := h.key(admin.RoleSupportAgent, nil)
+	support, supportID := h.key(admin.RoleSupportAgent, allTenants)
 	tenantAdmin, _ := h.key(admin.RoleTenantAdmin, []string{tid})
-	auditor, _ := h.key(admin.RoleAuditor, nil)
+	auditor, _ := h.key(admin.RoleAuditor, allTenants)
 	path := base + "/" + iid + "/export"
 	h.expect(h.do("GET", path, auditor, nil), 403, "forbidden")
 	h.expect(h.do("GET", base+"/idn_unknown/export", h.owner, nil), 404, "not_found")

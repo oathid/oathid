@@ -85,7 +85,7 @@ func lists() []list {
 				l, err := q.ListTenantIDs(ctx)
 				return l, "", err
 			}},
-		{name: "ListAPIKeys", index: "api_keys_pkey", want: byteOrder("key_", mixedIDs, false),
+		{name: "ListAPIKeys", index: "api_keys_pkey", since: "0015", want: byteOrder("key_", mixedIDs, false),
 			page: func(ctx context.Context, q *store.Q, c string) ([]string, string, error) {
 				l, next, err := q.ListAPIKeys(ctx, p(c))
 				return idsOf(l, func(v *store.APIKey) string { return v.ID }), next, err
@@ -352,7 +352,10 @@ func seedMixed(t *testing.T, s *store.Store) {
 	for _, m := range mixedIDs {
 		must(q.CreateTenant(ctx, &store.Tenant{ID: "ten_" + m, Slug: "s-" + m, Name: m,
 			Issuer: "https://" + m + ".example.com", UIURL: "https://" + m + ".example.com/ui"}))
-		must(q.CreateAPIKey(ctx, &store.APIKey{ID: "key_" + m, Name: m, Role: "owner", KeyHash: id.Hash(m)}))
+		// The INSERT of the previous release: it names no column of a subsequent migration.
+		_, err := s.Pool().Exec(ctx, `INSERT INTO api_keys (id, name, role, key_hash) VALUES ($1, $2, 'owner', $3)`,
+			"key_"+m, m, id.Hash(m))
+		must(err)
 	}
 	empty := json.RawMessage(`{}`)
 	for _, m := range mixedIDs {

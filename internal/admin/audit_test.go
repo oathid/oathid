@@ -185,10 +185,10 @@ func TestInstallAuditEvents(t *testing.T) {
 	}
 
 	// Only the owner role can read the events without a tenant, with or without the
-	// filter tenant_id. A key without tenants has access to all tenants, but not to
+	// filter tenant_id. A key with access to all tenants does not have access to
 	// this list.
 	for _, role := range []string{admin.RoleTenantAdmin, admin.RoleSupportAgent, admin.RoleAuditor} {
-		for _, tenants := range [][]string{nil, {ta}} {
+		for _, tenants := range [][]string{allTenants, {ta}} {
 			key, _ := h.key(role, tenants)
 			h.expect(h.do("GET", "/audit-events", key, nil), 403, "forbidden")
 			h.expect(h.do("GET", "/audit-events?tenant_id="+ta, key, nil), 403, "forbidden")

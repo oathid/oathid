@@ -80,7 +80,8 @@ paths:
       summary: List tenants
       description: |
         The roles `tenant_admin`, `support_agent` and `auditor` get only the assigned
-        tenants of their API key. A key without assigned tenants gets all tenants.
+        tenants of their API key. A key with `tenant_ids` = `["*"]` gets all tenants.
+        A key of these roles without tenants gets an empty list.
 
         The roles `owner`, `tenant_admin` and `auditor` get each tenant as a
         `Tenant`. The role `support_agent` gets each tenant as a `TenantSummary`:
@@ -148,9 +149,9 @@ paths:
       summary: Read a tenant
       description: |
         The roles `tenant_admin`, `support_agent` and `auditor` read only the assigned
-        tenants of their API key. A key without assigned tenants reads all tenants. For
-        a different tenant, the response is `404 not_found`, as for a tenant that does
-        not exist.
+        tenants of their API key. A key with `tenant_ids` = `["*"]` reads all tenants.
+        For a different tenant, the response is `404 not_found`, as for a tenant that
+        does not exist.
 
         The roles `owner`, `tenant_admin` and `auditor` get a `Tenant`, with the
         `ETag` header. The role `support_agent` gets a `TenantSummary`: only `id`,
@@ -4025,7 +4026,12 @@ components:
           type: array
           items:
             type: string
-          description: The assigned tenants. Empty for `owner` and for access to all tenants.
+          description: |
+            The assigned tenants of the key. `["*"]` gives access to all tenants, also
+            to a tenant that is newer than the key. An `owner` key has an empty list
+            and access to all tenants because of its role. For a different role, an
+            empty list gives no tenant.
+          example: [ten_01JF6P]
         created_at:
           type: string
           format: date-time
@@ -4060,7 +4066,11 @@ components:
           type: array
           items:
             type: string
-          description: The assigned tenants. Empty for `owner` and for access to all tenants.
+          description: |
+            The assigned tenants of the key. `["*"]` gives access to all tenants, also
+            to a tenant that is newer than the key. An `owner` key has an empty list
+            and access to all tenants because of its role. For a different role, an
+            empty list gives no tenant.
           example: [ten_01JF6P]
     ApiKeyCreate:
       type: object
@@ -4074,6 +4084,18 @@ components:
           type: array
           items:
             type: string
+          description: |
+            The tenants of the key:
+
+            - For the roles `tenant_admin`, `support_agent` and `auditor`, give at
+              least one tenant ID, or `["*"]` for access to all tenants. `"*"` must be
+              the only item. An empty or missing list gives `400 validation_failed`
+              with the code `required`. `"*"` with a tenant ID gives the code
+              `not_permitted`.
+            - For the role `owner`, do not give a tenant. An owner key has access to
+              all tenants because of its role. A list with an item gives the code
+              `not_permitted`.
+          example: [ten_01JF6P]
     ApiKeyWithSecret:
       allOf:
         - $ref: '#/components/schemas/ApiKey'

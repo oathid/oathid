@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -287,21 +288,20 @@ func allow(roles ...string) func(http.Handler) http.Handler {
 	}
 }
 
-// permitsTenant tells if the API key can use the tenant. An empty list of tenants
-// permits all tenants.
+// permitsAllTenants tells if the API key can use all tenants: an owner key, or a
+// key with the value ["*"] (issue #237).
+func permitsAllTenants(k *store.APIKey) bool {
+	return k != nil && (k.Role == RoleOwner || k.AllTenants)
+}
+
+// permitsTenant tells if the API key can use the tenant: all tenants
+// (permitsAllTenants), or a tenant of the list of the key. A key of a different
+// role with an empty list can use no tenant.
 func permitsTenant(k *store.APIKey, tenantID string) bool {
 	if k == nil {
 		return false
 	}
-	if len(k.TenantIDs) == 0 {
-		return true
-	}
-	for _, t := range k.TenantIDs {
-		if t == tenantID {
-			return true
-		}
-	}
-	return false
+	return permitsAllTenants(k) || slices.Contains(k.TenantIDs, tenantID)
 }
 
 // loadTenant reads the tenant of the path and puts it in the context. A tenant that

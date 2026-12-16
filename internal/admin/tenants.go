@@ -674,9 +674,12 @@ func (a *API) listTenants(w http.ResponseWriter, r *http.Request) {
 	k := apiKeyFrom(r.Context())
 	var ts []*store.Tenant
 	var next string
-	if len(k.TenantIDs) == 0 {
+	switch {
+	case permitsAllTenants(k):
 		ts, next, err = a.d.Store.Q().ListTenants(r.Context(), p)
-	} else {
+	case len(k.TenantIDs) == 0:
+		// A key without tenants gets an empty list.
+	default:
 		ts, next, err = a.d.Store.Q().ListTenantsIn(r.Context(), k.TenantIDs, p)
 	}
 	if err != nil {

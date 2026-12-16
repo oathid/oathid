@@ -154,7 +154,7 @@ func TestOperationRoles(t *testing.T) {
 	h := newHarness(t)
 	keys := map[string]string{admin.RoleOwner: h.owner}
 	for _, role := range allRoles[1:] {
-		keys[role], _ = h.key(role, nil)
+		keys[role], _ = h.key(role, allTenants)
 	}
 	n := 0
 	listed := map[string]bool{}
@@ -240,7 +240,7 @@ func TestPrincipal(t *testing.T) {
 		{admin.RoleOwner, nil},
 		{admin.RoleTenantAdmin, []string{t1, t2}},
 		{admin.RoleSupportAgent, []string{t2}},
-		{admin.RoleAuditor, nil},
+		{admin.RoleAuditor, allTenants},
 	} {
 		raw, kid := h.key(c.role, c.tenants)
 		r := h.do("GET", "/me", raw, nil)
@@ -294,7 +294,7 @@ func TestPrincipal(t *testing.T) {
 			t.Fatalf("WWW-Authenticate %q", r.header.Get("WWW-Authenticate"))
 		}
 	}
-	raw, kid := h.key(admin.RoleSupportAgent, nil)
+	raw, kid := h.key(admin.RoleSupportAgent, allTenants)
 	h.expect(h.do("GET", "/me", raw, nil), 200, "")
 	h.expect(h.do("DELETE", "/api-keys/"+kid, h.owner, nil), 204, "")
 	h.expect(h.do("GET", "/me", raw, nil), 401, "unauthenticated")
@@ -516,16 +516,16 @@ func TestSupportAgentTenants(t *testing.T) {
 			isSummary("support agent list, limit "+strconv.Itoa(limit), it)
 		}
 	}
-	// A key without assigned tenants lists all tenants, as summaries.
-	all, _ := h.key(admin.RoleSupportAgent, nil)
+	// A key with access to all tenants lists all tenants, as summaries.
+	all, _ := h.key(admin.RoleSupportAgent, allTenants)
 	wantAll := []string{t1, t2, t3}
 	sort.Strings(wantAll)
 	items := list(all, 50)
 	if got := ids(items); !slices.Equal(got, wantAll) {
-		t.Fatalf("support agent list without assigned tenants: %v, want %v", got, wantAll)
+		t.Fatalf("support agent list with all tenants: %v, want %v", got, wantAll)
 	}
 	for _, it := range items {
-		isSummary("support agent list without assigned tenants", it)
+		isSummary("support agent list with all tenants", it)
 	}
 
 	// The read of an assigned tenant gives its summary, without an ETag.
