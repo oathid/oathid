@@ -9,6 +9,33 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-16
+
+### Added
+
+- The `sign_in` and `registration` flows have the new step `profile`. After a sign-in
+  or a registration, the step shows an input for each necessary trait of the identity
+  schema that the identity does not have. The keyword `required` of the schema marks
+  the necessary traits. The identity schema validates the values. After a sign-in,
+  the step comes before the session.
+- The flow definitions of `sign_in` and `registration` have the new member
+  `profile_step`. With `missing_traits` (the default), the step occurs after each
+  sign-in and each registration. With `registration`, the step occurs after a
+  registration only.
+- A registration that does not give a necessary trait gets the step before OathID
+  makes the identity. In earlier releases, OathID refused such a registration.
+- An identifier from the step stays unverified and gives no sign-in, as an identifier
+  from a hook. A registration that proves the address removes it from the identity.
+
+### Changed
+
+- The Admin API refuses a `sign_in` or `registration` flow definition if its identity
+  schema has a necessary trait of the type `object` or `array`. The response is `400`
+  with the problem `validation_failed` and the pointer `/schema_id`.
+- In a registration with a password, the `before_registration` hook runs after the
+  code, before the step `password_create`. The hook gets one call for each
+  registration. The profile step does not show a necessary trait that the hook gives.
+
 ## [0.22.0] - 2026-12-15
 
 ### Added
@@ -821,7 +848,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/oathid/oathid/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/oathid/oathid/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/oathid/oathid/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/oathid/oathid/compare/v0.19.0...v0.20.0
