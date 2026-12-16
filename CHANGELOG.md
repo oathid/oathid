@@ -9,6 +9,20 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.33.9] - 2026-12-16
+
+### Fixed
+
+- A `PATCH` of a client can remove a redirect URI. In the same transaction, it
+  also removes the codes of the client for that URI that the client did not
+  exchange. The refresh tokens of the client stay. The audit event
+  `client.updated` records `codes_removed`, the count of the removed codes, if the
+  count is more than 0.
+- The token endpoint refuses a code whose redirect URI the client does not have at
+  the time of the exchange.
+- A logout flow redirects to its post-logout redirect URI only if the client has
+  the URI when the flow completes.
+
 ## [0.33.8] - 2026-12-16
 
 ### Fixed
@@ -1198,7 +1212,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.8...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.9...HEAD
+[0.33.9]: https://github.com/oathid/oathid/compare/v0.33.8...v0.33.9
 [0.33.8]: https://github.com/oathid/oathid/compare/v0.33.7...v0.33.8
 [0.33.7]: https://github.com/oathid/oathid/compare/v0.33.6...v0.33.7
 [0.33.6]: https://github.com/oathid/oathid/compare/v0.33.5...v0.33.6
