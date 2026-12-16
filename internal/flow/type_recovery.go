@@ -122,7 +122,7 @@ func (o *op) recoveryIdentifier(raw string) error {
 // After a first factor (an email code), the step is a second factor, as in the
 // sign-in. Before a first factor, the back action returns to the identifier step.
 func handleRecoveryCodeStep(o *op, values map[string]json.RawMessage) error {
-	if o.d.Auth.authenticated() {
+	if o.d.Auth.authenticatedAs(o.d.IdentityID) {
 		return handleRecoveryCode(o, values)
 	}
 	if raw, found := values["action"]; found {
@@ -149,7 +149,7 @@ func handleRecoveryCodeStep(o *op, values map[string]json.RawMessage) error {
 // the recovery flow. The risk engine applies the code_guessing rule to it, with the
 // cause code recovery_code_guessing.
 func recoveryCodeGuess(f *store.Flow, d *flowData, values map[string]json.RawMessage) bool {
-	if f.Type != typeRecovery || f.Step == nil || *f.Step != stepRecoveryCode || d.Auth.authenticated() {
+	if f.Type != typeRecovery || f.Step == nil || *f.Step != stepRecoveryCode || d.Auth.authenticatedAs(d.IdentityID) {
 		return false
 	}
 	if _, found := values["recovery_code"]; !found {
@@ -223,10 +223,11 @@ func recoveryAuthenticated(o *op) error {
 	if err := o.authenticate(ident.ID); err != nil {
 		return err
 	}
+	own := o.own()
 	if err := audit.Write(o.ctx, o.q, o.t.ID, audit.Entry{
 		Action: "identity.recovered", TargetType: "identity", TargetID: ident.ID,
 		Actor:   audit.Actor{Type: audit.ActorIdentity, ID: ident.ID, IP: o.ip},
-		Details: map[string]any{"flow_id": o.f.ID, "methods": o.d.Auth.methods()},
+		Details: map[string]any{"flow_id": o.f.ID, "methods": own.methods()},
 	}); err != nil {
 		return err
 	}

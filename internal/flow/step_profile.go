@@ -219,7 +219,7 @@ func loadProfileTarget(ctx context.Context, q *store.Q, t *store.Tenant, f *stor
 // (awaitProfile). The step occurs one time in a flow. askProfile returns true if the
 // flow goes to the step.
 func (o *op) askProfile() (bool, error) {
-	if !store.HasProfileStep(o.f.Type) || o.d.IdentityID == "" || !o.d.Auth.authenticated() || o.d.Profile.done() ||
+	if !store.HasProfileStep(o.f.Type) || !o.d.Auth.authenticatedAs(o.d.IdentityID) || o.d.Profile.done() ||
 		o.d.Profile.pending() {
 		return false, nil
 	}
@@ -440,7 +440,7 @@ func handleProfile(o *op, values map[string]json.RawMessage) error {
 		if _, ok := pendingKinds[p.Kind]; !ok {
 			return httpx.E(httpx.ErrFlowNotActive, "")
 		}
-	} else if !o.d.Auth.authenticated() || o.d.IdentityID == "" {
+	} else if !o.d.Auth.authenticatedAs(o.d.IdentityID) {
 		return httpx.E(httpx.ErrFlowNotActive, "")
 	}
 	tg, err := loadProfileTarget(o.ctx, o.q, o.t, o.f, o.d, true)

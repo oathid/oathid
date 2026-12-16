@@ -393,7 +393,7 @@ func TestCanReachUserVerification(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := &identityMethods{ident: &store.Identity{}, webauthn: []*store.Credential{{Type: store.CredentialSecurityKey, Data: data}}}
-		o := &op{f: &store.Flow{Type: typeStepUp}, d: &flowData{Def: store.FlowDefinitionDoc{Methods: []string{methodPasskey}}}}
+		o := &op{f: &store.Flow{Type: typeStepUp}, d: &flowData{IdentityID: "idn_ada", Def: store.FlowDefinitionDoc{Methods: []string{methodPasskey}}}}
 		o.d.Auth.TargetACR = session.AAL2
 		if got := o.canReach(m, []string{methodPasskey}); got != uv {
 			t.Errorf("user verification %v: canReach = %v", uv, got)

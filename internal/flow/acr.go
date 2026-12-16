@@ -57,7 +57,6 @@ func (o *op) resolveTarget(m *identityMethods) error {
 	if len(values) == 0 {
 		values = []string{""}
 	}
-	rule := flowKinds[o.f.Type].rule()
 	// The offer depends on the target: a target above AAL1 stops the password
 	// (passwordStepUp).
 	try := func(floor string) (bool, error) {
@@ -67,7 +66,7 @@ func (o *op) resolveTarget(m *identityMethods) error {
 			if err != nil {
 				return false, err
 			}
-			if rule(o, m) || o.canReach(m, offer) {
+			if o.satisfied(m) || o.canReach(m, offer) {
 				return true, nil
 			}
 		}
@@ -134,17 +133,25 @@ func (o *op) canReach(m *identityMethods, offer []string) bool {
 	}
 	saved := o.d.Auth.Factors
 	defer func() { o.d.Auth.Factors = saved }()
-	trial := append([]factor{}, saved...)
+	trial := o.d.Auth.of(o.d.IdentityID).Factors
 	uv := canVerify(m)
 	for _, method := range offer {
-		f := factor{Method: method, AMR: []string{"otp"}, At: o.now}
+		f := factor{Method: method, AMR: []string{"otp"}, At: o.now, IdentityID: o.d.IdentityID}
 		if isWebAuthn(method) {
 			f.AMR, f.UserVerified = webAuthnAMR(uv), uv
 		}
 		trial = append(trial, f)
 	}
 	o.d.Auth.Factors = trial
-	return flowKinds[o.f.Type].rule()(o, m)
+	return o.satisfied(m)
+}
+
+// satisfied tells if the factors of the identity of the flow satisfy the rule of the
+// flow type (flowKind.rule). A factor of a different identity, or a factor of an
+// earlier release without an identity, does not count (authState.of).
+func (o *op) satisfied(m *identityMethods) bool {
+	rule := flowKinds[o.f.Type].rule()
+	return o.withFactorsOf(o.d.IdentityID, func() bool { return rule(o, m) })
 }
 
 // reauthenticate records the factors of the flow as a new authentication of the
@@ -153,20 +160,26 @@ func (o *op) canReach(m *identityMethods, offer []string) bool {
 // factors of the session a long time before. If keepLevel is true, the ACR value
 // never goes down. Else the session gets the ACR value and the AMR values of the new
 // factors only. The AMR value "mfa" comes from the session, or from factors of the
-// flow that give AAL2 when the session then has two or more methods.
+// flow that give AAL2 when the session then has two or more methods. Only the
+// factors of the identity of the session count (authState.of). Without such a
+// factor, the session does not change (sessionRefused).
 func (o *op) reauthenticate(s *store.Session, keepLevel bool) error {
+	auth := o.d.Auth.of(s.IdentityID)
+	if !auth.authenticated() {
+		return o.sessionRefused("reauthenticate")
+	}
 	methods := append([]string{}, s.Methods...)
-	for _, m := range o.d.Auth.methods() {
+	for _, m := range auth.methods() {
 		methods = appendNew(methods, m)
 	}
 	var amr []string
 	if keepLevel {
 		amr = append(amr, s.AMR...)
 	}
-	for _, v := range o.d.Auth.amr() {
+	for _, v := range auth.amr() {
 		amr = appendNew(amr, v)
 	}
-	acr := o.d.Auth.acr()
+	acr := auth.acr()
 	if acr == session.AAL2 && len(methods) >= 2 {
 		amr = appendNew(amr, "mfa")
 	}

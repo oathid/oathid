@@ -177,8 +177,8 @@ func TestCredentialGuardRecoveryPassword(t *testing.T) {
 
 // TestCredentialGuardConnectionLink: the step link_connection links the kept
 // account only to the identity of the factors of the flow. A flow state with a
-// different identity gets no link. The same flow without a change links the
-// account.
+// different identity gets no link and no session (flow_not_active). The same flow
+// without a change links the account.
 func TestCredentialGuardConnectionLink(t *testing.T) {
 	h := newHarness(t)
 	ada := h.createIdentity("ada@example.com")
@@ -210,9 +210,12 @@ func TestCredentialGuardConnectionLink(t *testing.T) {
 		d.IdentityID = other.ID
 		d.Linkable.IdentityID = other.ID
 	})
-	expectStatus(t, b.submit(flowID, stepLinkConnection, map[string]any{"action": "link"}), http.StatusOK, "")
+	expectStatus(t, b.submit(flowID, stepLinkConnection, map[string]any{"action": "link"}), http.StatusConflict, "flow_not_active")
 	if got := h.credentialTypes(other.ID); len(got) != 0 {
 		t.Fatalf("credentials of the other identity: %v", got)
+	}
+	if n := h.sessionCount(other.ID); n != 0 {
+		t.Fatalf("sessions of the other identity: %d", n)
 	}
 
 	b = h.browser()
