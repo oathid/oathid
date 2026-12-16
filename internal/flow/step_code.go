@@ -199,11 +199,11 @@ func (o *op) resend() error {
 		o.fb.step = append(o.fb.step, msgResendLimit)
 		return nil
 	}
-	// A flow of the current session sends the email code to the owned email address
-	// of the identity at this time, as emailFactor. The code of a change of the email
-	// address goes to the new address.
+	// A flow of the current session sends the email code to the verified email
+	// address of the identity at this time, as emailFactor. The code of a change of
+	// the email address goes to the new address.
 	if flowKinds[o.f.Type].session && !o.d.EmailChange.pending() && !o.d.phone() {
-		if ok, err := o.useOwnedEmail(); err != nil || !ok {
+		if ok, err := o.useFactorEmail(); err != nil || !ok {
 			if err != nil {
 				return err
 			}
@@ -304,21 +304,41 @@ func (o *op) code(v string) error {
 func (o *op) codeAccepted() error {
 	switch {
 	case o.d.IdentityID != "":
-		ident, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID)
+		// The row lock of the identity: the credentials of proofAlone do not change
+		// before the end of the transaction (proof.go).
+		ident, err := o.q.GetIdentityForUpdate(o.ctx, o.t.ID, o.d.IdentityID)
 		if errors.Is(err, store.ErrNotFound) || (err == nil && ident.State != "active") {
 			return o.codeRefused("identity_inactive")
 		}
 		if err != nil {
 			return err
 		}
-		// The code proves the identifier: the email address or the phone number.
-		err = o.q.SetIdentifierVerified(o.ctx, o.t.ID, ident.ID, o.d.identifierType(), o.d.Identifier, o.now)
-		if errors.Is(err, store.ErrNotFound) {
+		idf := identifierOfIdentity(ident, o.d.identifierType(), o.d.Identifier)
+		if idf == nil {
 			// The identifier left the identity after the code went to it: the code is
 			// not a proof for that identity.
 			return o.codeRefused("identifier_removed")
 		}
+		alone, err := o.proofAlone(ident, idf)
 		if err != nil {
+			return err
+		}
+		switch {
+		case alone:
+		case o.f.Type == typeVerification:
+			// The verification flow has no step for a factor (proof.go, rule 4).
+			if ok, err := o.requestSessionOf(ident.ID); err != nil || !ok {
+				if err != nil {
+					return err
+				}
+				return o.codeRefused("identifier_unproved")
+			}
+		default:
+			// The code to an unverified identifier is not a factor (proof.go, rule 2).
+			return o.holdProof(idf)
+		}
+		// The code proves the identifier: the email address or the phone number.
+		if err := o.q.SetIdentifierVerified(o.ctx, o.t.ID, ident.ID, idf.Type, idf.Value, o.now); err != nil {
 			return err
 		}
 		o.consumeCode()

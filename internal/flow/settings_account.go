@@ -544,7 +544,7 @@ func (o *op) changeEmail(email string) error {
 	// (record 0032, item 12). The savepoint keeps that identifier if the update
 	// fails.
 	err = o.q.Savepoint(o.ctx, func(q *store.Q) error {
-		if _, err := identity.RemoveUnproved(o.identityCtx(), q, o.t.ID, "email", email, o.f.ID); err != nil {
+		if _, err := identity.RemoveUnproved(o.identityCtx(), q, o.t.ID, "email", email, o.f.ID, false); err != nil {
 			return err
 		}
 		return identity.Update(o.identityCtx(), q, ident, ident.Version, store.IdentifierSourcePerson)

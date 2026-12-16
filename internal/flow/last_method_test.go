@@ -94,6 +94,14 @@ func (h *harness) setTraits(identityID string, traits map[string]any, source str
 	}
 }
 
+// verifyIdentifier gives the identifier of the identity the verified state.
+func (h *harness) verifyIdentifier(identityID, typ, value string) {
+	h.t.Helper()
+	if err := h.s.Q().SetIdentifierVerified(context.Background(), h.ten.ID, identityID, typ, value, time.Now()); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
 // expectRemoval submits the removal of the credential in the flow flowID of the
 // type `settings`. If refused is true, the flow must refuse the removal of the last sign-in
 // method. Else the flow must remove the credential.
@@ -155,8 +163,9 @@ func TestPasswordNeedsOwnedIdentifier(t *testing.T) {
 }
 
 // TestEmailSignInAtRemoval makes sure that the email code counts as a sign-in method
-// in the flow type `settings` only with an owned email address (issue #218). The
-// check uses the identifiers of the identity at the time of the removal. It does not
+// in the flow type `settings` only with a verified email address (issue #218,
+// proof.go). The check uses the identifiers of the identity at the time of the
+// removal. It does not
 // use the identifier that the flow copied at its start. The identity has a passkey,
 // and the SMS code is not a sign-in method. The identifiers change after the start
 // of the flow.
@@ -185,8 +194,11 @@ func TestEmailSignInAtRemoval(t *testing.T) {
 		flowID, _ := startSettings(t, b)
 		h.ten.Settings.SMSCountries = []string{"FR"}
 		expectRemoval(t, b, flowID, passkeyID, true)
-		// An unverified email address from an operator is owned.
+		// An unverified email address from an operator is owned, but a code to it
+		// alone does not sign in to an identity with a verified identifier.
 		h.setTraits(ident.ID, map[string]any{"mobile": phoneGB, "email": addressEmail}, store.IdentifierSourceAdmin)
+		expectRemoval(t, b, flowID, passkeyID, true)
+		h.verifyIdentifier(ident.ID, "email", addressEmail)
 		expectRemoval(t, b, flowID, passkeyID, false)
 	})
 }

@@ -22,7 +22,9 @@ type identityMethods struct {
 	// webauthn are the passkeys and the security keys.
 	webauthn []*store.Credential
 	totp     []*store.Credential
-	email    bool
+	// email tells that the identity has a verified email address: the address of
+	// the email code of a choice step (useFactorEmail).
+	email bool
 	// password tells that the identity has a password.
 	password bool
 	// recoveryLeft is the number of unused recovery codes.
@@ -60,7 +62,7 @@ func (o *op) loadMethods() (*identityMethods, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &identityMethods{ident: ident, email: emailOf(ident) != ""}
+	m := &identityMethods{ident: ident, email: verifiedEmailOf(ident) != ""}
 	linked := false
 	for _, c := range creds {
 		switch c.Type {
@@ -161,6 +163,11 @@ func (o *op) factorDone() error {
 		return err
 	}
 	if k.rule()(o, m) {
+		// The factors of the identity are sufficient: a held code proves its
+		// identifier (proof.go, rule 2).
+		if err := o.proveHeld(); err != nil {
+			return err
+		}
 		o.d.Offer, o.d.MFA = nil, false
 		if k.authenticated != nil {
 			return k.authenticated(o)
@@ -183,15 +190,23 @@ func (o *op) enterChoice(stepName string, m *identityMethods) error {
 	if err != nil {
 		return err
 	}
+	// reach are the methods that the person can use in this step and after it.
+	reach := slices.Clone(offer)
+	// After a held code, the step first offers only the first factors of the
+	// identity, as a sign-in without the code (proof.go, rule 2).
+	if o.d.HeldProof != nil && !o.d.Auth.authenticated() {
+		offer, webauthnCreds = firstFactors(offer, webauthnCreds)
+	}
 	if len(webauthnCreds) > 0 {
 		if err := o.e.beginLoginFor(o.t, o.d, webauthnCreds); err != nil {
 			slog.WarnContext(o.ctx, "passkey options not available", "tenant", o.t.ID, "err", err)
-			offer = slices.DeleteFunc(offer, func(v string) bool { return v == methodPasskey })
+			isPasskey := func(v string) bool { return v == methodPasskey }
+			offer, reach = slices.DeleteFunc(offer, isPasskey), slices.DeleteFunc(reach, isPasskey)
 		}
 	}
-	// If the offered methods cannot satisfy the rule of the flow, the step offers
-	// none: it shows that the person cannot continue.
-	if !o.canReach(m, offer) {
+	// If the methods cannot satisfy the rule of the flow, the step offers none: it
+	// shows that the person cannot continue.
+	if len(offer) == 0 || !o.canReach(m, reach) {
 		offer = nil
 		o.d.PasskeyGet, o.d.PasskeyGetOptions = nil, nil
 	}
@@ -201,14 +216,34 @@ func (o *op) enterChoice(stepName string, m *identityMethods) error {
 	return nil
 }
 
+// firstFactors returns the methods of offer that are first factors: a passkey, an
+// email code, a password and an upstream sign-in. The passkey method then has only
+// the passkeys of creds, not the security keys.
+func firstFactors(offer []string, creds []*store.Credential) ([]string, []*store.Credential) {
+	var passkeys []*store.Credential
+	for _, c := range creds {
+		if c.Type == store.CredentialPasskey {
+			passkeys = append(passkeys, c)
+		}
+	}
+	var out []string
+	for _, m := range offer {
+		if (m == methodPasskey && len(passkeys) > 0) || m == methodEmailCode || m == methodPassword || m == methodConnection {
+			out = append(out, m)
+		}
+	}
+	return out, passkeys
+}
+
 // offerFor returns the methods of the identity that the person did not use in the
 // flow, and the WebAuthn credentials of the passkey method. It changes nothing.
 func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error) {
 	var offer []string
 	// The flow definition limits the passkeys and the email codes. The settings
 	// flow uses the email code only if the sign_in flow has it. The method
-	// magic_link also sends email codes. m.email tells that the identity has an
-	// owned email address at this time (emailOf).
+	// magic_link also sends email codes. m.email tells that the identity has a
+	// verified email address at this time. A code to an unverified address is not
+	// a factor (proof.go, rule 3).
 	emailOK := o.d.has(methodEmailCode) || o.d.has(methodMagicLink)
 	if o.f.Type == typeSettings {
 		methods, err := signInMethods(o.ctx, o.q, o.t.ID)
@@ -245,6 +280,12 @@ func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error)
 	pwOK, err := o.passwordStepUp(m)
 	if err != nil {
 		return nil, nil, err
+	}
+	// After a held code, the step second_factor also offers the password. The code
+	// is not a factor. Thus the person can sign in with the password of the identity
+	// (proof.go, rule 2).
+	if o.d.HeldProof != nil && m.password && !o.d.Auth.did(methodPassword) && o.d.has(methodPassword) {
+		pwOK = true
 	}
 	if pwOK {
 		offer = append(offer, methodPassword)
@@ -409,24 +450,22 @@ func totpAttributes() map[string]string {
 	return map[string]string{"autocomplete": "one-time-code", "inputmode": "numeric", "maxlength": "6", "pattern": "[0-9]{6}"}
 }
 
-// emailFactor sends an email code to the email address of the identity and goes to
-// the code step. After a sign-in with a phone number, the email address of the
-// identity becomes the identifier of the flow. A flow of the current session (the
-// types `settings` and `step_up`) reads the owned email address of the identity at
-// the time of the send (useOwnedEmail). Without an owned email address, the
-// identity gets no email code.
+// emailFactor sends an email code to a verified email address of the identity and
+// goes to the code step. The flow reads the address at the time of the send
+// (useFactorEmail). Without a verified email address, the identity gets no email
+// code: a code to an unverified address is not a factor (proof.go, rule 3).
 func (o *op) emailFactor() error {
-	if phone := o.d.phone(); phone || flowKinds[o.f.Type].session {
-		if ok, err := o.useOwnedEmail(); err != nil || !ok {
-			if err != nil {
-				return err
-			}
-			return invalidValue("method")
+	before, phone := o.d.Identifier, o.d.phone()
+	if ok, err := o.useFactorEmail(); err != nil || !ok {
+		if err != nil {
+			return err
 		}
-		if phone {
-			// The SMS of the first factor does not count as an email of the flow.
-			o.d.CodeSentAt, o.d.Resends = nil, 0
-		}
+		return invalidValue("method")
+	}
+	if phone || o.d.Identifier != before {
+		// The code of the first factor went to a different address: it does not
+		// count as an email of the flow.
+		o.d.CodeSentAt, o.d.Resends = nil, 0
 	}
 	// A source with a block after incorrect codes gets no new code.
 	if until, err := o.e.d.Risk.SourceBlocked(o.ctx, o.q, o.t, o.riskInput()); err != nil || until != nil {
@@ -465,15 +504,22 @@ func (o *op) emailFactor() error {
 	return nil
 }
 
-// useOwnedEmail sets the identifier of the flow to the owned email address of the
-// identity at this time (emailOf). It does not use the identifier that the flow
-// copied at its start. It returns false if the identity has no owned email address.
-func (o *op) useOwnedEmail() (bool, error) {
+// useFactorEmail sets the identifier of the flow to the address of the email code of
+// a choice step. That address is a verified email address of the identity at this
+// time. The email address of the flow comes first if it is such an address. The flow does not
+// use an address that it copied at its start. useFactorEmail returns false if the
+// identity has no verified email address.
+func (o *op) useFactorEmail() (bool, error) {
 	ident, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID)
 	if err != nil {
 		return false, err
 	}
-	email := emailOf(ident)
+	email := verifiedEmailOf(ident)
+	if !o.d.phone() {
+		if idf := identifierOfIdentity(ident, identity.TypeEmail, o.d.Identifier); idf != nil && idf.Verified {
+			email = idf.Value
+		}
+	}
 	if email == "" {
 		return false, nil
 	}

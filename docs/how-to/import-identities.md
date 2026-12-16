@@ -28,6 +28,12 @@ Obey these rules:
 - `verified` is the verified state of the identifier in OathID. Set `true` only if
   the identifier has the verified state in the earlier system.
 - An identifier of the traits that the line does not list gets `verified` = `false`.
+- A code or a sign-in link to an unverified identifier signs in alone only if the
+  identity has no credential and no verified identifier. Else the person must also
+  use a method of the identity, for example the imported password. After that
+  method, the code proves the identifier. A person without such a method can register
+  with the address. Then the new identity gets the address, and the imported identity
+  loses it.
 - A line has a maximum of 1 MiB. OathID ignores an empty line, but the empty line has a
   line number.
 

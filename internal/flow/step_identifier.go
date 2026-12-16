@@ -162,6 +162,25 @@ func (o *op) identifier(raw, name string) error {
 	if err != nil {
 		return err
 	}
+	// The registration flow takes an unverified identifier of an identity that is
+	// not invited: for the registration, the identifier is unknown (proof.go).
+	if o.f.Type == typeRegistration {
+		takes, err := o.registrationTakes(ident, idf)
+		if err != nil {
+			return err
+		}
+		if takes {
+			ident, idf = nil, nil
+		}
+	}
+	// The verification flow sends a code to an unverified identifier only if the
+	// code can prove it (proof.go).
+	proves := true
+	if ident != nil && o.f.Type == typeVerification {
+		if proves, err = o.verificationProves(ident, idf); err != nil {
+			return err
+		}
+	}
 	// No lock stops the email codes of an identifier (record 0023). Thus the response
 	// is the same for a known and an unknown identifier. The wait between the codes
 	// of an identifier also applies to the two.
@@ -186,7 +205,7 @@ func (o *op) identifier(raw, name string) error {
 		// A known address gets the email account_exists in place of a code. A
 		// disabled identity gets no email, as in the sign_in flow (a decoy entry).
 		o.d.NoCode, o.d.AccountExists = true, ident.ID
-	case ident != nil && ident.State == "active" && (!verifiedOnly || idf.Verified):
+	case ident != nil && ident.State == "active" && (!verifiedOnly || idf.Verified) && proves:
 		o.d.IdentityID = ident.ID
 		send = true
 	case ident != nil:

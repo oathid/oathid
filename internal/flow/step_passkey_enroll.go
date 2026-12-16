@@ -76,6 +76,10 @@ func (o *op) enroll(raw json.RawMessage) error {
 	if err != nil {
 		return fail(err)
 	}
+	// Each path that adds a credential holds the row lock of the identity (proof.go).
+	if _, err := o.q.GetIdentityForUpdate(o.ctx, o.t.ID, o.d.IdentityID); err != nil {
+		return err
+	}
 	if _, err := o.q.GetCredentialByWebAuthnID(o.ctx, o.t.ID, wc.ID); err == nil {
 		return fail(errors.New("the passkey is already registered"))
 	} else if !errors.Is(err, store.ErrNotFound) {

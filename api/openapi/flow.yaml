@@ -1706,13 +1706,42 @@ components:
           `method` = `totp` with `totp_code`, or `method` = `recovery_code`, or
           `method` = `email_code`. Each method is a group of nodes. If no method can
           give the requested `acr`, the step has only a text node with the message
-          `error.acr_unavailable` and the button `action` = `cancel`.
+          `error.acr_unavailable` and the button `action` = `cancel`. The email code
+          goes only to a verified email address of the identity. A code to an
+          unverified address is not a factor.
+
+          An identifier from an import, from an operator or of unknown source can have
+          the unverified state. The step also comes after a correct code or sign-in
+          link to such an identifier, if the identity has a credential or a verified
+          identifier. A link to a connection is also a credential. That code is not a
+          factor. The step first offers only the first factors of the identity: a
+          passkey, the email code and the button `method` = `password` (group
+          `password`). After a first factor, the step offers the second factors as
+          usual.
+
+          That button goes to the step `password`, where the button `action` =
+          `back` returns to this step. When the factors are sufficient, the code
+          proves the identifier, and the flow continues. An identity without a
+          credential and without a verified identifier signs in with the code alone.
         - `recovery_code`: values `recovery_code` (with `action` = `submit`), or
           `action` = `back`.
         - `consent`: an authorization request of a client without the first-party
           flag, if the person did not give consent for each requested scope. One text
           node for each scope. Values `action` = `accept` or `action` = `deny`. After
           `deny`, the client gets the OAuth error `access_denied`.
+
+        The `registration` flow and the `verification` flow have these rules for an
+        unverified identifier from an import, from an operator or of unknown source:
+
+        - `registration`: the identifier is unknown if its identity is active and
+          has a credential or a verified identifier. After the code, the new
+          identity gets the identifier, and the earlier identity loses it. The
+          sign-in link of such a registration works only in the browser of the flow.
+          In a different browser, `POST /v1/links` gives `410` with the problem
+          `flow_expired`.
+        - `verification`: the code proves the identifier only with an active session
+          of the identity. The requests of the steps `identifier` and `code` must
+          have that session. Else the flow sends no code to the identifier.
 
         Steps of the `recovery` flow: `identifier` (values `identifier` and `method` =
         `email_code` or `recovery_code`), `code`, `recovery_code`, `second_factor`,

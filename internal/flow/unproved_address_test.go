@@ -73,23 +73,26 @@ func smsSignIn(t *testing.T, h *harness, b *browser) (string, result) {
 	return flowID, b.submit(flowID, "code", map[string]any{"code": h.lastSMSCode(phoneGB)})
 }
 
-// TestAddressOfTheIdentity makes sure that the email codes and the notices of an
-// identity go only to an owned email address (store.Identifier.Owned). The identity
-// has a verified phone number and the email address addressEmail:
+// TestAddressOfTheIdentity makes sure that the notices of an identity go only to an
+// owned email address (store.Identifier.Owned). Its email codes go only to a
+// verified email address (proof.go). The identity has a verified phone number and
+// the email address addressEmail:
 //   - An unverified address from the profile step (source person) or from the
 //     before_registration hook (source hook) gets no code and no notice. The steps
 //     second_factor (after an SMS code) and step_up (in the flow settings) do not
 //     offer the email code. A change of the email address sends no notice to that
 //     address.
-//   - A verified address, and an unverified address from an operator (source
-//     admin), get the codes and the notice, as before.
+//   - An unverified address from an operator (source admin) gets the notice, but
+//     no code: a code to an unverified address is not a factor.
+//   - A verified address gets the codes and the notice, as before.
 func TestAddressOfTheIdentity(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		// setup makes the identity and returns a browser with its session.
 		setup func(t *testing.T, h *harness) *browser
-		// gets tells that addressEmail gets the codes and the notices.
-		gets bool
+		// gets tells that addressEmail gets the codes, and notices that it gets the
+		// notices.
+		gets, notices bool
 	}{
 		{"profile step", func(t *testing.T, h *harness) *browser {
 			h.enableSMS([]string{"GB"}, false, methodPasskey, methodEmailCode, methodSMSCode)
@@ -101,7 +104,7 @@ func TestAddressOfTheIdentity(t *testing.T) {
 			expectCompleted(t, b.submit(flowID, stepProfile, map[string]any{"traits.email": addressEmail}))
 			expectEmailIdentifier(t, h, b, false, store.IdentifierSourcePerson)
 			return b
-		}, false},
+		}, false, false},
 		{"hook", func(t *testing.T, h *harness) *browser {
 			h.enableSMS([]string{"GB"}, true, methodPasskey, methodEmailCode, methodSMSCode)
 			hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -120,7 +123,7 @@ func TestAddressOfTheIdentity(t *testing.T) {
 			h.ten.Settings.Hooks.BeforeRegistration = nil
 			expectEmailIdentifier(t, h, b, false, store.IdentifierSourceHook)
 			return b
-		}, false},
+		}, false, false},
 		{"verified", func(t *testing.T, h *harness) *browser {
 			h.enableSMS([]string{"GB"}, false, methodPasskey, methodEmailCode, methodSMSCode)
 			h.createPhoneIdentity(map[string]any{"mobile": phoneGB, "email": addressEmail}, true)
@@ -129,7 +132,7 @@ func TestAddressOfTheIdentity(t *testing.T) {
 			expectCompleted(t, res)
 			expectEmailIdentifier(t, h, b, true, "")
 			return b
-		}, true},
+		}, true, true},
 		{"operator", func(t *testing.T, h *harness) *browser {
 			h.enableSMS([]string{"GB"}, false, methodPasskey, methodEmailCode, methodSMSCode)
 			h.createPhoneIdentity(map[string]any{"mobile": phoneGB, "email": addressEmail}, false)
@@ -137,12 +140,14 @@ func TestAddressOfTheIdentity(t *testing.T) {
 				AND value = $2`, h.ten.ID, addressEmail); err != nil {
 				t.Fatal(err)
 			}
+			// The identity has no credential and no verified identifier: the SMS code
+			// alone signs in, and proves the phone number (proof.go).
 			b := h.browser()
 			_, res := smsSignIn(t, h, b)
 			expectCompleted(t, res)
 			expectEmailIdentifier(t, h, b, false, store.IdentifierSourceAdmin)
 			return b
-		}, true},
+		}, false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHarness(t)
@@ -176,7 +181,7 @@ func TestAddressOfTheIdentity(t *testing.T) {
 			}
 
 			// The flow settings: a change of the email address after the step step_up.
-			if !c.gets {
+			if !c.notices {
 				// The address of the identity is taken, also without the codes.
 				flowID, _ := startSettings(t, b)
 				res := b.submit(flowID, "settings", map[string]any{"action": "change_email", "email": addressEmail})
@@ -212,7 +217,7 @@ func TestAddressOfTheIdentity(t *testing.T) {
 				t.Fatalf("the code of the new address went to %s", mail.To)
 			}
 			expectSettingsMessage(t, b.submit(flowID, stepCode, map[string]any{"code": mail.Code}), http.StatusOK, "success.email_changed")
-			if c.gets {
+			if c.notices {
 				if to := h.newestEmail().To; to != addressEmail {
 					t.Fatalf("the notice of the email change went to %s", to)
 				}
