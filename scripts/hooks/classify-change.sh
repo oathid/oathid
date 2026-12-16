@@ -23,9 +23,21 @@
 # value without a tag. If the head is not a commit, the script stops with an
 # error.
 #
-# Documentation is each file "*.md" and each file below "docs/". The file
-# api/openapi/accepted-changes.md is not documentation: the oasdiff check
-# reads it.
+# Documentation is each file "*.md" and each file below "docs/". The Go job,
+# the image build and the conformance suite do not run for documentation.
+# Thus a file that these jobs can read is not documentation:
+#   - Each file below "api/": the Go tests of the OpenAPI documents and
+#     "go run ./scripts/vectors -check" read this folder.
+#   - Each file below "docs/errors/", but not its README.md:
+#     internal/httpx/problem_test.go reads them.
+#   - docs/reference/interface-catalog.md: module/catalog_doc_test.go reads
+#     it.
+#   - Each file below a folder of Go code (cmd, ext, internal, migrations,
+#     module, oathidcmd, scripts): a test can read it, or go:embed can put it
+#     in the binary.
+# When one of these jobs starts to read a different file of this type, add
+# it to this list and to the patterns below. For the checks that always run
+# (for example, the changelog check), a pattern is not necessary.
 set -eu
 
 classify() {
@@ -34,7 +46,12 @@ classify() {
     [ -n "$path" ] || continue
     any=yes
     case "$path" in
-      api/openapi/accepted-changes.md) echo "docs_only=false"; return 0 ;;
+      docs/errors/README.md) ;;
+      api/* | docs/errors/* | docs/reference/interface-catalog.md | \
+        cmd/* | ext/* | internal/* | migrations/* | module/* | oathidcmd/* | scripts/*)
+        echo "docs_only=false"
+        return 0
+        ;;
       docs/* | *.md) ;;
       *) echo "docs_only=false"; return 0 ;;
     esac

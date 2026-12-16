@@ -16,13 +16,23 @@ expect() {
 
 expect true README.md
 expect true CHANGELOG.md docs/how-to/quickstart.md
-expect true docs/errors/flow_expired.md docs/images/logo.svg
+expect true docs/how-to/quickstart.md docs/images/logo.svg
+expect true docs/reference/intelligence-bundles.md
 expect false internal/flow/engine.go
 expect false README.md go.mod
 expect false api/openapi/accepted-changes.md
 expect false docs/how-to/quickstart.md api/openapi/accepted-changes.md
 expect false .github/workflows/ci.yml
 expect false api/openapi/flow.yaml
+# Documentation files that a Go test or a check reads.
+expect false docs/errors/flow_expired.md
+expect false README.md docs/errors/flow_expired.md
+expect false docs/reference/interface-catalog.md
+expect false api/vectors/README.md
+expect true docs/errors/README.md
+# A Markdown file in a folder of Go code: a test or go:embed can read it.
+expect false internal/flow/testdata/golden.md
+expect false migrations/README.md
 expect false ""
 
 got=$("$dir/classify-change.sh" "" HEAD)
