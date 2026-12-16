@@ -6,4 +6,5 @@
   - The resolver removes the expired entries.
   - Concurrent requests for the same host or slug make one database query.
 - At the start, OathID writes a warning for each tenant with a domain that is not a
-  valid host. The tenant resolver does not find such a tenant by its host.
+  valid host in lower case. The tenant resolver does not find such a tenant by its
+  host.

@@ -2,12 +2,14 @@ package tenant
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +34,15 @@ func (c *fakeClock) add(d time.Duration) {
 	c.mu.Lock()
 	c.t = c.t.Add(d)
 	c.mu.Unlock()
+}
+
+// newTestResolver makes a resolver with a fake clock. The clock moves only when the
+// test moves it: thus a slow test run does not make entries expire.
+func newTestResolver(s *store.Store) (*Resolver, *fakeClock) {
+	r := NewResolver(s, "")
+	clk := &fakeClock{t: time.Now()}
+	r.SetClock(clk.now)
+	return r, clk
 }
 
 // resolve resolves a request for the host and the path.
@@ -103,7 +114,7 @@ var (
 // gives an error.
 func TestResolverRefusedKeysMakeNoQuery(t *testing.T) {
 	s := storetest.New(t)
-	r := NewResolver(s, "")
+	r, _ := newTestResolver(s)
 	s.Close()
 	if _, err := resolve(r, "unknown.example", "/v1/flows"); err == nil {
 		t.Fatal("a valid host does not make a query: the test cannot see a query")
@@ -154,7 +165,7 @@ func TestResolverValidKeys(t *testing.T) {
 // margin, and the known tenants resolve.
 func TestResolverCacheBounds(t *testing.T) {
 	e := newCacheEnv(t)
-	r := NewResolver(e.s, "")
+	r, _ := newTestResolver(e.s)
 	h := r.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	serve := func(host, path string) {
 		req := httptest.NewRequest(http.MethodGet, "http://placeholder"+path, nil)
@@ -205,9 +216,7 @@ func TestResolverCacheBounds(t *testing.T) {
 // calls it), and after cacheTTL in a different process.
 func TestResolverMissBecomesTenant(t *testing.T) {
 	e := newCacheEnv(t)
-	clk := &fakeClock{t: time.Now()}
-	r := NewResolver(e.s, "")
-	r.clock = clk.now
+	r, clk := newTestResolver(e.s)
 	if got, err := resolve(r, "", "/t/newco/v1/flows"); got != nil || err != nil {
 		t.Fatalf("newco before the tenant: %v %v", got, err)
 	}
@@ -244,9 +253,7 @@ func TestResolverMissBecomesTenant(t *testing.T) {
 // tenants, the misses, the origins and the native apps.
 func TestResolverSweep(t *testing.T) {
 	e := newCacheEnv(t)
-	clk := &fakeClock{t: time.Now()}
-	r := NewResolver(e.s, "")
-	r.clock = clk.now
+	r, clk := newTestResolver(e.s)
 	known(t, r)
 	for i := range 10 {
 		if _, err := resolve(r, fmt.Sprintf("x%d.unknown.example", i), "/v1/flows"); err != nil {
@@ -283,7 +290,7 @@ func TestResolverSweep(t *testing.T) {
 // cache stays in its limits. Run it with -race.
 func TestResolverConcurrent(t *testing.T) {
 	e := newCacheEnv(t)
-	r := NewResolver(e.s, "")
+	r, _ := newTestResolver(e.s)
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
 	wg.Add(1)
@@ -344,7 +351,7 @@ func TestResolverConcurrent(t *testing.T) {
 // the host.
 func TestResolverFullMissSet(t *testing.T) {
 	e := newCacheEnv(t)
-	r := NewResolver(e.s, "")
+	r, _ := newTestResolver(e.s)
 	for i := range 2 * maxMisses {
 		if _, err := resolve(r, fmt.Sprintf("x%d.unknown.example", i), "/v1/flows"); err != nil {
 			t.Fatal(err)
@@ -384,9 +391,7 @@ func TestResolverFullMissSet(t *testing.T) {
 // Invalidate.
 func TestResolverHitReloads(t *testing.T) {
 	e := newCacheEnv(t)
-	clk := &fakeClock{t: time.Now()}
-	r := NewResolver(e.s, "")
-	r.clock = clk.now
+	r, clk := newTestResolver(e.s)
 	known(t, r)
 	if _, err := e.s.Pool().Exec(context.Background(), `UPDATE tenants SET name = 'Acme 2' WHERE slug = 'acme'`); err != nil {
 		t.Fatal(err)
@@ -401,21 +406,26 @@ func TestResolverHitReloads(t *testing.T) {
 	}
 }
 
-// holdLoad stops the first load that gets to stage until release is closed.
-func holdLoad(t *testing.T, stage string) (stopped, release chan struct{}) {
+// holdLoad stops the first load that gets to stage until the test calls release.
+// The cleanup of the test also calls release: a failed test does not leave the load.
+func holdLoad(t *testing.T, stage string) (stopped chan struct{}, release func()) {
 	t.Helper()
-	stopped, release = make(chan struct{}), make(chan struct{})
-	var once sync.Once
+	stopped, released := make(chan struct{}), make(chan struct{})
+	var first atomic.Bool
+	var rel sync.Once
+	release = func() { rel.Do(func() { close(released) }) }
 	h := func(s string) {
-		if s == stage {
-			once.Do(func() {
-				close(stopped)
-				<-release
-			})
+		// Only the first load waits. The other loads do not wait for it.
+		if s == stage && first.CompareAndSwap(false, true) {
+			close(stopped)
+			<-released
 		}
 	}
 	testHook.Store(&h)
-	t.Cleanup(func() { testHook.Store(nil) })
+	t.Cleanup(func() {
+		release()
+		testHook.Store(nil)
+	})
 	return stopped, release
 }
 
@@ -458,7 +468,7 @@ func TestResolverLoadBeforeInvalidate(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newCacheEnv(t)
-			r := NewResolver(e.s, "")
+			r, _ := newTestResolver(e.s)
 			dev, err := resolve(r, "localhost:8000", "/v1/flows")
 			if err != nil || dev == nil {
 				t.Fatalf("dev tenant: %v %v", dev, err)
@@ -469,7 +479,7 @@ func TestResolverLoadBeforeInvalidate(t *testing.T) {
 			<-stopped
 			c.change(t, e)
 			r.Invalidate()
-			close(release)
+			release()
 			<-done
 			if !c.want(r, dev) {
 				t.Fatal("the cache has the result of the load before Invalidate")
@@ -496,10 +506,10 @@ func (e *cacheEnv) updateDevClient(t *testing.T, change func(c *store.Client)) {
 	}
 }
 
-// inFlight counts the goroutines in singleflight.Group.Do.
+// inFlight counts the goroutines that wait in Resolver.share for a load.
 func inFlight() int {
 	buf := make([]byte, 8<<20)
-	return strings.Count(string(buf[:runtime.Stack(buf, true)]), "golang.org/x/sync/singleflight.(*Group).Do(")
+	return strings.Count(string(buf[:runtime.Stack(buf, true)]), "tenant.(*Resolver).share(")
 }
 
 // TestResolverOneLoadForConcurrentCalls: concurrent calls for one key wait for one
@@ -517,7 +527,7 @@ func TestResolverOneLoadForConcurrentCalls(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newCacheEnv(t)
-			r := NewResolver(e.s, "")
+			r, _ := newTestResolver(e.s)
 			dev, err := resolve(r, "localhost:8000", "/v1/flows")
 			if err != nil || dev == nil {
 				t.Fatalf("dev tenant: %v %v", dev, err)
@@ -539,7 +549,7 @@ func TestResolverOneLoadForConcurrentCalls(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 			waiting := inFlight()
-			close(release)
+			release()
 			wg.Wait()
 			if waiting < n {
 				t.Fatalf("%d of %d calls wait for the load", waiting, n)
@@ -556,7 +566,7 @@ func TestResolverOneLoadForConcurrentCalls(t *testing.T) {
 // gives an error.
 func TestMiddlewareNoTenant(t *testing.T) {
 	s := storetest.New(t)
-	r := NewResolver(s, "")
+	r, _ := newTestResolver(s)
 	s.Close()
 	h := r.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("the request got a tenant") }))
 	req := httptest.NewRequest(http.MethodGet, "http://placeholder/t/unknown/v1/flows", nil)
@@ -569,10 +579,11 @@ func TestMiddlewareNoTenant(t *testing.T) {
 }
 
 // TestResolverLoadAfterCancel: the request that started a load stops before the
-// query. The load continues, because other requests can wait for it.
+// query. The request gets the error of its context. The load continues, because
+// other requests can wait for it, and it writes the tenant to the cache.
 func TestResolverLoadAfterCancel(t *testing.T) {
 	e := newCacheEnv(t)
-	r := NewResolver(e.s, "")
+	r, _ := newTestResolver(e.s)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	h := func(s string) {
@@ -583,11 +594,159 @@ func TestResolverLoadAfterCancel(t *testing.T) {
 	testHook.Store(&h)
 	t.Cleanup(func() { testHook.Store(nil) })
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://placeholder/t/acme/v1/flows", nil)
-	got, _, err := r.Resolve(req)
-	if ctx.Err() == nil {
-		t.Fatal("the load did not get to the stage lookup.load")
+	before := r.Loads()
+	if got, _, err := r.Resolve(req); got != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("the stopped request: %v %v, want the error of its context", got, err)
 	}
-	if err != nil || got == nil || got.Slug != "acme" {
-		t.Fatalf("acme after the cancel of the request: %v %v", got, err)
+	testHook.Store(nil)
+	// The load continues: this request waits for it or reads the cache.
+	if got, err := resolve(r, "", "/t/acme/v1/flows"); err != nil || got == nil || got.Slug != "acme" || r.Loads() != before+1 {
+		t.Fatalf("acme after the stopped request: %v %v, %d loads, want acme and 1 load", got, err, r.Loads()-before)
+	}
+}
+
+// TestResolverNewLoadAfterInvalidate: a load before Invalidate is held. A request
+// after Invalidate does not wait for that load: it makes a new load and gets the new
+// tenant.
+func TestResolverNewLoadAfterInvalidate(t *testing.T) {
+	e := newCacheEnv(t)
+	r, _ := newTestResolver(e.s)
+	stopped, release := holdLoad(t, "lookup.loaded")
+	first := make(chan *store.Tenant, 1)
+	go func() {
+		got, _ := resolve(r, "", "/t/newco/v1/flows")
+		first <- got
+	}()
+	<-stopped
+	e.create(t, &store.Tenant{Slug: "newco", Name: "NewCo", Issuer: "https://id.example.net/t/newco", UIURL: "https://id.example.net/t/newco"})
+	r.Invalidate()
+	second := make(chan *store.Tenant, 1)
+	go func() {
+		got, _ := resolve(r, "", "/t/newco/v1/flows")
+		second <- got
+	}()
+	select {
+	case got := <-second:
+		if got == nil || got.Slug != "newco" {
+			t.Fatalf("request after Invalidate: %v, want newco", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the request after Invalidate waits for the load before Invalidate")
+	}
+	release()
+	if got := <-first; got != nil {
+		t.Fatalf("the load before Invalidate: %v, want no tenant", got)
+	}
+}
+
+// TestResolverSweepOncePerTTL: the sweep runs at most one time in each cacheTTL. An
+// entry that expires after a sweep stays until the next sweep.
+func TestResolverSweepOncePerTTL(t *testing.T) {
+	e := newCacheEnv(t)
+	r, clk := newTestResolver(e.s)
+	miss := func(name string) {
+		t.Helper()
+		if _, err := resolve(r, name+".unknown.example", "/v1/flows"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	has := func(name string) bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		k := "host:" + name + ".unknown.example"
+		_, a := r.misses[k]
+		_, b := r.oldMisses[k]
+		return a || b
+	}
+	miss("x1") // The first write sweeps.
+	clk.add(cacheTTL / 2)
+	miss("x2")
+	clk.add(cacheTTL / 2)
+	miss("x3") // A sweep: x1 expired.
+	if has("x1") || !has("x2") {
+		t.Fatalf("after the second sweep: x1 %v, x2 %v, want false and true", has("x1"), has("x2"))
+	}
+	clk.add(cacheTTL * 6 / 10)
+	miss("x4") // No sweep: the last sweep is 0.6 cacheTTL before.
+	if !has("x2") {
+		t.Fatal("x2 expired, and a sweep ran before cacheTTL")
+	}
+	clk.add(cacheTTL * 4 / 10)
+	miss("x5") // A sweep.
+	if has("x2") || has("x3") || !has("x4") {
+		t.Fatalf("after the third sweep: x2 %v, x3 %v, x4 %v", has("x2"), has("x3"), has("x4"))
+	}
+}
+
+// holdPool takes each connection of the pool of the store. A query then waits for a
+// connection. The cleanup of the test gives the connections back.
+func holdPool(t *testing.T, s *store.Store) {
+	t.Helper()
+	pool := s.Pool()
+	var conns []interface{ Release() }
+	for range int(pool.Config().MaxConns) {
+		c, err := pool.Acquire(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		conns = append(conns, c)
+	}
+	t.Cleanup(func() {
+		for _, c := range conns {
+			c.Release()
+		}
+	})
+}
+
+// TestResolverWaitersLeave: the pool has no free connection, thus a load waits. A
+// request that stops returns immediately with the error of its context, also while
+// the load continues. A load fails after loadTimeout.
+func TestResolverWaitersLeave(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		call func(ctx context.Context, r *Resolver, dev *store.Tenant) error
+	}{
+		{"tenant", func(ctx context.Context, r *Resolver, dev *store.Tenant) error {
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://placeholder/t/waiter/v1/flows", nil)
+			_, _, err := r.Resolve(req)
+			return err
+		}},
+		{"origins", func(ctx context.Context, r *Resolver, dev *store.Tenant) error {
+			_, err := r.allowedOrigins(ctx, dev)
+			return err
+		}},
+		{"native apps", func(ctx context.Context, r *Resolver, dev *store.Tenant) error {
+			_, err := r.NativeApps(ctx, dev)
+			return err
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newCacheEnv(t)
+			r, _ := newTestResolver(e.s)
+			dev, err := resolve(r, "localhost:8000", "/v1/flows")
+			if err != nil || dev == nil {
+				t.Fatalf("dev tenant: %v %v", dev, err)
+			}
+			holdPool(t, e.s)
+			ctx, cancel := context.WithCancel(context.Background())
+			before := r.Loads()
+			done := make(chan error, 1)
+			go func() { done <- c.call(ctx, r, dev) }()
+			for r.Loads() == before {
+				time.Sleep(time.Millisecond)
+			}
+			cancel()
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Fatalf("the stopped request: %v, want the error of its context", err)
+			}
+			start := time.Now()
+			if err := c.call(context.Background(), r, dev); err == nil {
+				t.Fatal("a load without a connection did not fail")
+			}
+			// loadTimeout is 2 seconds: the bound has a margin of 2 seconds.
+			if d := time.Since(start); d > 4*time.Second {
+				t.Fatalf("a load without a connection failed after %s, want about 2s", d)
+			}
+		})
 	}
 }

@@ -89,8 +89,9 @@ func ValidDomain(d string) bool {
 //   - Each lookup that writes to the cache removes the expired entries, at most one
 //     time in each cacheTTL.
 //
-// Concurrent loads of one key make one query (flight). A load that started before
-// Invalidate does not write its result (gen).
+// Concurrent loads of one key make one query (flight). A request that waits for a
+// load stops with its context, and the load continues with its own context. A load
+// that started before Invalidate does not write its result (gen).
 type Resolver struct {
 	Store        *store.Store
 	FallbackSlug string
@@ -106,8 +107,8 @@ type Resolver struct {
 	gen    uint64
 	flight singleflight.Group
 	loads  atomic.Int64
-	// clock gives the time. Tests change it.
-	clock func() time.Time
+	// clock gives the time if it is set (SetClock). Else the time is time.Now.
+	clock atomic.Pointer[func() time.Time]
 }
 
 type cached struct {
@@ -126,14 +127,13 @@ const (
 	maxMisses = 1024
 	// loadTimeout is the maximum time of a load. The load does not stop with the
 	// request that started it, because other requests can wait for it.
-	loadTimeout = 10 * time.Second
+	loadTimeout = 2 * time.Second
 )
 
 // NewResolver makes a resolver.
 func NewResolver(s *store.Store, fallbackSlug string) *Resolver {
 	return &Resolver{Store: s, FallbackSlug: fallbackSlug, byKey: map[string]cached{}, misses: map[string]time.Time{},
-		oldMisses: map[string]time.Time{}, origins: map[string]cachedOrigins{}, apps: map[string]cachedApps{},
-		clock: time.Now}
+		oldMisses: map[string]time.Time{}, origins: map[string]cachedOrigins{}, apps: map[string]cachedApps{}}
 }
 
 // Invalidate removes all cached tenants, keys without a tenant, origins and native
@@ -153,6 +153,29 @@ func (r *Resolver) Invalidate() {
 // native apps.
 func (r *Resolver) Loads() int64 { return r.loads.Load() }
 
+// SetClock sets the clock of the cache. Tests use it.
+func (r *Resolver) SetClock(clock func() time.Time) { r.clock.Store(&clock) }
+
+// clockTime returns the time of the clock of the cache.
+func (r *Resolver) clockTime() time.Time {
+	if c := r.clock.Load(); c != nil {
+		return (*c)()
+	}
+	return time.Now()
+}
+
+// share runs load one time for each key, also if many requests call it at the same
+// time. A request stops waiting when ctx ends. The load continues with its own
+// context.
+func (r *Resolver) share(ctx context.Context, key string, load func() (any, error)) (any, error) {
+	select {
+	case res := <-r.flight.DoChan(key, load):
+		return res.Val, res.Err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // flightKey is the key of a load in r.flight. A load after Invalidate does not share
 // the result of a load before it.
 func flightKey(gen uint64, key string) string { return strconv.FormatUint(gen, 10) + " " + key }
@@ -164,7 +187,7 @@ func loadContext(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 func (r *Resolver) lookup(ctx context.Context, key string, load func(ctx context.Context) (*store.Tenant, error)) (*store.Tenant, error) {
-	now := r.clock()
+	now := r.clockTime()
 	r.mu.Lock()
 	if c, ok := r.byKey[key]; ok && now.Sub(c.at) < cacheTTL {
 		r.mu.Unlock()
@@ -180,7 +203,7 @@ func (r *Resolver) lookup(ctx context.Context, key string, load func(ctx context
 	}
 	gen := r.gen
 	r.mu.Unlock()
-	v, err, _ := r.flight.Do(flightKey(gen, key), func() (any, error) {
+	v, err := r.share(ctx, flightKey(gen, key), func() (any, error) {
 		r.loads.Add(1)
 		lctx, cancel := loadContext(ctx)
 		defer cancel()
@@ -359,48 +382,54 @@ func (r *Resolver) AllowedOrigin(ctx context.Context, t *store.Tenant, origin st
 	if origin == "" {
 		return false
 	}
-	now := r.clock()
+	set, err := r.allowedOrigins(ctx, t)
+	return err == nil && set[strings.TrimRight(origin, "/")]
+}
+
+// allowedOrigins returns the allowed origins of the tenant from the cache, or loads
+// them.
+func (r *Resolver) allowedOrigins(ctx context.Context, t *store.Tenant) (map[string]bool, error) {
+	now := r.clockTime()
 	r.mu.Lock()
 	c, ok := r.origins[t.ID]
 	gen := r.gen
 	r.mu.Unlock()
-	if !ok || now.Sub(c.at) > cacheTTL {
-		v, err, _ := r.flight.Do(flightKey(gen, "origins:"+t.ID), func() (any, error) {
-			r.loads.Add(1)
-			lctx, cancel := loadContext(ctx)
-			defer cancel()
-			set := map[string]bool{OriginOf(t.Issuer): true, OriginOf(t.UIURL): true}
-			cursor := ""
-			for {
-				cs, next, err := r.Store.Q().ListClients(lctx, t.ID, store.Page{Limit: 200, Cursor: cursor})
-				if err != nil {
-					return nil, err
-				}
-				for _, cl := range cs {
-					for _, o := range cl.AllowedOrigins {
-						set[strings.TrimRight(o, "/")] = true
-					}
-				}
-				if next == "" {
-					break
-				}
-				cursor = next
-			}
-			runTestHook("origins.loaded")
-			c := cachedOrigins{set: set, at: now}
-			r.mu.Lock()
-			if r.gen == gen {
-				r.origins[t.ID] = c
-			}
-			r.mu.Unlock()
-			return c, nil
-		})
-		if err != nil {
-			return false
-		}
-		c = v.(cachedOrigins)
+	if ok && now.Sub(c.at) <= cacheTTL {
+		return c.set, nil
 	}
-	return c.set[strings.TrimRight(origin, "/")]
+	v, err := r.share(ctx, flightKey(gen, "origins:"+t.ID), func() (any, error) {
+		r.loads.Add(1)
+		lctx, cancel := loadContext(ctx)
+		defer cancel()
+		set := map[string]bool{OriginOf(t.Issuer): true, OriginOf(t.UIURL): true}
+		cursor := ""
+		for {
+			cs, next, err := r.Store.Q().ListClients(lctx, t.ID, store.Page{Limit: 200, Cursor: cursor})
+			if err != nil {
+				return nil, err
+			}
+			for _, cl := range cs {
+				for _, o := range cl.AllowedOrigins {
+					set[strings.TrimRight(o, "/")] = true
+				}
+			}
+			if next == "" {
+				break
+			}
+			cursor = next
+		}
+		runTestHook("origins.loaded")
+		r.mu.Lock()
+		if r.gen == gen {
+			r.origins[t.ID] = cachedOrigins{set: set, at: now}
+		}
+		r.mu.Unlock()
+		return set, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.(map[string]bool), nil
 }
 
 // OriginOf returns the origin (scheme, host and port) of a URL.

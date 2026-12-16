@@ -89,7 +89,7 @@ func (r *Resolver) NativeApps(ctx context.Context, t *store.Tenant) (NativeApps,
 	if r == nil || r.Store == nil {
 		return nativeAppsOf(nil), nil
 	}
-	now := r.clock()
+	now := r.clockTime()
 	r.mu.Lock()
 	c, ok := r.apps[t.ID]
 	gen := r.gen
@@ -97,7 +97,7 @@ func (r *Resolver) NativeApps(ctx context.Context, t *store.Tenant) (NativeApps,
 	if ok && now.Sub(c.at) < cacheTTL {
 		return c.apps, nil
 	}
-	v, err, _ := r.flight.Do(flightKey(gen, "apps:"+t.ID), func() (any, error) {
+	v, err := r.share(ctx, flightKey(gen, "apps:"+t.ID), func() (any, error) {
 		r.loads.Add(1)
 		lctx, cancel := loadContext(ctx)
 		defer cancel()

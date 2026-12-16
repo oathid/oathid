@@ -186,6 +186,7 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 // module ID only.
 func (a *App) logTenantWarnings(ctx context.Context) {
 	q := a.Store.Q()
+	logDomainWarnings(ctx, q)
 	ids, err := q.ListTenantIDs(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "tenant warnings: list the tenants", "err", err)
@@ -194,15 +195,6 @@ func (a *App) logTenantWarnings(ctx context.Context) {
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return
-		}
-		// The resolver does not look up a domain that is not valid. The Admin API
-		// does not store one, but a different version of Go can parse a domain in a
-		// different way.
-		if t, err := q.GetTenant(ctx, id); err != nil {
-			slog.WarnContext(ctx, "tenant warnings: read the tenant", "tenant", id, "err", err)
-		} else if t.Domain != nil && !tenant.ValidDomain(*t.Domain) {
-			slog.WarnContext(ctx, "the domain of the tenant is not a valid host: the tenant resolver does not find the tenant by its host",
-				"tenant", id, "domain", *t.Domain)
 		}
 		ms, err := q.GetTenantModuleSettings(ctx, id)
 		if err != nil {
@@ -213,6 +205,31 @@ func (a *App) logTenantWarnings(ctx context.Context) {
 			slog.WarnContext(ctx, "the SMPP connector of the tenant sends the password without encryption: set tls to true",
 				"tenant", id, "module", connectors.SMSSMPP)
 		}
+	}
+}
+
+// logDomainWarnings writes a warning for each tenant with a domain that the resolver
+// does not look up. Such a domain is not valid or not in lower case. The Admin API
+// stores neither, but a different version of Go can parse a domain in a different
+// way.
+func logDomainWarnings(ctx context.Context, q *store.Q) {
+	cursor := ""
+	for ctx.Err() == nil {
+		ts, next, err := q.ListTenants(ctx, store.Page{Limit: 200, Cursor: cursor})
+		if err != nil {
+			slog.WarnContext(ctx, "tenant warnings: list the tenants", "err", err)
+			return
+		}
+		for _, t := range ts {
+			if t.Domain != nil && (!tenant.ValidDomain(*t.Domain) || *t.Domain != strings.ToLower(*t.Domain)) {
+				slog.WarnContext(ctx, "the domain of the tenant is not a valid host in lower case: the tenant resolver does not find the tenant by its host",
+					"tenant", t.ID, "domain", *t.Domain)
+			}
+		}
+		if next == "" {
+			return
+		}
+		cursor = next
 	}
 }
 
@@ -322,11 +339,15 @@ func withPrefixStrip(next http.Handler, res *tenant.Resolver) http.Handler {
 		if strings.HasPrefix(r.URL.Path, "/t/") {
 			t, path, err := res.Resolve(r)
 			switch {
-			case err == nil && t != nil:
+			case err != nil:
+				// No second lookup in the tenant middleware.
+				httpx.WriteProblem(w, r, err)
+				return
+			case t != nil:
 				r.URL.Path = path
 				r.URL.RawPath = ""
 				r = r.WithContext(tenant.WithTenant(r.Context(), t))
-			case err == nil:
+			default:
 				// The tenant middleware gives not_found without a second lookup.
 				r = r.WithContext(tenant.WithNoTenant(r.Context()))
 			}

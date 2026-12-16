@@ -7,11 +7,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/oathid/oathid/internal/config"
+	"github.com/oathid/oathid/internal/storetest"
 	"github.com/oathid/oathid/internal/telemetry"
 	"github.com/oathid/oathid/internal/tenant"
 )
@@ -89,6 +91,10 @@ func TestPublicHandlerLoads(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			e := newE2EConfig(t, c.cfg)
 			h, res := e.app.PublicHandler(), e.app.Tenants
+			// The clock of the cache does not move: a slow run does not make the
+			// fallback tenant expire.
+			at := time.Now()
+			res.SetClock(func() time.Time { return at })
 			get := func(i int) {
 				t.Helper()
 				req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("http://placeholder/t/unknown-%d/.well-known/openid-configuration", i), nil)
@@ -125,9 +131,17 @@ func TestPublicHandlerLoads(t *testing.T) {
 }
 
 // TestStartLogsInvalidDomain: at the start, the server writes a warning for each
-// tenant with a domain that the resolver does not look up.
+// tenant with a domain that the resolver does not look up: a domain that is not
+// valid or not in lower case. The tenant with the domain is after the first page of
+// the tenants.
 func TestStartLogsInvalidDomain(t *testing.T) {
 	e := newE2E(t)
+	if _, err := e.s.Pool().Exec(context.Background(), `INSERT INTO tenants (id, slug, name, issuer, ui_url)
+		SELECT 'tnt_page_' || lpad(g::text, 4, '0'), 'page-' || g, 'Page ' || g, 'https://id.example.net/t/page-' || g,
+		'https://id.example.net/t/page-' || g FROM generate_series(1, 250) AS g`); err != nil {
+		t.Fatal(err)
+	}
+	const last = "tnt_page_0250"
 	logs := func() string {
 		t.Helper()
 		buf := &syncBuffer{}
@@ -137,15 +151,84 @@ func TestStartLogsInvalidDomain(t *testing.T) {
 		e.app.logTenantWarnings(context.Background())
 		return buf.String()
 	}
-	const warning = "the domain of the tenant is not a valid host"
+	const warning = "the domain of the tenant is not a valid host in lower case"
 	if l := logs(); strings.Contains(l, warning) {
 		t.Fatalf("a warning for a valid domain:\n%s", l)
 	}
-	if _, err := e.s.Pool().Exec(context.Background(), `UPDATE tenants SET domain = 'bad host:8000' WHERE id = $1`, e.tn.ID); err != nil {
+	for _, domain := range []string{"bad host:8000", "ID.Example.net"} {
+		if _, err := e.s.Pool().Exec(context.Background(), `UPDATE tenants SET domain = $1 WHERE id = 'tnt_page_0250'`, domain); err != nil {
+			t.Fatal(err)
+		}
+		if l := logs(); !strings.Contains(l, warning) || !strings.Contains(l, `"tenant":"`+last) {
+			t.Fatalf("no warning for the domain %q:\n%s", domain, l)
+		}
+	}
+}
+
+// TestPrefixStripLoadError: a load of the resolver fails. withPrefixStrip gives the
+// problem, and the tenant middleware does not resolve again.
+func TestPrefixStripLoadError(t *testing.T) {
+	e := newE2EConfig(t, config.Config{Role: config.RoleAll})
+	e.s.Close()
+	req := httptest.NewRequest(http.MethodGet, "http://placeholder/t/unknown/.well-known/openid-configuration", nil)
+	req.Host = "unknown.example"
+	rec := httptest.NewRecorder()
+	e.app.PublicHandler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError || e.app.Tenants.Loads() != 1 {
+		t.Fatalf("status %d, %d loads, want 500 and 1", rec.Code, e.app.Tenants.Loads())
+	}
+}
+
+// TestRunUsesAPIListeners: Run starts the public and the admin listener with the
+// header limit of listener.
+func TestRunUsesAPIListeners(t *testing.T) {
+	s := storetest.New(t)
+	var name string
+	if err := s.Pool().QueryRow(context.Background(), `SELECT current_database()`).Scan(&name); err != nil {
 		t.Fatal(err)
 	}
-	if l := logs(); !strings.Contains(l, warning) || !strings.Contains(l, `"tenant":"`+e.tn.ID+`"`) {
-		t.Fatalf("no warning for a domain that is not valid:\n%s", l)
+	u, err := url.Parse(storetest.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + name
+	freeAddr := func() string {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		return ln.Addr().String()
+	}
+	cfg := config.Config{DatabaseURL: u.String(), Role: config.RoleAPI, Dev: true, PublicAddr: freeAddr(), AdminAddr: freeAddr()}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, cfg, BuildInfo{}) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Run: %v", err)
+		}
+	})
+	for _, addr := range []string{cfg.PublicAddr, cfg.AdminAddr} {
+		var resp *http.Response
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			req, _ := http.NewRequest(http.MethodGet, "http://"+addr+"/health/live", nil)
+			req.Header.Set("X-Pad", strings.Repeat("a", 100<<10))
+			resp, err = http.DefaultClient.Do(req)
+			if err == nil || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", addr, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusRequestHeaderFieldsTooLarge {
+			t.Fatalf("%s: headers of 100 KiB: status %d, want 431", addr, resp.StatusCode)
+		}
 	}
 }
 
