@@ -98,8 +98,9 @@ func (c Context) PII(ctx context.Context, tenantID, identityID, field string) (j
 //     the module for the tenant. The core reads the configuration from the tenant
 //     settings, not from the module.
 //
-// The client refuses a request to a different host with an error that wraps
-// ErrNotPermitted. It uses https only. Only the dev role of the server also accepts
+// The client keeps the hosts of the time of the call: call TenantHTTPClient for
+// each operation, and do not keep the client. The client refuses a request to a
+// different host with an error that wraps ErrNotPermitted. It uses https only. Only the dev role of the server also accepts
 // http. Its dialer refuses loopback, link-local, private and other special
 // addresses for each connection, except the networks of the operator configuration.
 // It does not follow redirects. Use only this client or the client of HTTPClient for

@@ -136,7 +136,8 @@ func TestTenantHTTPClientPermitsOnlyTheHostOfTheTenant(t *testing.T) {
 	if n := calls.Load(); n != 3 {
 		t.Fatalf("the server got %d requests, want 3", n)
 	}
-	if !strings.Contains(logs.String(), "host=localhost") || strings.Contains(logs.String(), "query-secret") {
+	if !strings.Contains(logs.String(), "host=localhost") || !strings.Contains(logs.String(), "tenant=ten_b") ||
+		strings.Contains(logs.String(), "query-secret") {
 		t.Fatalf("logs: %s", logs)
 	}
 }
@@ -171,6 +172,14 @@ func TestTenantHostsUseTheUpstreamRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
+	// A module without host members gets no client and no connection for a tenant
+	// that does not exist.
+	if _, err := c.TenantHTTPClient(context.Background(), "ten_missing"); !errors.Is(err, module.ErrNotPermitted) {
+		t.Fatalf("a tenant that does not exist: %v", err)
+	}
+	if _, err := c.Dial(context.Background(), "ten_missing", "tcp", "127.0.0.1:1"); !errors.Is(err, module.ErrNotPermitted) {
+		t.Fatalf("Dial for a tenant that does not exist: %v", err)
+	}
 	if n := calls.Load(); n != 1 {
 		t.Fatalf("the server got %d requests, want 1", n)
 	}

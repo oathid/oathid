@@ -41,6 +41,7 @@ func TestHost(t *testing.T) {
 		{"[2001:db8::1]", "2001:db8::1", ""},
 		{"[2001:db8::1]:2775", "2001:db8::1", ""},
 		{"localhost", "localhost", ""},
+		{"https://sms.example.com/send?next=https://[2001:db8::1]/", "sms.example.com", "https"},
 	} {
 		h, scheme, err := modconfig.Host(c.value)
 		if err != nil || h != c.host || scheme != c.scheme {
@@ -52,6 +53,7 @@ func TestHost(t *testing.T) {
 		"https://sms.example.com:0/", "https://sms.example.com:99999/", "smsc.example.com:", "smsc.example.com:x",
 		"smsc.example.com:2775:1", "*.example.com", "https://*.example.com/", "sms example.com", "smsc.example.com/path",
 		"fe80::1%eth0", "https://sms_gw.example.com/", "0.0.1", string(make([]byte, 2049)),
+		"[sms.example.com]", "[sms.example.com]:2775", "[192.0.2.10]:2775", "https://[sms.example.com]/", "[2001:db8::1",
 	} {
 		if h, _, err := modconfig.Host(v); err == nil {
 			t.Errorf("Host(%q) = %q, want an error", v, h)

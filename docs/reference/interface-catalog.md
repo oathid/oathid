@@ -342,8 +342,14 @@ in `module.Info.Hosts`. Record 0032 (items 19, 70 and 72) gives the rule.
 - The client of `Context.TenantHTTPClient(ctx, tenantID)` permits the hosts of
   `module.Info.Hosts` and the host of each marked member of the configuration of the
   module for the tenant. The core reads the configuration from `settings.module_config`
-  of the tenant, not from the module. A request to a different host gets an error that wraps
-  `module.ErrNotPermitted`, and the request does not go to the network.
+  of the tenant, not from the module. A request to a different host gets an error that
+  wraps `module.ErrNotPermitted`, and the request does not go to the network.
+- Each port of a permitted host is permitted, as for `module.Info.Hosts`.
+- The client keeps the hosts of the time of the call. Thus call `TenantHTTPClient` for
+  each operation, and do not keep the client: a change of the configuration then
+  applies at the next operation.
+- For a tenant that does not exist, `TenantHTTPClient` and `Dial` return
+  `module.ErrNotPermitted`.
 - `Context.Dial(ctx, tenantID, network, address)` connects to `address` (`host:port`)
   on the network `tcp`, `tcp4` or `tcp6`, for a protocol without HTTP, for example
   SMPP. The host must be one of the hosts that the client of `TenantHTTPClient`

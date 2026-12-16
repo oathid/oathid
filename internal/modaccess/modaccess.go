@@ -113,7 +113,7 @@ func (a *access) TenantHTTPClient(ctx context.Context, tenantID string) (*http.C
 	}
 	return &http.Client{
 		Timeout:   a.core.upstream.Timeout,
-		Transport: GuardHosts(a.e.ID, hosts, a.core.transport),
+		Transport: hostGuard{module: a.e.ID, tenant: tenantID, hosts: hosts, next: a.core.transport},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -147,9 +147,6 @@ func (a *access) Dial(ctx context.Context, tenantID, network, address string) (n
 // reads the configuration from the store: the module cannot add a host.
 func (a *access) tenantHosts(ctx context.Context, tenantID string) ([]string, error) {
 	hosts := slices.Clone(a.e.Hosts)
-	if len(a.e.HostMembers) == 0 {
-		return hosts, nil
-	}
 	t, err := a.core.store.Q().GetTenant(ctx, tenantID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, a.refuse(ctx, "host", tenantID, "", "the tenant does not exist")
@@ -334,6 +331,8 @@ func GuardHosts(moduleID string, hosts []string, next http.RoundTripper) http.Ro
 
 type hostGuard struct {
 	module string
+	// tenant is the tenant of a client of TenantHTTPClient, or empty.
+	tenant string
 	hosts  []string
 	next   http.RoundTripper
 }
@@ -350,6 +349,11 @@ func (g hostGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 		host = host[:maxLoggedHost]
 	}
 	// The log has the host, not the path or the query: they can contain a secret.
+	if g.tenant != "" {
+		slog.WarnContext(req.Context(), "an outbound call of a module was refused", "module", g.module, "host", host, "tenant", g.tenant)
+		return nil, fmt.Errorf("%w: the host %q is not a declared host of the module %s or a host of its configuration for the tenant",
+			module.ErrNotPermitted, host, g.module)
+	}
 	slog.WarnContext(req.Context(), "an outbound call of a module was refused", "module", g.module, "host", host)
 	return nil, fmt.Errorf("%w: the module %s did not declare the host %q", module.ErrNotPermitted, g.module, host)
 }

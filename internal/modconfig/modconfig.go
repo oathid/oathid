@@ -196,7 +196,7 @@ func Host(value string) (host, scheme string, err error) {
 	if value == "" || len(value) > maxHostValue {
 		return "", "", errors.New("the value must be a URL with a host, or a host with an optional port")
 	}
-	h := value
+	h, bracketed := value, strings.HasPrefix(value, "[")
 	if strings.Contains(value, "://") {
 		u, err := url.Parse(value)
 		if err != nil || u.Scheme == "" || u.Host == "" || u.Opaque != "" {
@@ -206,7 +206,7 @@ func Host(value string) (host, scheme string, err error) {
 			// User information in a URL is a secret: use a tenant secret.
 			return "", "", errors.New("the URL must not contain user information: keep a password in a tenant secret")
 		}
-		h, scheme = u.Hostname(), strings.ToLower(u.Scheme)
+		h, scheme, bracketed = u.Hostname(), strings.ToLower(u.Scheme), strings.HasPrefix(u.Host, "[")
 		if p := u.Port(); p != "" && !validPort(p) {
 			return "", "", errors.New("the port of the URL is not valid")
 		}
@@ -215,8 +215,14 @@ func Host(value string) (host, scheme string, err error) {
 			return "", "", errors.New("the port is not valid: give a number from 1 to 65535")
 		}
 		h = hh
-	} else if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+	} else if bracketed && strings.HasSuffix(value, "]") {
 		h = value[1 : len(value)-1]
+	}
+	// Only an IPv6 address is in brackets.
+	if bracketed {
+		if ip := net.ParseIP(h); ip == nil || ip.To4() != nil {
+			return "", "", errors.New("only an IPv6 address can be in brackets")
+		}
 	}
 	h = strings.TrimSuffix(strings.ToLower(h), ".")
 	if ip := net.ParseIP(h); ip != nil {

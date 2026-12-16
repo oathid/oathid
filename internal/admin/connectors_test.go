@@ -30,11 +30,13 @@ func init() {
 			"required": ["region"], "additionalProperties": false}`)})
 	module.Register(module.SMSSenderV1, module.Info[sms.Sender]{ID: "sms.test", CoreAPI: module.CoreAPIv1_1,
 		New: func(module.Context) (sms.Sender, error) { return nopSMS{}, nil }})
-	// sms.test_host has two members with "x-oathid-host": true.
+	// sms.test_host has three members with "x-oathid-host": true. The schema
+	// examines the path of the member api.
 	module.Register(module.SMSSenderV1, module.Info[sms.Sender]{ID: "sms.test_host", CoreAPI: module.CoreAPIv1_3,
 		New: func(module.Context) (sms.Sender, error) { return nopSMS{}, nil },
 		ConfigSchema: json.RawMessage(`{"type": "object", "properties": {
 			"url": {"type": "string", "x-oathid-host": true},
+			"api": {"type": "string", "x-oathid-host": true, "pattern": "/send$"},
 			"relay": {"type": "string", "x-oathid-host": true}}, "additionalProperties": false}`)})
 }
 
@@ -231,6 +233,9 @@ func TestHostMemberValidation(t *testing.T) {
 		{"URL without a host", map[string]any{"url": "https:///send"}, p + "/url"},
 		{"host that is not a host", map[string]any{"relay": "smsc example:2775"}, p + "/relay"},
 		{"wildcard", map[string]any{"relay": "*.example.com"}, p + "/relay"},
+		// One error for a member with an error of the schema and an http URL.
+		{"http URL with an error of the schema", map[string]any{"api": "http://sms.example.com/x"}, p + "/api"},
+		{"DNS name in brackets", map[string]any{"relay": "[smsc.example.com]:2775"}, p + "/relay"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			expectFieldError(t, h, createTenant(h, "bad", withHost(c.cfg)), c.pointer, "invalid")
