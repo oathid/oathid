@@ -18,6 +18,7 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/oathid/oathid/internal/audit"
+	"github.com/oathid/oathid/internal/connectors"
 	"github.com/oathid/oathid/internal/events"
 	"github.com/oathid/oathid/internal/hooks"
 	"github.com/oathid/oathid/internal/httpx"
@@ -29,6 +30,7 @@ import (
 	"github.com/oathid/oathid/internal/session"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/tenant"
+	"github.com/oathid/oathid/internal/upstream"
 )
 
 // NativeAuth holds the OAuth values of a native flow.
@@ -58,6 +60,15 @@ type Deps struct {
 	// Breached is the check of new passwords against a list of breached passwords.
 	// Nil: no list (password.NoList).
 	Breached password.BreachedChecker
+	// Connectors keeps the instances of the social provider modules of the
+	// connections. Nil: a new set.
+	Connectors *connectors.Set
+	// Upstream is the HTTP client for the calls to the providers of the
+	// connections (upstream.NewClient). Nil: a client without allowed networks.
+	Upstream *http.Client
+	// Dev is the dev role. Only the dev role accepts an http authorization URL of a
+	// connection, for a local test stack (record 0032, item 70).
+	Dev bool
 }
 
 // Engine runs the flows.
@@ -78,6 +89,12 @@ func New(d Deps) *Engine {
 	if d.Breached == nil {
 		d.Breached = password.NoList{}
 	}
+	if d.Connectors == nil {
+		d.Connectors = connectors.NewSet(connectors.Config{})
+	}
+	if d.Upstream == nil {
+		d.Upstream = upstream.NewClient(upstream.Config{})
+	}
 	// Make the dummy hash now. Else the first password check of an unknown
 	// identifier makes it, and takes more time than a check of a known identifier.
 	password.Dummy()
@@ -95,6 +112,10 @@ func sleep(ctx context.Context, d time.Duration) bool {
 		return true
 	}
 }
+
+// SetUpstreamClient sets the HTTP client for the calls to the providers of the
+// connections. Tests use it for a test provider with a test certificate.
+func (e *Engine) SetUpstreamClient(c *http.Client) { e.d.Upstream = c }
 
 // SetCodeIssuer sets the issuer of authorization codes for native flows.
 func (e *Engine) SetCodeIssuer(c CodeIssuer) { e.codes = c }
@@ -250,6 +271,20 @@ type flowData struct {
 	// profileView is the data of the view function of the profile step. The flow
 	// does not store it.
 	profileView *profileView
+
+	// Upstream is the state of a sign-in through a connection, from the start to
+	// the callback (record 0032, item 10).
+	Upstream *upstreamState `json:"upstream,omitempty"`
+	// UpstreamAccount is the account of an upstream registration that waits for
+	// the profile step (record 0032, item 74).
+	UpstreamAccount *upstreamAccount `json:"upstream_account,omitempty"`
+	// Notice holds the step messages of the identifier step after an upstream
+	// sign-in that did not complete. The flow shows them until the next submit or
+	// start.
+	Notice []message `json:"notice,omitempty"`
+	// connections are the enabled connections of the redirect nodes. The flow does
+	// not store them.
+	connections []connectionNode
 }
 
 func (d *flowData) has(method string) bool {
@@ -289,6 +324,9 @@ func (e *Engine) Routes(r chi.Router) {
 	r.Get("/links/{token}", e.handleOpenLink)
 	r.Head("/links/{token}", e.handleOpenLink)
 	r.Post("/links", e.handleLink)
+	r.Get("/flows/{flow_id}/connections/{connection_id}", e.handleConnectionStart)
+	r.Get("/connections/{connection_id}/callback", e.handleConnectionCallback)
+	r.Post("/connections/{connection_id}/callback", e.handleConnectionCallbackPost)
 }
 
 // StartAuthorizeFlow starts a browser sign_in flow for the authorize endpoint. It sets
@@ -752,7 +790,7 @@ func (e *Engine) handleCancel(w http.ResponseWriter, r *http.Request) {
 func failFlow(ctx context.Context, q *store.Q, t *store.Tenant, f *store.Flow, d *flowData, failure string) error {
 	f.State, f.Step, f.Result = stateFailed, nil, nil
 	d.CodeHash, d.PasskeyGet, d.PasskeyCreate, d.Pending, d.TOTPEnroll = nil, nil, nil, nil, nil
-	d.SecurityKeyCreate = nil
+	d.SecurityKeyCreate, d.Upstream, d.UpstreamAccount = nil, nil, nil
 	// A failed flow keeps no traits of a pending registration.
 	if d.Profile.pending() {
 		d.Profile.Traits, d.Profile.Result = nil, nil

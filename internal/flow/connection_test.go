@@ -1,0 +1,97 @@
+package flow
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/oathid/oathid/ext/social"
+	"github.com/oathid/oathid/internal/session"
+	"github.com/oathid/oathid/internal/store"
+)
+
+// The upstream amr has the RFC 8176 values of the provider, except mfa (record 0032,
+// item 74).
+func TestUpstreamAMR(t *testing.T) {
+	acct := social.Account{Claims: map[string]any{"amr": []any{"pwd", "mfa", "custom", "otp", "pwd", 7}}}
+	if got := upstreamAMR(acct); !slices.Equal(got, []string{"pwd", "otp"}) {
+		t.Errorf("amr %v", got)
+	}
+	if got := upstreamAMR(social.Account{Claims: map[string]any{}}); len(got) != 0 {
+		t.Errorf("amr without the claim %v", got)
+	}
+}
+
+// An upstream sign-in with a password or an email code stays AAL1. A second factor
+// gives AAL2.
+func TestUpstreamFactorLevel(t *testing.T) {
+	for _, tc := range []struct {
+		methods []string
+		want    string
+	}{
+		{[]string{methodConnection}, session.AAL1},
+		{[]string{methodConnection, methodEmailCode}, session.AAL1},
+		{[]string{methodConnection, methodPassword}, session.AAL1},
+		{[]string{methodConnection, methodSMSCode}, session.AAL1},
+		{[]string{methodConnection, methodTOTP}, session.AAL2},
+		{[]string{methodConnection, methodSecurityKey}, session.AAL2},
+	} {
+		var a authState
+		for _, m := range tc.methods {
+			a.add(factor{Method: m})
+		}
+		if got := a.acr(); got != tc.want {
+			t.Errorf("%v: acr %s, want %s", tc.methods, got, tc.want)
+		}
+		if got := slices.Contains(a.amr(), "mfa"); got != (tc.want == session.AAL2) {
+			t.Errorf("%v: mfa %v", tc.methods, got)
+		}
+	}
+}
+
+func TestMapTraits(t *testing.T) {
+	c := &store.Connection{Config: store.ConnectionConfig{Mapping: map[string]string{"email": "mail", "name": "display", "nick": "missing", "age": "years"}}}
+	got := mapTraits(c, map[string]any{"mail": " ada@example.com ", "display": "", "years": 36, "other": "x"})
+	if len(got) != 2 || got["email"] != "ada@example.com" || got["age"] != 36 {
+		t.Errorf("traits %v", got)
+	}
+	// Without a map, the default map applies.
+	got = mapTraits(&store.Connection{}, map[string]any{"email": "ada@example.com", "name": nil})
+	if len(got) != 1 || got["email"] != "ada@example.com" {
+		t.Errorf("traits with the default map %v", got)
+	}
+}
+
+// An email address of the account is proved only if the connection trusts the email
+// claim and the provider marks the address as verified (record 0032, item 12).
+func TestUpstreamProved(t *testing.T) {
+	trusted := &store.Connection{TrustEmailVerified: true}
+	verified := social.Account{Claims: map[string]any{"email": "Ada@Example.com", "email_verified": true}}
+	if got := upstreamProved(trusted, verified); got != "ada@example.com" {
+		t.Errorf("trusted and verified: %q", got)
+	}
+	for name, tc := range map[string]struct {
+		c    *store.Connection
+		acct social.Account
+	}{
+		"not trusted":          {&store.Connection{}, verified},
+		"not verified":         {trusted, social.Account{Claims: map[string]any{"email": "ada@example.com", "email_verified": false}}},
+		"verified as a string": {trusted, social.Account{Claims: map[string]any{"email": "ada@example.com", "email_verified": "true"}}},
+		"not an address":       {trusted, social.Account{Claims: map[string]any{"email": "ada", "email_verified": true}}},
+		"no email claim":       {trusted, social.Account{Claims: map[string]any{"email_verified": true}}},
+	} {
+		if got := upstreamProved(tc.c, tc.acct); got != "" {
+			t.Errorf("%s: %q, want no address", name, got)
+		}
+	}
+}
+
+func TestSplitValue(t *testing.T) {
+	if id, secret, ok := splitValue("flw_01ABC.c2VjcmV0"); !ok || id != "flw_01ABC" || secret != "c2VjcmV0" {
+		t.Errorf("valid value: %q %q %v", id, secret, ok)
+	}
+	for _, v := range []string{"", "flw_01ABC", "flw_01ABC.", ".secret", "con_01ABC.secret", "flw_01-ABC.secret", "flw_" + string(make([]byte, 300))} {
+		if _, _, ok := splitValue(v); ok {
+			t.Errorf("splitValue(%q) is valid", v)
+		}
+	}
+}

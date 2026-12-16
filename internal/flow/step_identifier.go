@@ -17,7 +17,7 @@ import (
 )
 
 func init() {
-	registerStep(stepIdentifier, stepDef{handle: handleIdentifier, build: buildIdentifier})
+	registerStep(stepIdentifier, stepDef{handle: handleIdentifier, build: buildIdentifier, view: viewIdentifier})
 }
 
 // handleIdentifier processes a submit at the identifier step: an identifier with the
@@ -120,6 +120,7 @@ func buildIdentifier(f *store.Flow, d *flowData, s *step) {
 	if d.has(methodMagicLink) && signInOrRegistration(f.Type) {
 		s.Nodes = append(s.Nodes, buttonNode("method", methodMagicLink, lblMagicLink))
 	}
+	s.Nodes = append(s.Nodes, redirectNodes(d)...)
 }
 
 // signInOrRegistration tells if the flow type is sign_in or registration: the flow

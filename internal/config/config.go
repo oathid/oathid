@@ -27,6 +27,11 @@ type Config struct {
 	// TrustedProxies is the comma-separated list of the CIDR prefixes of the
 	// proxies that can set X-Forwarded-For. Empty: OathID ignores X-Forwarded-For.
 	TrustedProxies string
+	// UpstreamAllowedNetworks is the list of the CIDR prefixes of the private
+	// networks that OathID can call for a connection, for example an internal
+	// identity provider (OATHID_UPSTREAM_ALLOWED_NETWORKS). Empty: OathID calls no
+	// loopback, link-local or private address.
+	UpstreamAllowedNetworks string
 
 	// IntelDir is the directory of the intelligence bundles. Empty: no bundles.
 	IntelDir string
@@ -82,7 +87,9 @@ func FromEnv() (Config, error) {
 		DevAdminKey:    env("OATHID_DEV_ADMIN_KEY", ""),
 		LogLevel:       env("OATHID_LOG_LEVEL", "info"),
 		TrustedProxies: env("OATHID_TRUSTED_PROXIES", ""),
-		Role:           RoleAll,
+
+		UpstreamAllowedNetworks: env("OATHID_UPSTREAM_ALLOWED_NETWORKS", ""),
+		Role:                    RoleAll,
 	}
 	cfg.IntelDir = env("OATHID_INTEL_DIR", "")
 	cfg.IntelPublicKeys = env("OATHID_INTEL_PUBLIC_KEYS", "")

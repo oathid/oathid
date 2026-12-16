@@ -254,14 +254,17 @@ func (a *API) deleteIdentity(w http.ResponseWriter, r *http.Request) {
 // ---- Credentials
 
 type credentialOut struct {
-	ID         string     `json:"id"`
-	Type       string     `json:"type"`
-	Name       *string    `json:"name"`
-	AAGUID     *string    `json:"aaguid"`
-	Transports []string   `json:"transports"`
-	BackedUp   bool       `json:"backed_up"`
-	CreatedAt  time.Time  `json:"created_at"`
-	LastUsedAt *time.Time `json:"last_used_at"`
+	ID   string `json:"id"`
+	Type string `json:"type"`
+	// ConnectionID is the connection of a credential of the type connection. A read
+	// does not give the subject of the provider.
+	ConnectionID string     `json:"connection_id,omitempty"`
+	Name         *string    `json:"name"`
+	AAGUID       *string    `json:"aaguid"`
+	Transports   []string   `json:"transports"`
+	BackedUp     bool       `json:"backed_up"`
+	CreatedAt    time.Time  `json:"created_at"`
+	LastUsedAt   *time.Time `json:"last_used_at"`
 }
 
 // webauthnData holds the fields of a stored go-webauthn credential that the
@@ -289,6 +292,13 @@ func formatUUID(b []byte) *string {
 func credentialView(c *store.Credential) credentialOut {
 	o := credentialOut{ID: c.ID, Type: c.Type, Name: c.Name, Transports: []string{}, CreatedAt: utc(c.CreatedAt),
 		LastUsedAt: utcPtr(c.LastUsedAt)}
+	if c.Type == store.CredentialConnection {
+		var cd store.ConnectionData
+		if json.Unmarshal(c.Data, &cd) == nil {
+			o.ConnectionID = cd.ConnectionID
+		}
+		return o
+	}
 	var d webauthnData
 	if len(c.Data) > 0 && json.Unmarshal(c.Data, &d) == nil {
 		if d.Transport != nil {

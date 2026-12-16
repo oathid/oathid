@@ -38,6 +38,8 @@ type node struct {
 	Text       *message          `json:"text,omitempty"`
 	Values     []string          `json:"values,omitempty"`
 	Src        string            `json:"src,omitempty"`
+	URL        string            `json:"url,omitempty"`
+	Provider   string            `json:"provider,omitempty"`
 	Width      int               `json:"width,omitempty"`
 	Height     int               `json:"height,omitempty"`
 	Label      *label            `json:"label,omitempty"`
@@ -193,6 +195,9 @@ func render(f *store.Flow, d *flowData, fb *feedback) flowResponse {
 		}
 		if fb == nil && d.LinkFeedback != nil {
 			fb = &feedback{step: d.LinkFeedback.Step, nodes: d.LinkFeedback.Nodes}
+		}
+		if resp.Step.Name == stepIdentifier {
+			resp.Step.Messages = append(resp.Step.Messages, d.Notice...)
 		}
 		if fb != nil {
 			resp.Step.Messages = append(resp.Step.Messages, fb.step...)

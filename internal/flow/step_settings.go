@@ -11,6 +11,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 
 	"github.com/oathid/oathid/internal/audit"
+	"github.com/oathid/oathid/internal/connectors"
 	"github.com/oathid/oathid/internal/events"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/identity"
@@ -360,7 +361,9 @@ func (o *op) removeCredential(credentialID string) error {
 			target = c
 		}
 	}
-	if target == nil || target.Type == store.CredentialRecoveryCodes {
+	// The settings flow does not remove a link to a connection in this release:
+	// the group connection comes with the account links (record 0032, item 30).
+	if target == nil || target.Type == store.CredentialRecoveryCodes || target.Type == store.CredentialConnection {
 		return invalidValue("remove_credential")
 	}
 	if target.Type == store.CredentialPasskey || target.Type == store.CredentialPassword {
@@ -414,7 +417,7 @@ func (o *op) removeCredential(credentialID string) error {
 
 // otherSignIn tells if the identity can sign in without the credential target: with
 // a different passkey, with a password if the sign_in flow has the password method,
-// with an email code, or with an SMS code.
+// through an enabled connection, with an email code, or with an SMS code.
 func (o *op) otherSignIn(creds []*store.Credential, target *store.Credential) (bool, error) {
 	pwOK, err := o.passwordSignIn()
 	if err != nil {
@@ -427,11 +430,33 @@ func (o *op) otherSignIn(creds []*store.Credential, target *store.Credential) (b
 		if c.Type == store.CredentialPasskey || (c.Type == store.CredentialPassword && pwOK) {
 			return true, nil
 		}
+		if c.Type == store.CredentialConnection {
+			if ok, err := o.connectionSignIn(c); err != nil || ok {
+				return ok, err
+			}
+		}
 	}
 	if ok, err := o.emailSignIn(); err != nil || ok {
 		return ok, err
 	}
 	return o.smsSignIn()
+}
+
+// connectionSignIn tells if the identity can sign in with the credential c of the
+// type connection: its connection is enabled and has a module.
+func (o *op) connectionSignIn(c *store.Credential) (bool, error) {
+	var data store.ConnectionData
+	if json.Unmarshal(c.Data, &data) != nil || data.ConnectionID == "" {
+		return false, nil
+	}
+	conn, err := o.q.GetConnection(o.ctx, o.t.ID, data.ConnectionID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return conn.Enabled && connectors.SocialModule(conn.Type) != "", nil
 }
 
 // smsSignIn tells if the identity of the flow can sign in with an SMS code: the
