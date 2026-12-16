@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/oathid/oathid/internal/store"
 )
@@ -219,5 +220,74 @@ func TestAddressOfTheIdentity(t *testing.T) {
 				t.Fatalf("emails to %s: %d", addressEmail, n)
 			}
 		})
+	}
+}
+
+// TestUnprovedPhoneIsNoSignInMethod makes sure that an unverified phone number from
+// the profile step (source person) is not a sign-in method in the flow settings.
+// The identity has a passkey, and the sign_in flow has the methods passkey and
+// sms_code. The removal of the passkey is the removal of the last sign-in method,
+// thus the flow refuses it. After the proof of the phone number, the flow removes
+// the passkey.
+func TestUnprovedPhoneIsNoSignInMethod(t *testing.T) {
+	h := newHarness(t)
+	h.enableSMS([]string{"GB"}, false, methodPasskey, methodEmailCode, methodSMSCode)
+	h.createPhoneIdentity(map[string]any{"email": "ada@example.com"}, true)
+	h.useSchema("sch_phone_email", phoneEmailSchema, "", typeSignIn)
+	b := h.browser()
+	flowID, res := signInEmail(t, h, b, "ada@example.com")
+	expectProfileStep(t, res, "mobile")
+	expectCompleted(t, b.submit(flowID, stepProfile, map[string]any{"traits.mobile": phoneGB}))
+	ctx := context.Background()
+	identityID := identityIDOf(t, b)
+	ident, err := h.s.Q().GetIdentity(ctx, h.ten.ID, identityID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var phone *store.Identifier
+	for i := range ident.Identifiers {
+		if ident.Identifiers[i].Type == "phone" && ident.Identifiers[i].Value == phoneGB {
+			phone = &ident.Identifiers[i]
+			break
+		}
+	}
+	if phone == nil || phone.Verified || phone.Source != store.IdentifierSourcePerson {
+		t.Fatalf("the identifiers: %+v", ident.Identifiers)
+	}
+	addPasskey(t, b, &softAuthenticator{rpID: "localhost", origin: "http://localhost:8000"})
+	creds, err := h.s.Q().ListCredentials(ctx, h.ten.ID, identityID)
+	if err != nil || len(creds) != 1 {
+		t.Fatalf("credentials %v %v", creds, err)
+	}
+	// The email code is not a sign-in method. The other values of the flow
+	// definition stay.
+	def, err := h.s.Q().GetFlowDefinition(ctx, h.ten.ID, typeSignIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def.Definition.Methods = []string{methodPasskey, methodSMSCode}
+	if err := h.s.Q().PutFlowDefinition(ctx, def, def.Version); err != nil {
+		t.Fatal(err)
+	}
+	remove := func() result {
+		t.Helper()
+		flowID, _ := startSettings(t, b)
+		return b.submit(flowID, "settings", map[string]any{"remove_credential": creds[0].ID})
+	}
+	res = remove()
+	expectStatus(t, res, http.StatusBadRequest, "")
+	if key, _ := stepMessage(t, res); key != "error.last_method" {
+		t.Fatalf("the removal of the last method: %s", res.raw)
+	}
+	if got, err := h.s.Q().ListCredentials(ctx, h.ten.ID, identityID); err != nil || len(got) != 1 {
+		t.Fatalf("credentials after the refusal %v %v", got, err)
+	}
+	if err := h.s.Q().SetIdentifierVerified(ctx, h.ten.ID, identityID, "phone", phoneGB, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	res = remove()
+	expectStatus(t, res, http.StatusOK, "")
+	if key, _ := stepMessage(t, res); key != "success.credential_removed" {
+		t.Fatalf("the removal after the proof: %s", res.raw)
 	}
 }
