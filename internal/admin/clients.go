@@ -550,8 +550,8 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 // got. While the client does not have a scope, no grant can hold it correctly. A
 // grant gets only the scopes that the client has at that time. Thus a grant that
 // holds a scope that the client gets again comes from before a removal. The active
-// refresh tokens, the pending codes and the active consents of the client lose the
-// drop set:
+// refresh tokens, the codes (pending and used) and the active consents of the client
+// lose the drop set:
 //   - A refresh after the change gives the smaller set. The token endpoint applies
 //     the same rule each time that it uses a stored grant.
 //   - A consent without scopes is revoked. This does not revoke tokens: the change

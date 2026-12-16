@@ -207,7 +207,7 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 			return resp, err
 		}
 	}
-	return nil, errChangedTooOften()
+	return nil, errChangedTooOften(ctx, string(oidc.GrantTypeCode), c)
 }
 
 // codeIssue issues the tokens of an exchanged code. The checks and the signature run
@@ -362,7 +362,7 @@ func (p *Provider) refreshGrant(ctx context.Context, r *http.Request, t *store.T
 			return resp, err
 		}
 	}
-	return nil, errChangedTooOften()
+	return nil, errChangedTooOften(ctx, string(oidc.GrantTypeRefreshToken), c)
 }
 
 // refreshPrep is the result of the first part of a refresh: the client, the scopes
@@ -552,7 +552,16 @@ const issueAttempts = 3
 // and the locks of lockGrant. The caller discards the tokens and tries again.
 var errGrantChanged = errors.New("oidc: the client changed during the issue")
 
-func errChangedTooOften() error {
+// errChangedTooOften is the error of an issue after issueAttempts tries. A code is
+// used, thus an exchange gets invalid_grant. A refresh token and the
+// client_credentials grant stay usable, thus their requests can come again. The
+// warning has no token data.
+func errChangedTooOften(ctx context.Context, gt string, c *store.Client) error {
+	slog.WarnContext(ctx, "token: the client changed during each try of the issue", "grant_type", gt,
+		"client_id", c.ID, "tries", issueAttempts, "trace_id", httpx.TraceID(ctx))
+	if gt == string(oidc.GrantTypeCode) {
+		return invalidGrant("the client changed during the exchange: send a new authorization request")
+	}
 	return oidc.ErrServerError().WithDescription("the client changed during the request: send the request again")
 }
 
@@ -680,7 +689,7 @@ func (p *Provider) clientCredentialsGrant(ctx context.Context, r *http.Request, 
 			return resp, err
 		}
 	}
-	return nil, errChangedTooOften()
+	return nil, errChangedTooOften(ctx, string(oidc.GrantTypeClientCredentials), c)
 }
 
 // clientCredentialsOnce does one try of a client_credentials grant. It signs the

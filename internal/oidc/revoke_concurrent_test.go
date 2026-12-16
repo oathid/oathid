@@ -3,6 +3,8 @@ package oidc_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/oathid/oathid/internal/flow"
+	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/oidc"
@@ -1513,5 +1516,178 @@ func TestCodeReplayClientChangeAndRefresh(t *testing.T) {
 	}
 	if rf.status == http.StatusOK {
 		e.revokedToken(t, "refresh token of the refresh", rf.body["refresh_token"].(string), e.spaRefresh)
+	}
+}
+
+// TestIssueAfterTooManyChanges: the client changes during each try of an issue. A
+// code is used, thus the exchange gets invalid_grant. A refresh token stays usable,
+// thus the refresh gets server_error, and a new request works.
+func TestIssueAfterTooManyChanges(t *testing.T) {
+	e := newEnv(t)
+	_, _, cookie := e.signIn("conc34@example.com", "Conc")
+	bump := func(stage string) func() {
+		return oidc.SetTestHook(func(s string) {
+			if s != stage {
+				return
+			}
+			// t.Errorf, because this runs in a goroutine of the server.
+			if r := e.tx(func(q *store.Q) error {
+				c, err := q.GetClient(e.ctx, e.ten.ID, spaClient)
+				if err != nil {
+					return err
+				}
+				c.Name += "+"
+				return q.UpdateClient(e.ctx, c, c.Version)
+			}); r.err != nil {
+				t.Errorf("change of the client: %v", r.err)
+			}
+		})
+	}
+	rt1 := e.codeTokens(cookie, "openid offline_access")["refresh_token"].(string)
+	restore := bump("refresh.signed")
+	r := e.spaRefresh(rt1)
+	restore()
+	if r.status != http.StatusInternalServerError || r.body["error"] != "server_error" {
+		t.Fatalf("refresh after too many changes: %d %v", r.status, r.body)
+	}
+	mustOK(t, "refresh with the same token after the changes", e.spaRefresh(rt1))
+
+	verifier, challenge := pkce()
+	code := e.authorize(cookie, "openid offline_access", challenge)
+	restore = bump("code.signed")
+	r = e.send("/oauth2/token", url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {spaRedirect},
+		"client_id": {spaClient}, "code_verifier": {verifier}}, "", "")
+	restore()
+	if r.status != http.StatusBadRequest || r.body["error"] != "invalid_grant" ||
+		!strings.Contains(fmt.Sprint(r.body["error_description"]), "new authorization request") {
+		t.Fatalf("exchange after too many changes: %d %v", r.status, r.body)
+	}
+}
+
+// holdChange holds the exclusive lock of the SPA client. After release, it applies
+// the change to the client and commits.
+func (e *env) holdChange(t *testing.T, change func(c *store.Client)) (release chan struct{}, done chan result) {
+	t.Helper()
+	locked, release, done := make(chan error, 1), make(chan struct{}), make(chan result, 1)
+	go func() {
+		done <- e.tx(func(q *store.Q) error {
+			if err := q.LockClientTokens(e.ctx, e.ten.ID, spaClient); err != nil {
+				locked <- err
+				return err
+			}
+			locked <- nil
+			<-release
+			c, err := q.GetClient(e.ctx, e.ten.ID, spaClient)
+			if err != nil {
+				return err
+			}
+			change(c)
+			return q.UpdateClient(e.ctx, c, c.Version)
+		})
+	}()
+	if err := <-locked; err != nil {
+		t.Fatal(err)
+	}
+	return release, done
+}
+
+// TestAuthorizeAfterClientChange: the client changes between the read of the client
+// by the authorization endpoint and the issue of the code. A removed redirect URI
+// gives a problem and no redirect. A removed grant gives unauthorized_client at the
+// redirect URI.
+func TestAuthorizeAfterClientChange(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(c *store.Client)
+		check  func(t *testing.T, resp *http.Response)
+	}{
+		{"removal of the redirect URI", func(c *store.Client) { c.RedirectURIs = []string{"https://other.example/cb"} },
+			func(t *testing.T, resp *http.Response) {
+				if resp.StatusCode != http.StatusBadRequest || resp.Header.Get("Location") != "" {
+					t.Fatalf("authorize: %d, location %q", resp.StatusCode, resp.Header.Get("Location"))
+				}
+			}},
+		{"removal of the grant", func(c *store.Client) { c.GrantTypes = []string{"refresh_token"} },
+			func(t *testing.T, resp *http.Response) {
+				loc, err := url.Parse(resp.Header.Get("Location"))
+				if err != nil || resp.StatusCode != http.StatusFound || !strings.HasPrefix(loc.String(), spaRedirect) ||
+					loc.Query().Get("error") != "unauthorized_client" {
+					t.Fatalf("authorize: %d, location %q", resp.StatusCode, resp.Header.Get("Location"))
+				}
+			}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			_, _, cookie := e.signIn("conc35@example.com", "Conc")
+			release, changed := e.holdChange(t, c.change)
+			_, challenge := pkce()
+			q := url.Values{
+				"response_type": {"code"}, "client_id": {spaClient}, "redirect_uri": {spaRedirect}, "scope": {"openid"},
+				"state": {"st1"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"},
+			}
+			type answer struct {
+				resp *http.Response
+				err  error
+			}
+			done := make(chan answer, 1)
+			go func() {
+				req, _ := http.NewRequest(http.MethodGet, e.srv.URL+"/oauth2/authorize?"+q.Encode(), nil)
+				req.AddCookie(&http.Cookie{Name: session.CookieBase, Value: cookie})
+				resp, err := e.http.Do(req)
+				if err == nil {
+					resp.Body.Close()
+				}
+				done <- answer{resp, err}
+			}()
+			waitOrDone(t, e, done, release, "authorization")
+			close(release)
+			mustOK(t, "change of the client", <-changed)
+			a := <-done
+			if a.err != nil {
+				t.Fatal(a.err)
+			}
+			c.check(t, a.resp)
+		})
+	}
+}
+
+// TestNativeCodeAfterClientChange: the client changes between the read of the client
+// by the flow and the issue of a native code. The flow gets a defined error.
+func TestNativeCodeAfterClientChange(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(c *store.Client)
+		code   string
+	}{
+		{"removal of the redirect URI", func(c *store.Client) { c.RedirectURIs = []string{"https://other.example/cb"} }, "validation_failed"},
+		{"removal of the grant", func(c *store.Client) { c.GrantTypes = []string{"refresh_token"} }, "invalid_client"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			_, sess, _ := e.signIn("conc36@example.com", "Conc")
+			cl, err := e.s.Q().GetClient(e.ctx, e.ten.ID, spaClient)
+			if err != nil {
+				t.Fatal(err)
+			}
+			release, changed := e.holdChange(t, c.change)
+			_, challenge := pkce()
+			done := make(chan error, 1)
+			go func() {
+				done <- e.s.Tx(e.ctx, func(q *store.Q) error {
+					_, err := e.p.IssueNativeCode(e.ctx, q, e.ten, cl, sess, flow.NativeAuth{
+						CodeChallenge: challenge, CodeChallengeMethod: "S256", Scope: "openid", RedirectURI: spaRedirect,
+					})
+					return err
+				})
+			}()
+			waitOrDone(t, e, done, release, "native code issue")
+			close(release)
+			mustOK(t, "change of the client", <-changed)
+			err = <-done
+			var he *httpx.Error
+			if !errors.As(err, &he) || he.Code.Name != c.code {
+				t.Fatalf("native code after the change: %v, want %s", err, c.code)
+			}
+		})
 	}
 }

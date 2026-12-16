@@ -26,3 +26,8 @@
 - A change of a client in the Admin API waits only for the token requests of the
   client that started before it. This includes a rotation of the secret and a
   deletion.
+- A change of the scopes of a client also removes the scopes from the used codes.
+  An exchange of such a code can be in progress. The audit detail
+  `codes_scope_reduced` counts these codes too.
+- The authorization endpoint does not send a response to a redirect URI that the
+  client lost during the request. It gives a problem `invalid_request`.

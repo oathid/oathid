@@ -28,9 +28,21 @@ type codeParams struct {
 	ResponseMode string
 }
 
-// errCodeClientChanged tells that the client lost the grant, the redirect URI or all
-// scopes of a code before the issue of the code.
-var errCodeClientChanged = errors.New("oidc: the client changed before the issue of the code")
+// codeClientError tells that the client changed before the issue of a code. The
+// field cause has one of the values below.
+type codeClientError struct{ cause string }
+
+// The values of codeClientError.cause.
+const (
+	codeClientGone     = "client"       // The client does not exist.
+	codeRedirectGone   = "redirect_uri" // The client does not have the redirect URI.
+	codeGrantGone      = "grant"        // The client does not have the grant.
+	codeScopesNotKnown = "scope"        // The client has none of the scopes.
+)
+
+func (e *codeClientError) Error() string {
+	return "oidc: the client changed before the issue of the code: " + e.cause
+}
 
 // issueCode stores an auth request that is done for the session, with the hash of
 // a new code, and returns the code. The code is valid for 60 seconds. Call it in a
@@ -46,15 +58,19 @@ func (p *Provider) issueCode(ctx context.Context, q *store.Q, t *store.Tenant, c
 	}
 	lc, err := q.GetClient(ctx, t.ID, c.ID)
 	if errors.Is(err, store.ErrNotFound) {
-		return "", errCodeClientChanged
+		return "", &codeClientError{codeClientGone}
 	}
 	if err != nil {
 		return "", err
 	}
 	cp.Scopes = clientScopes(lc, cp.Scopes)
-	if len(cp.Scopes) == 0 || !lc.HasGrant(string(oidc.GrantTypeCode)) ||
-		(cp.RedirectURI != "" && !slices.Contains(lc.RedirectURIs, cp.RedirectURI)) {
-		return "", errCodeClientChanged
+	switch {
+	case cp.RedirectURI != "" && !slices.Contains(lc.RedirectURIs, cp.RedirectURI):
+		return "", &codeClientError{codeRedirectGone}
+	case !lc.HasGrant(string(oidc.GrantTypeCode)):
+		return "", &codeClientError{codeGrantGone}
+	case len(cp.Scopes) == 0:
+		return "", &codeClientError{codeScopesNotKnown}
 	}
 	code := id.Secret(32)
 	now := p.now().UTC()
@@ -241,7 +257,19 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 			})
 			return err
 		})
-		if err != nil {
+		var ce *codeClientError
+		switch {
+		case errors.As(err, &ce) && (ce.cause == codeClientGone || ce.cause == codeRedirectGone):
+			// No redirect to a URI that the client does not have.
+			httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "the client changed: send the authorization request again"))
+			return
+		case errors.As(err, &ce) && ce.cause == codeGrantGone:
+			fail(oidc.ErrUnauthorizedClient().WithDescription("the client cannot use the authorization code grant"))
+			return
+		case errors.As(err, &ce):
+			fail(oidc.ErrInvalidScope().WithDescription("the client does not have the requested scopes"))
+			return
+		case err != nil:
 			slog.ErrorContext(ctx, "authorize: issue the code", "err", err, "trace_id", httpx.TraceID(ctx))
 			fail(oidc.ErrServerError())
 			return
