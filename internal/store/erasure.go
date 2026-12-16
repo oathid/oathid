@@ -32,6 +32,12 @@ import (
 // has risk signals. The stored idempotent responses of the Admin API are encrypted
 // and stay until their cleanup after 24 hours.
 //
+// EraseIdentity does not wait for a delivery of the outbox worker, because the
+// worker holds no lock during a delivery (ClaimOutbox). A delivery that started
+// before the erasure can finish, but its result write finds no entry and changes
+// nothing. The worker does not start the delivery of an entry that the erasure
+// removed (StartOutboxDelivery).
+//
 // The audit events stay, because they hold only IDs. EraseIdentity removes the IP
 // addresses from the audit events of the identity. Only the audit events of staff
 // (an API key as the actor) keep their IP addresses. The flow keepFlowID stays, and

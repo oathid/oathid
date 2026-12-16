@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -569,31 +570,59 @@ func Run(ctx context.Context, cfg config.Config, build BuildInfo) error {
 			}()
 		}
 	}
+	// The workers have their own context: Run stops them on each exit path, also
+	// after an error of a listener.
+	wctx, stopWorkers := context.WithCancel(ctx)
+	defer stopWorkers()
+	var workerDone chan struct{}
 	if cfg.RunsWorker() {
+		workerDone = make(chan struct{})
 		go func() {
-			if err := app.Worker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			defer close(workerDone)
+			if err := app.Worker.Run(wctx); err != nil && !errors.Is(err, context.Canceled) {
 				errc <- fmt.Errorf("worker: %w", err)
 			}
 		}()
 		go func() {
-			if err := app.Imports.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			if err := app.Imports.Run(wctx); err != nil && !errors.Is(err, context.Canceled) {
 				errc <- fmt.Errorf("identity import worker: %w", err)
 			}
 		}()
-		go app.cleanup(ctx)
+		go app.cleanup(wctx)
 	}
 	select {
 	case <-ctx.Done():
 	case err = <-errc:
 	}
-	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	stopWorkers()
+	shutdown, cancel := context.WithTimeout(context.Background(), shutdownTime)
 	defer cancel()
+	var wg sync.WaitGroup
 	for _, srv := range servers {
-		_ = srv.Shutdown(shutdown)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = srv.Shutdown(shutdown)
+		}()
 	}
+	if workerDone != nil {
+		// When the outbox worker stops, it records the result of its current
+		// delivery and ends the claims of the entries without a result. Then the
+		// entries are due immediately for the next process.
+		select {
+		case <-workerDone:
+		case <-shutdown.Done():
+		}
+	}
+	wg.Wait()
 	slog.InfoContext(ctx, "OathID stopped")
 	return err
 }
+
+// shutdownTime is the maximum time of the stop of the listeners and the outbox
+// worker. The worker needs events.StopTime to record its current result and end its
+// claims.
+var shutdownTime = max(10*time.Second, events.StopTime)
 
 func (a *App) cleanup(ctx context.Context) {
 	t := time.NewTicker(5 * time.Minute)

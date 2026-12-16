@@ -7,10 +7,13 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"net"
 	"net/mail"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/oathid/oathid/ext/email"
 	"github.com/oathid/oathid/ext/sms"
@@ -140,6 +143,55 @@ func TestSMTPErrorHasNoAddress(t *testing.T) {
 	err := s.Send(context.Background(), email.Message{To: "ada@example.com", Subject: "s", Text: "t"})
 	if err == nil || strings.Contains(err.Error(), "ada@example.com") || !strings.Contains(err.Error(), "550") {
 		t.Fatalf("error %v", err)
+	}
+}
+
+// TestSMTPStopsWithTheContext makes sure that email.smtp stops an email when its
+// context ends. The SMTP server accepts the connection and sends no reply. Send
+// returns at the end of the context and closes the connection. No part of the email
+// continues after Send returns.
+func TestSMTPStopsWithTheContext(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	closed := make(chan struct{})
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		// No greeting: read until the client closes the connection.
+		_, _ = io.Copy(io.Discard, c)
+		close(closed)
+	}()
+	s := smtpSender(t, connectors.Config{SMTPURL: "smtp://" + ln.Addr().String()})
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err = s.Send(ctx, email.Message{To: "ada@example.com", Subject: "s", Text: "t"})
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
+		t.Fatalf("error %v after %s", err, time.Since(start))
+	}
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the connection stays open after Send returned")
+	}
+	// No goroutine of the email stays.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		buf := make([]byte, 1<<20)
+		stacks := string(buf[:runtime.Stack(buf, true)])
+		if !strings.Contains(stacks, "net/smtp.") && !strings.Contains(stacks, "connectors.sendSMTP") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("a goroutine of the email stays:\n%s", stacks)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
