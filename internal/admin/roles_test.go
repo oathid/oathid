@@ -1,8 +1,10 @@
 package admin_test
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/goccy/go-yaml"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/oathid/oathid/internal/admin"
 	"github.com/oathid/oathid/internal/httpx"
@@ -297,29 +300,155 @@ func TestPrincipal(t *testing.T) {
 	h.expect(h.do("GET", "/me", raw, nil), 401, "unauthenticated")
 }
 
+// tenantSummaryKeys is the allowlist of the owner ruling for the role
+// support_agent: the members of the summary of a tenant, sorted.
+var tenantSummaryKeys = []string{"id", "issuer", "name", "slug", "ui_url"}
+
+// sortedKeys gives the member names of a JSON object, sorted.
+func sortedKeys(m map[string]any) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// dig gives the object at the path of member names in v.
+func dig(t *testing.T, v any, path ...string) map[string]any {
+	t.Helper()
+	for _, name := range path {
+		m, ok := v.(map[string]any)
+		if !ok {
+			t.Fatalf("admin.yaml: no object at %s", strings.Join(path, " > "))
+		}
+		v = m[name]
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		t.Fatalf("admin.yaml: no object at %s", strings.Join(path, " > "))
+	}
+	return m
+}
+
+// propertyNames gives the names of the properties of a schema, sorted.
+func propertyNames(t *testing.T, schema map[string]any) []string {
+	t.Helper()
+	return sortedKeys(dig(t, schema, "properties"))
+}
+
+// oneOfRefs gives the references of the oneOf list of a schema.
+func oneOfRefs(schema map[string]any) []string {
+	list, _ := schema["oneOf"].([]any)
+	var out []string
+	for _, v := range list {
+		m, _ := v.(map[string]any)
+		ref, _ := m["$ref"].(string)
+		out = append(out, ref)
+	}
+	return out
+}
+
+// tenantReadSchemas compiles the schemas of the responses of getTenant and
+// listTenants from admin.yaml.
+func tenantReadSchemas(t *testing.T) (read, list *jsonschema.Schema) {
+	t.Helper()
+	const url = "https://oathid.dev/api/openapi/admin.yaml"
+	text, err := json.Marshal(adminDocument(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := jsonschema.NewCompiler()
+	c.DefaultDraft(jsonschema.Draft2020)
+	if err := c.AddResource(url, inst); err != nil {
+		t.Fatal(err)
+	}
+	if read, err = c.Compile(url + "#/paths/~1tenants~1%7Btenant_id%7D/get/responses/200/content/application~1json/schema"); err != nil {
+		t.Fatal(err)
+	}
+	if list, err = c.Compile(url + "#/components/schemas/TenantList"); err != nil {
+		t.Fatal(err)
+	}
+	return read, list
+}
+
+// agrees stops the test if body does not agree with the schema.
+func agrees(t *testing.T, schema *jsonschema.Schema, body []byte) {
+	t.Helper()
+	v, err := jsonschema.UnmarshalJSON(bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Validate(v); err != nil {
+		t.Fatalf("the response does not agree with admin.yaml: %v\n%s", err, body)
+	}
+}
+
+// TestTenantSummarySchema compares the schema TenantSummary of admin.yaml with the
+// allowlist of the summary. The read and the list of tenants give a Tenant or a
+// TenantSummary.
+func TestTenantSummarySchema(t *testing.T) {
+	doc := adminDocument(t)
+	summary := dig(t, doc, "components", "schemas", "TenantSummary")
+	if got := propertyNames(t, summary); !slices.Equal(got, tenantSummaryKeys) {
+		t.Errorf("TenantSummary has the properties %v, want %v", got, tenantSummaryKeys)
+	}
+	var required []string
+	list, _ := summary["required"].([]any)
+	for _, v := range list {
+		s, _ := v.(string)
+		required = append(required, s)
+	}
+	sort.Strings(required)
+	if !slices.Equal(required, tenantSummaryKeys) {
+		t.Errorf("TenantSummary has the required properties %v, want %v", required, tenantSummaryKeys)
+	}
+	if v, ok := summary["additionalProperties"].(bool); !ok || v {
+		t.Errorf("TenantSummary must have additionalProperties: false, not %v", summary["additionalProperties"])
+	}
+
+	want := []string{"#/components/schemas/Tenant", "#/components/schemas/TenantSummary"}
+	read := dig(t, doc, "paths", "/tenants/{tenant_id}", "get", "responses", "200", "content", "application/json", "schema")
+	if got := oneOfRefs(read); !slices.Equal(got, want) {
+		t.Errorf("the response of getTenant has oneOf %v, want %v", got, want)
+	}
+	items := dig(t, doc, "components", "schemas", "TenantList", "properties", "data", "items")
+	if got := oneOfRefs(items); !slices.Equal(got, want) {
+		t.Errorf("the items of TenantList have oneOf %v, want %v", got, want)
+	}
+}
+
 // TestSupportAgentTenants examines the tenant reads of the role support_agent. A key
-// with assigned tenants lists and reads only these tenants. For a different tenant,
-// the response is the same as for the role tenant_admin: 404 not_found. The role
-// cannot make, change or delete a tenant.
+// with assigned tenants lists and reads only these tenants, and only their summary.
+// For a different tenant, the response is the same as for the role tenant_admin:
+// 404 not_found. The role cannot make, change or delete a tenant. The other roles
+// read the full tenant.
 func TestSupportAgentTenants(t *testing.T) {
 	h := newHarness(t)
+	readSchema, listSchema := tenantReadSchemas(t)
+	tenantKeys := propertyNames(t, dig(t, adminDocument(t), "components", "schemas", "Tenant"))
+	// The list gives the full tenant without its warnings.
+	listKeys := slices.DeleteFunc(slices.Clone(tenantKeys), func(k string) bool { return k == "warnings" })
 	t1 := h.tenant("acme")
 	t2 := h.tenant("globex")
 	t3 := h.tenant("initech")
 	sa, _ := h.key(admin.RoleSupportAgent, []string{t3, t1})
 	ta, _ := h.key(admin.RoleTenantAdmin, []string{t3, t1})
+	au, _ := h.key(admin.RoleAuditor, []string{t3, t1})
 
 	type tenantPage struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-		NextCursor *string `json:"next_cursor"`
+		Data       []map[string]any `json:"data"`
+		NextCursor *string          `json:"next_cursor"`
 	}
 	// list reads all pages of GET /tenants with the given page size and gives the
-	// IDs of the tenants.
-	list := func(key string, limit int) []string {
+	// tenants. Each page must agree with the schema TenantList.
+	list := func(key string, limit int) []map[string]any {
 		t.Helper()
-		var ids []string
+		var items []map[string]any
 		cursor := ""
 		for range 10 {
 			path := "/tenants?limit=" + strconv.Itoa(limit)
@@ -328,45 +457,108 @@ func TestSupportAgentTenants(t *testing.T) {
 			}
 			r := h.do("GET", path, key, nil)
 			h.expect(r, 200, "")
+			agrees(t, listSchema, r.body)
 			var p tenantPage
 			r.decode(t, &p)
-			for _, d := range p.Data {
-				ids = append(ids, d.ID)
-			}
+			items = append(items, p.Data...)
 			if p.NextCursor == nil {
-				return ids
+				return items
 			}
 			cursor = *p.NextCursor
 		}
 		t.Fatalf("GET /tenants: more than 10 pages")
 		return nil
 	}
+	ids := func(items []map[string]any) []string {
+		out := make([]string, 0, len(items))
+		for _, it := range items {
+			id, _ := it["id"].(string)
+			out = append(out, id)
+		}
+		return out
+	}
+	// owner gives the full read of each tenant by the owner.
+	owner := map[string]map[string]any{}
+	for _, tid := range []string{t1, t2, t3} {
+		r := h.do("GET", "/tenants/"+tid, h.owner, nil)
+		h.expect(r, 200, "")
+		owner[tid] = r.m(t)
+	}
+	// isSummary stops the test if the tenant is not a summary. A summary has exactly
+	// the members of the allowlist, with the values of the owner read.
+	isSummary := func(what string, got map[string]any) {
+		t.Helper()
+		if keys := sortedKeys(got); !slices.Equal(keys, tenantSummaryKeys) {
+			t.Fatalf("%s has the members %v, want %v", what, keys, tenantSummaryKeys)
+		}
+		id, _ := got["id"].(string)
+		full, ok := owner[id]
+		if !ok {
+			t.Fatalf("%s: unknown tenant %v", what, got["id"])
+		}
+		for _, k := range tenantSummaryKeys {
+			if got[k] != full[k] {
+				t.Fatalf("%s: %s is %v, the owner read gives %v", what, k, got[k], full[k])
+			}
+		}
+	}
 
 	// The list has only the assigned tenants, on one page and on pages of one tenant.
+	// Each tenant is a summary.
 	want := []string{t1, t3}
 	sort.Strings(want)
 	for _, limit := range []int{50, 1} {
-		if got := list(sa, limit); !slices.Equal(got, want) {
+		items := list(sa, limit)
+		if got := ids(items); !slices.Equal(got, want) {
 			t.Fatalf("support agent list, limit %d: %v, want %v (not %s)", limit, got, want, t2)
 		}
+		for _, it := range items {
+			isSummary("support agent list, limit "+strconv.Itoa(limit), it)
+		}
 	}
-	// A key without assigned tenants lists all tenants.
+	// A key without assigned tenants lists all tenants, as summaries.
 	all, _ := h.key(admin.RoleSupportAgent, nil)
 	wantAll := []string{t1, t2, t3}
 	sort.Strings(wantAll)
-	if got := list(all, 50); !slices.Equal(got, wantAll) {
+	items := list(all, 50)
+	if got := ids(items); !slices.Equal(got, wantAll) {
 		t.Fatalf("support agent list without assigned tenants: %v, want %v", got, wantAll)
 	}
+	for _, it := range items {
+		isSummary("support agent list without assigned tenants", it)
+	}
 
-	// The read of an assigned tenant gives the same tenant as the read of the owner.
+	// The read of an assigned tenant gives its summary, without an ETag.
 	for _, tid := range []string{t1, t3} {
 		r := h.do("GET", "/tenants/"+tid, sa, nil)
 		h.expect(r, 200, "")
-		o := h.do("GET", "/tenants/"+tid, h.owner, nil)
-		h.expect(o, 200, "")
-		if string(r.body) != string(o.body) || r.header.Get("ETag") != o.header.Get("ETag") {
-			t.Fatalf("support agent read of %s: %s %s, owner read: %s %s", tid,
-				r.header.Get("ETag"), r.body, o.header.Get("ETag"), o.body)
+		agrees(t, readSchema, r.body)
+		isSummary("support agent read of "+tid, r.m(t))
+		if e := r.header.Values("ETag"); len(e) > 0 {
+			t.Fatalf("support agent read of %s: the response has the ETag %v", tid, e)
+		}
+	}
+
+	// The roles owner, tenant_admin and auditor get the full tenant: each member of
+	// the schema Tenant, and an ETag for the read.
+	for _, c := range []struct{ role, key string }{
+		{admin.RoleOwner, h.owner}, {admin.RoleTenantAdmin, ta}, {admin.RoleAuditor, au},
+	} {
+		for _, it := range list(c.key, 50) {
+			if got := sortedKeys(it); !slices.Equal(got, listKeys) {
+				t.Fatalf("%s list: the tenant has the members %v, want %v", c.role, got, listKeys)
+			}
+		}
+		for _, tid := range []string{t1, t3} {
+			r := h.do("GET", "/tenants/"+tid, c.key, nil)
+			h.expect(r, 200, "")
+			agrees(t, readSchema, r.body)
+			if got := sortedKeys(r.m(t)); !slices.Equal(got, tenantKeys) {
+				t.Fatalf("%s read of %s: the members %v, want %v", c.role, tid, got, tenantKeys)
+			}
+			if !reflect.DeepEqual(r.m(t), owner[tid]) || r.header.Get("ETag") != `"v1"` {
+				t.Fatalf("%s read of %s: %s %s", c.role, tid, r.header.Get("ETag"), r.body)
+			}
 		}
 	}
 
@@ -399,7 +591,7 @@ func TestSupportAgentTenants(t *testing.T) {
 	// the read.
 	h.expect(h.do("PATCH", "/tenants/"+t2, sa, map[string]any{"name": "Changed"}, "If-Match", `"v1"`), 404, "not_found")
 	h.expect(h.do("DELETE", "/tenants/"+t2, sa, nil), 404, "not_found")
-	if got := list(h.owner, 50); !slices.Equal(got, wantAll) {
+	if got := ids(list(h.owner, 50)); !slices.Equal(got, wantAll) {
 		t.Fatalf("tenants after the refused writes: %v, want %v", got, wantAll)
 	}
 	for _, tid := range []string{t1, t2, t3} {
