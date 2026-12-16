@@ -9,6 +9,18 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-16
+
+### Changed
+
+- OathID records the SHA-256 checksum of each applied migration file in the table
+  `schema_migrations`. At each start, and in `oathid migrate up`, it compares the
+  checksums with the files of the release. OathID does not start in these cases: a
+  file changed, an applied migration has no file, or an applied migration has no
+  checksum. The error names each file.
+- Each database from an earlier release has no checksums. Make a new database for
+  this release. The guide `docs/how-to/database-migrations.md` gives the steps.
+
 ## [0.33.13] - 2026-12-16
 
 ### Changed
@@ -1318,7 +1330,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.13...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/oathid/oathid/compare/v0.33.13...v0.34.0
 [0.33.13]: https://github.com/oathid/oathid/compare/v0.33.12...v0.33.13
 [0.33.12]: https://github.com/oathid/oathid/compare/v0.33.11...v0.33.12
 [0.33.11]: https://github.com/oathid/oathid/compare/v0.33.10...v0.33.11
