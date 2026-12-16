@@ -141,6 +141,10 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 			refusal = invalidGrant("the code expired")
 		} else if e := codeCheck(a, c, req); e != nil {
 			refusal = e
+		} else if a.RedirectURI != "" && !slices.Contains(c.RedirectURIs, a.RedirectURI) {
+			// An administrator removed the redirect URI after the issue of the code.
+			// A native code without a redirect URI does not use this check.
+			refusal = invalidGrant("the redirect URI of the code is not a redirect URI of the client")
 		}
 		if refusal != nil {
 			// The code is valid one time only, also after a check that did not pass.

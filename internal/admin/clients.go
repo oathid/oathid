@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -436,6 +437,7 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 		c = cur
 		version, wasFirstParty, hadRefresh := cur.Version, cur.FirstParty, cur.HasGrant("refresh_token")
 		fromMethod, hadSecret := cur.TokenEndpointAuthMethod, cur.SecretHash != nil
+		fromRedirects := slices.Clone(cur.RedirectURIs)
 		d.apply(c)
 		// The secret: a request can send token_endpoint_auth_method with a secret
 		// method. It makes a new secret if the client comes from a method without a
@@ -461,6 +463,24 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := q.UpdateClient(ctx, c, version); err != nil {
 			return err
+		}
+		// A removed redirect URI also removes the codes of the client for that URI
+		// that the client did not exchange. The refresh tokens stay: they do not use
+		// the redirect URI. The audit event records the count if it is more than 0.
+		var removed []string
+		for _, u := range fromRedirects {
+			if !slices.Contains(c.RedirectURIs, u) {
+				removed = append(removed, u)
+			}
+		}
+		if len(removed) > 0 {
+			n, err := q.DeleteClientCodes(ctx, tid, c.ID, removed)
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				details["codes_removed"] = n
+			}
 		}
 		// Some changes revoke the refresh tokens and the auth requests of the client.
 		// The audit event records the causes and the count of the revoked tokens.
