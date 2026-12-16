@@ -80,12 +80,25 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 		bearerError(w, http.StatusUnauthorized, "invalid_token")
 		return
 	}
-	scopes := strings.Fields(cl.Scope)
+	// A token of a deleted client is refused.
+	c, err := p.d.Store.Q().GetClient(ctx, t.ID, cl.ClientID)
+	if errors.Is(err, store.ErrNotFound) {
+		bearerError(w, http.StatusUnauthorized, "invalid_token")
+		return
+	}
+	if err != nil {
+		writeOAuthError(w, r, err)
+		return
+	}
+	// An administrator can remove scopes from the client after the issue of the
+	// token. The token gives only the claims of the scopes that the client has at
+	// this time.
+	scopes := clientScopes(c, strings.Fields(cl.Scope))
 	if !slices.Contains(scopes, oidc.ScopeOpenID) {
 		bearerError(w, http.StatusForbidden, "insufficient_scope")
 		return
 	}
-	if ok, err := p.consented(ctx, t, cl, scopes); err != nil {
+	if ok, err := p.consented(ctx, t, c, cl, scopes); err != nil {
 		writeOAuthError(w, r, err)
 		return
 	} else if !ok {

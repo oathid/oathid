@@ -175,14 +175,25 @@ func endpoint(t *store.Tenant, path string) string {
 }
 
 // grantScopes returns the requested scopes that the client has, without
-// duplicates. No requested scope means "openid". The scope offline_access needs
-// the grant refresh_token. It returns false if no scope remains.
+// duplicates. No requested scope means "openid". It returns false if the result
+// is empty.
 func grantScopes(c *store.Client, requested []string) ([]string, bool) {
 	if len(requested) == 0 {
 		requested = []string{oidc.ScopeOpenID}
 	}
+	out := clientScopes(c, requested)
+	return out, len(out) > 0
+}
+
+// clientScopes returns the scopes that the client has at this time, in the
+// sequence of scopes and without duplicates. The scope offline_access is permitted
+// only with the grant refresh_token. An administrator can remove a scope from a
+// client after the issue of a code, a refresh token or an access token. Each
+// operation that uses a stored grant calls this function. Thus a scope that the
+// client does not have gives no token and no claim.
+func clientScopes(c *store.Client, scopes []string) []string {
 	var out []string
-	for _, s := range requested {
+	for _, s := range scopes {
 		if s == oidc.ScopeOfflineAccess && !c.HasGrant(string(oidc.GrantTypeRefreshToken)) {
 			continue
 		}
@@ -190,7 +201,7 @@ func grantScopes(c *store.Client, requested []string) ([]string, bool) {
 			out = append(out, s)
 		}
 	}
-	return out, len(out) > 0
+	return out
 }
 
 // validChallenge tells if v is a valid S256 code challenge or code verifier: 43

@@ -63,26 +63,18 @@ func consentFor(ctx context.Context, q *store.Q, t *store.Tenant, c *store.Clien
 // processes. The access token check of a consent uses it.
 const consentClockSkew = 2 * time.Second
 
-// consented tells if the consent of the person lets the client of the access token
-// cl use the token. A consent is not necessary for a first-party client. For a
-// client without the first-party flag, these conditions apply:
-//   - The consent is active and contains the scopes of the token.
+// consented tells if the consent of the person lets the client c of the access token
+// cl use the token for the scopes. A consent is not necessary for a first-party
+// client. For a client without the first-party flag, these conditions apply:
+//   - The consent is active and contains the scopes.
 //   - The token is not older than the grant of the consent, with an allowance of
 //     consentClockSkew.
 //
 // Thus a token from before a revocation stays refused after a new consent. The limit:
 // a revocation and a new consent within consentClockSkew after the issue of a token
-// let the token pass. A token of a deleted client is refused.
-func (p *Provider) consented(ctx context.Context, t *store.Tenant, cl accessClaims, scopes []string) (bool, error) {
-	q := p.d.Store.Q()
-	c, err := q.GetClient(ctx, t.ID, cl.ClientID)
-	if errors.Is(err, store.ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	cs, err := consentFor(ctx, q, t, c, cl.Subject, scopes, time.Time{})
+// let the token pass.
+func (p *Provider) consented(ctx context.Context, t *store.Tenant, c *store.Client, cl accessClaims, scopes []string) (bool, error) {
+	cs, err := consentFor(ctx, p.d.Store.Q(), t, c, cl.Subject, scopes, time.Time{})
 	var oe *oidc.Error
 	if errors.As(err, &oe) {
 		return false, nil
