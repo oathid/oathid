@@ -9,6 +9,24 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.33.7] - 2026-12-16
+
+### Fixed
+
+- The token endpoint and the userinfo endpoint apply the current scopes of the
+  client. An administrator can remove a scope from a client. After the removal, an
+  older code or refresh token gives no token for that scope. The userinfo endpoint
+  gives no claim for that scope to an older access token. An access token keeps its
+  `scope` claim until it expires.
+- A refresh after the removal stores only the remaining scopes in the new refresh
+  token. Thus the subsequent refreshes of that token do not get the scope again
+  when the client gets it again.
+- A refresh token is not valid when its client does not have the scope
+  `offline_access`. Then the token endpoint gives `invalid_grant`. A code also gives
+  `invalid_grant` when its client has none of its scopes.
+- A refresh with a `scope` parameter gets only the requested scopes that the client
+  has. If the client has none of them, the token endpoint gives `invalid_scope`.
+
 ## [0.33.6] - 2026-12-16
 
 ### Fixed
@@ -1170,7 +1188,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.6...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.7...HEAD
+[0.33.7]: https://github.com/oathid/oathid/compare/v0.33.6...v0.33.7
 [0.33.6]: https://github.com/oathid/oathid/compare/v0.33.5...v0.33.6
 [0.33.5]: https://github.com/oathid/oathid/compare/v0.33.4...v0.33.5
 [0.33.4]: https://github.com/oathid/oathid/compare/v0.33.3...v0.33.4
