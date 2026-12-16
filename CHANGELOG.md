@@ -9,6 +9,20 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.33.2] - 2026-12-16
+
+### Fixed
+
+- A `PATCH` of a client that changes `token_endpoint_auth_method` from `none` or
+  `private_key_jwt` to `client_secret_basic` or `client_secret_post` makes a client
+  secret. The response contains `client_secret` one time only. Before this change,
+  the client had no secret until a secret rotation.
+- A change between `client_secret_basic` and `client_secret_post` keeps the secret.
+  A change to `none` or `private_key_jwt` deletes the secret.
+- The audit event `client.updated` records the change of the method (`method_from`
+  and `method_to`) and the action on the secret (`secret`: `created` or `deleted`).
+  It never contains the secret.
+
 ## [0.33.1] - 2026-12-16
 
 ### Changed
@@ -1096,7 +1110,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.1...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.2...HEAD
+[0.33.2]: https://github.com/oathid/oathid/compare/v0.33.1...v0.33.2
 [0.33.1]: https://github.com/oathid/oathid/compare/v0.33.0...v0.33.1
 [0.33.0]: https://github.com/oathid/oathid/compare/v0.32.1...v0.33.0
 [0.32.1]: https://github.com/oathid/oathid/compare/v0.32.0...v0.32.1
