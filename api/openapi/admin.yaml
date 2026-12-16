@@ -326,6 +326,21 @@ paths:
       operationId: updateClient
       x-oathid-roles: [owner, tenant_admin]
       summary: Update a client
+      description: |
+        A change of `token_endpoint_auth_method` has these effects on the client secret:
+
+        - From `none` or `private_key_jwt` to `client_secret_basic` or
+          `client_secret_post`: OathID makes a new secret. The response contains the
+          `client_secret` one time only.
+        - Between `client_secret_basic` and `client_secret_post`: the client keeps its
+          secret. The response contains no `client_secret`.
+        - From `client_secret_basic` or `client_secret_post` to `none` or
+          `private_key_jwt`: OathID deletes the secret. The previous secret stops
+          immediately.
+
+        A request without a change of the method gives no `client_secret`. The audit
+        event `client.updated` records the change of the method and the action on the
+        secret, never the secret.
       parameters:
         - $ref: '#/components/parameters/IfMatch'
       requestBody:
@@ -339,7 +354,7 @@ paths:
               $ref: '#/components/schemas/ClientUpdate'
       responses:
         '200':
-          description: The changed client.
+          description: The changed client. It contains `client_secret` only if OathID made a new secret.
           headers:
             RateLimit:
               $ref: '#/components/headers/RateLimit'
@@ -350,7 +365,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Client'
+                $ref: '#/components/schemas/ClientWithSecret'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:

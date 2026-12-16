@@ -405,6 +405,7 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tid := tenantFrom(ctx).ID
 	var c *store.Client
+	var secret string
 	err = a.d.Store.Tx(ctx, func(q *store.Q) error {
 		cur, err := q.GetClient(ctx, tid, chi.URLParam(r, "client_id"))
 		if err != nil {
@@ -426,7 +427,26 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 		}
 		c = cur
 		version, wasFirstParty := cur.Version, cur.FirstParty
+		fromMethod, hadSecret := cur.TokenEndpointAuthMethod, cur.SecretHash != nil
 		d.apply(c)
+		// A change of the method: a change to a secret method from a method without
+		// a secret makes a new secret. The response gives it one time. A change
+		// between two secret methods keeps the secret. apply removed the secret for
+		// a method without a secret. The audit event records the change, never the
+		// secret.
+		var details map[string]any
+		if toMethod := c.TokenEndpointAuthMethod; toMethod != fromMethod {
+			details = map[string]any{"method_from": fromMethod, "method_to": toMethod}
+			switch {
+			case secretMethods[toMethod] && !secretMethods[fromMethod]:
+				var hash string
+				secret, hash = newClientSecret()
+				c.SecretHash = &hash
+				details["secret"] = "created"
+			case !secretMethods[toMethod] && hadSecret:
+				details["secret"] = "deleted"
+			}
+		}
 		if err := q.UpdateClient(ctx, c, version); err != nil {
 			return err
 		}
@@ -438,14 +458,16 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
-		return audit.Write(ctx, q, tid, audit.Entry{Action: "client.updated", TargetType: "client", TargetID: c.ID})
+		return audit.Write(ctx, q, tid, audit.Entry{Action: "client.updated", TargetType: "client", TargetID: c.ID, Details: details})
 	})
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 	a.invalidateTenants()
-	writeTagged(w, http.StatusOK, c.Version, clientView(c))
+	out := clientView(c)
+	out.ClientSecret = secret
+	writeTagged(w, http.StatusOK, c.Version, out)
 }
 
 func (a *API) deleteClient(w http.ResponseWriter, r *http.Request) {
