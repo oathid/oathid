@@ -61,6 +61,8 @@ func tenantHosts(t *Tenant) (hostsOfTenant, error) {
 				Detail: "the domain has the default port of the scheme of the issuer: remove the port"}
 		}
 		dh := hostname.Canonical(d)
+		// Canonical is idempotent, thus this check cannot occur now. It is defence in
+		// depth: an empty host must not reach the schema constraint.
 		if dh == "" {
 			return h, &HostError{Field: "domain", Code: "invalid", Detail: "the domain is a host and an optional port"}
 		}

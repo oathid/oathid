@@ -202,3 +202,32 @@ func TestTenantIssuerChangeAudit(t *testing.T) {
 		t.Fatalf("details of the change of the issuer: %v, want %v", got, want)
 	}
 }
+
+// TestTenantLongIDNDomain: a valid domain in Unicode with more than 253 UTF-8 bytes
+// and an ASCII form of 253 bytes or less is accepted by POST and PATCH. A domain in
+// ASCII with more than 253 bytes is refused. The case of a domain in Unicode is
+// mapped as in a browser.
+func TestTenantLongIDNDomain(t *testing.T) {
+	h := newHarness(t)
+	k := &hostKit{t: t, h: h, version: map[string]int{}}
+	label := strings.Repeat("é", 50)
+	long := strings.Join([]string{label, label, label, label}, ".")
+	if len(long) <= 253 {
+		t.Fatalf("the test host has %d bytes", len(long))
+	}
+	r := h.do("POST", "/tenants", h.owner, map[string]any{"slug": "long-idn", "name": "Long", "domain": long, "issuer": "https://long-idn.example.com"})
+	h.expect(r, 201, "")
+	id := r.m(t)["id"].(string)
+	k.version[id] = 1
+	other := strings.Join([]string{label, label, label, "é"}, ".")
+	if st, _, out := k.patch(id, h.owner, map[string]any{"domain": other}); st != 200 {
+		t.Fatalf("PATCH with a long domain in Unicode: %d %v", st, out)
+	}
+	ascii := strings.Repeat("a", 62) + "." + strings.Repeat("b", 62) + "." + strings.Repeat("c", 62) + "." + strings.Repeat("d", 62) + ".example"
+	st, fields, _ := k.patch(id, h.owner, map[string]any{"domain": ascii})
+	k.wantField("ASCII domain of more than 253 bytes", st, fields, "/domain invalid")
+	// The case mapping of Unicode is the same as in a browser.
+	if st, _, out := k.patch(id, h.owner, map[string]any{"domain": "İ.example"}); st != 200 || out["domain"] != "xn--i-9bb.example" {
+		t.Fatalf("PATCH with the domain İ.example: %d %v", st, out)
+	}
+}

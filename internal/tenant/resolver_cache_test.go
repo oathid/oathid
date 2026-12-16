@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oathid/oathid/internal/hostname"
 	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/storetest"
@@ -154,6 +155,9 @@ func TestResolverValidKeys(t *testing.T) {
 		}
 	}
 	for _, h := range refusedHosts {
+		if len(h) <= hostname.MaxInput && len(h) > 253 {
+			continue // the package hostname applies the rule of 253 bytes
+		}
 		if ValidDomain(h) {
 			t.Errorf("host %.20q is valid", h)
 		}

@@ -70,9 +70,10 @@ var slugRe = regexp.MustCompile(SlugPattern)
 func ValidSlug(s string) bool { return len(s) <= 63 && slugRe.MatchString(s) }
 
 // ValidDomain tells if d is a valid domain of a tenant: a host and an optional port,
-// with 253 characters or fewer. The Admin API sets a domain only if it is valid.
+// with hostname.MaxInput bytes or fewer. The rules of the host name are in the
+// package hostname. The Admin API sets a domain only if it is valid.
 func ValidDomain(d string) bool {
-	if d == "" || len(d) > 253 || strings.ContainsAny(d, "/?#@ \t") {
+	if d == "" || len(d) > hostname.MaxInput || strings.ContainsAny(d, "/?#@ \t") {
 		return false
 	}
 	u, err := url.Parse("http://" + d)

@@ -412,7 +412,7 @@ func TestPoolReadCommitted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s2.Close()
+	t.Cleanup(s2.Close)
 	// A session of the pool gets the default of the database. Thus the test can see
 	// the default.
 	var level string
@@ -499,7 +499,8 @@ func waitForLockQueue(t *testing.T, s *store.Store) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var n int
-		if err := s.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`).Scan(&n); err != nil {
+		if err := s.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE a.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		if n > 0 {
@@ -625,7 +626,8 @@ func waitForRowLockQueue(t *testing.T, s *store.Store) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var n int
-		if err := s.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype IN ('transactionid', 'tuple') AND NOT granted`).Scan(&n); err != nil {
+		if err := s.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE a.datname = current_database() AND l.locktype IN ('transactionid', 'tuple') AND NOT l.granted`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		if n > 0 {
