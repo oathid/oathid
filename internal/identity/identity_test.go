@@ -207,11 +207,11 @@ func TestIdentifierSources(t *testing.T) {
 		}
 	}
 
-	// RemoveUnproved does nothing for an unknown address, a verified identifier and
-	// an identifier of a different source.
-	for _, v := range []string{"nobody@example.com", "mallory@example.com", "ada@example.com"} {
+	// RemoveUnproved does nothing for an unknown address and a verified identifier.
+	// Without owned, it also does nothing for an identifier of a different source.
+	for v, owned := range map[string]bool{"nobody@example.com": true, "mallory@example.com": true, "ada@example.com": false} {
 		tx(func(q *store.Q) error {
-			got, err := RemoveUnproved(ctx, q, ten.ID, "email", v, "flw_test")
+			got, err := RemoveUnproved(ctx, q, ten.ID, "email", v, "flw_test", owned)
 			if err == nil && got != "" {
 				t.Errorf("%s: removed from %s", v, got)
 			}
@@ -219,7 +219,7 @@ func TestIdentifierSources(t *testing.T) {
 		})
 	}
 	tx(func(q *store.Q) error {
-		got, err := RemoveUnproved(ctx, q, ten.ID, "email", "victim@example.com", "flw_test")
+		got, err := RemoveUnproved(ctx, q, ten.ID, "email", "victim@example.com", "flw_test", false)
 		if err == nil && got != mallory.ID {
 			t.Errorf("removed from %q, want %s", got, mallory.ID)
 		}
@@ -247,5 +247,19 @@ func TestIdentifierSources(t *testing.T) {
 	}
 	if !reflect.DeepEqual(details, map[string]any{"flow_id": "flw_test", "source": "hook", "identifier_type": "email"}) {
 		t.Errorf("audit details: %s", evs[0].Details)
+	}
+
+	// With owned, RemoveUnproved also removes an unverified identifier of a different
+	// source, for example of unknown source: the registration flow takes it (the flow
+	// package, proof.go).
+	tx(func(q *store.Q) error {
+		got, err := RemoveUnproved(ctx, q, ten.ID, "email", "ada@example.com", "flw_test", true)
+		if err == nil && got != ada.ID {
+			t.Errorf("removed from %q, want %s", got, ada.ID)
+		}
+		return err
+	})
+	if got, err := s.Q().GetIdentity(ctx, ten.ID, ada.ID); err != nil || len(got.Identifiers) != 0 {
+		t.Fatalf("identity after the removal: %+v %v", got, err)
 	}
 }

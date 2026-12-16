@@ -296,6 +296,14 @@ func ContractSamples() ([]ContractSample, error) {
 			emailGroup: true, email: sampleEmail,
 		}}
 	}
+	// heldChoice is the step second_factor after a code to an unverified identifier
+	// (proof.go): the first factors of the identity, also the password.
+	heldChoice := func(d *flowData) {
+		d.Def.Methods = []string{methodPasskey, methodEmailCode, methodPassword}
+		d.Offer = []string{methodPasskey, methodEmailCode, methodPassword}
+		d.PasskeyGetOptions = opts.getFor
+		d.HeldProof = &heldProof{Type: identity.TypeEmail, Value: sampleEmail}
+	}
 	recoveryMethods := func(d *flowData) { d.Def.Methods = []string{methodEmailCode, methodRecoveryCode} }
 	withPassword := func(d *flowData) {
 		d.Def.Methods = []string{methodPasskey, methodEmailCode, methodPassword}
@@ -371,6 +379,8 @@ func ContractSamples() ([]ContractSample, error) {
 			typ: typeSignIn, mode: modeNative, step: stepPasskeyEnroll, data: enroll},
 		{id: "sign_in.native.second_factor", desc: "The second factor: four methods, each in its own group.",
 			typ: typeSignIn, mode: modeNative, step: stepSecondFactor, data: choice},
+		{id: "sign_in.native.second_factor.held", desc: "The step second_factor after a code to an unverified identifier from an import: the code is not a factor, and the step offers the first factors of the identity, also the password.",
+			typ: typeSignIn, mode: modeNative, step: stepSecondFactor, data: heldChoice},
 		{id: "sign_in.native.second_factor.unavailable", desc: "No method gives the requested acr value: only the text node and the cancel button.",
 			typ: typeSignIn, mode: modeNative, step: stepSecondFactor, data: func(d *flowData) { d.Def.Methods = allMethods }},
 		{id: "sign_in.native.recovery_code", desc: "The input of a recovery code.",

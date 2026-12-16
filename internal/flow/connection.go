@@ -1663,7 +1663,7 @@ func (o *op) createUpstream(c *store.Connection, schemaID string, raw json.RawMe
 	var ident *store.Identity
 	err := o.q.Savepoint(o.ctx, func(q *store.Q) error {
 		for _, ref := range verified {
-			if _, err := identity.RemoveUnproved(o.ctx, q, o.t.ID, ref.Type, ref.Value, o.f.ID); err != nil {
+			if _, err := identity.RemoveUnproved(o.ctx, q, o.t.ID, ref.Type, ref.Value, o.f.ID, false); err != nil {
 				return err
 			}
 		}

@@ -317,6 +317,10 @@ func (o *op) addSettingsWebAuthn(raw json.RawMessage, typ string) error {
 	if err != nil {
 		return fail(err)
 	}
+	// Each path that adds a credential holds the row lock of the identity (proof.go).
+	if _, err := o.q.GetIdentityForUpdate(o.ctx, o.t.ID, o.d.IdentityID); err != nil {
+		return err
+	}
 	if _, err := o.q.GetCredentialByWebAuthnID(o.ctx, o.t.ID, wc.ID); err == nil {
 		return fail(errors.New("the passkey is already registered"))
 	} else if !errors.Is(err, store.ErrNotFound) {
@@ -530,16 +534,17 @@ func (o *op) connectionSignIn(c *store.Credential) (bool, error) {
 }
 
 // smsSignInWith tells if the identity can sign in with an SMS code with the sign_in
-// flow signIn. The flow must have the method sms_code. The identity must have an
-// owned phone number (store.Identifier.Owned) of a region in the list sms_countries
-// of the tenant. An unverified phone number from a hook, a connection or the profile
-// step gives no sign-in (store.FindSignInIdentifier).
+// flow signIn. The flow must have the method sms_code. The identity must have a
+// verified phone number of a region in the list sms_countries of the tenant. A code
+// to an unverified phone number alone signs in only to an identity without a
+// credential and without a verified identifier (proof.go). Thus an unverified phone
+// number is not a sign-in method of an identity with a credential.
 func (o *op) smsSignInWith(signIn *flowData, idfs []store.Identifier) bool {
 	if !signIn.has(methodSMSCode) {
 		return false
 	}
 	for _, idf := range idfs {
-		if idf.Type == identity.TypePhone && idf.Owned() && slices.Contains(o.t.Settings.SMSCountries, identity.PhoneRegion(idf.Value)) {
+		if idf.Type == identity.TypePhone && idf.Verified && slices.Contains(o.t.Settings.SMSCountries, identity.PhoneRegion(idf.Value)) {
 			return true
 		}
 	}
@@ -583,13 +588,13 @@ func buildPasswordGroup(creds []*store.Credential, s *step) {
 
 // emailSignInWith tells if the identity can sign in with an email code with the
 // sign_in flow signIn. The flow must have the method email_code or magic_link. The
-// identity must have an owned email address (store.Identifier.Owned).
+// identity must have a verified email address, as for an SMS code (smsSignInWith).
 func emailSignInWith(signIn *flowData, idfs []store.Identifier) bool {
 	if !slices.ContainsFunc(signIn.Def.Methods, isEmail) {
 		return false
 	}
 	for _, idf := range idfs {
-		if idf.Type == identity.TypeEmail && idf.Owned() {
+		if idf.Type == identity.TypeEmail && idf.Verified {
 			return true
 		}
 	}

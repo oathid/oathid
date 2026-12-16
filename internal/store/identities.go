@@ -86,8 +86,16 @@ func (q *Q) FindIdentifier(ctx context.Context, tenantID, typ, value string) (*I
 // unprovedSources are the sources of an unverified identifier that can be the
 // address of a different person. The sources are a hook, a connection, and a person
 // in a flow without a code: the profile step (record 0032, items 12 and 28). Such an
-// identifier gives no sign-in, and a proof of the address takes it away. This list
-// is the only source of the rule: Identifier.Owned and the SQL conditions use it.
+// identifier gives no sign-in. This list is the only source of the rule:
+// Identifier.Owned and the SQL conditions use it.
+//
+// An unverified identifier of a different source (an import, an operator, or
+// unknown) can also be the address of a different person. It is owned, thus the
+// sign-in finds it. But a code to it alone signs in only to an identity without a
+// credential and without a verified identifier (the flow package, proof.go). The
+// proof of the address in a registration flow also takes such an identifier from
+// its identity (DeleteUnprovedIdentifier with owned true). Each other proof takes
+// only an identifier that is not owned.
 var unprovedSources = []string{IdentifierSourceHook, IdentifierSourceConnection, IdentifierSourcePerson}
 
 // unprovedSourcesSQL is the SQL list of the unprovedSources, for example
@@ -142,13 +150,20 @@ func (q *Q) FindSignInIdentifier(ctx context.Context, tenantID, typ, value strin
 	return &id, nil
 }
 
-// DeleteUnprovedIdentifier removes the identifier of the identity if it is not
-// owned: unverified and from one of the unprovedSources. It returns the source of the
-// removed identifier, or ErrNotFound if the identity has no such identifier.
-func (q *Q) DeleteUnprovedIdentifier(ctx context.Context, tenantID, identityID, typ, value string) (string, error) {
+// DeleteUnprovedIdentifier removes the identifier of the identity after a person
+// proved the address for a different identity. It removes only an identifier that
+// is not owned (Identifier.Owned). If owned is true, it removes each unverified
+// identifier, of each source: the proof in a registration flow (unprovedSources).
+// It returns the source of the removed identifier (an empty string for an unknown
+// source), or ErrNotFound if the identity has no such identifier.
+func (q *Q) DeleteUnprovedIdentifier(ctx context.Context, tenantID, identityID, typ, value string, owned bool) (string, error) {
+	cond := "NOT " + ownedIdentifier("")
+	if owned {
+		cond = "NOT verified"
+	}
 	var source string
 	err := q.db.QueryRow(ctx, `DELETE FROM identifiers WHERE tenant_id = $1 AND identity_id = $2 AND type = $3
-		AND value = $4 AND NOT `+ownedIdentifier("")+` RETURNING source`,
+		AND value = $4 AND `+cond+` RETURNING COALESCE(source, '')`,
 		tenantID, identityID, typ, value).Scan(&source)
 	return source, mapErr(err)
 }
@@ -174,11 +189,14 @@ func (q *Q) ListIdentifiers(ctx context.Context, tenantID, identityID string) ([
 	return out, rows.Err()
 }
 
-// SetIdentifierVerified marks an identifier of the identity as verified. It gives
+// SetIdentifierVerified marks an identifier of the identity as verified after the
+// person proved it. An unverified identifier also gets the source person. It gives
 // ErrNotFound if the identity does not have the identifier.
 func (q *Q) SetIdentifierVerified(ctx context.Context, tenantID, identityID, typ, value string, at time.Time) error {
-	return one(q.db.Exec(ctx, `UPDATE identifiers SET verified = true, verified_at = COALESCE(verified_at, $5)
-		WHERE tenant_id = $1 AND type = $2 AND value = $3 AND identity_id = $4`, tenantID, typ, value, identityID, at))
+	return one(q.db.Exec(ctx, `UPDATE identifiers SET source = CASE WHEN verified THEN source ELSE $6 END,
+		verified = true, verified_at = COALESCE(verified_at, $5)
+		WHERE tenant_id = $1 AND type = $2 AND value = $3 AND identity_id = $4`, tenantID, typ, value, identityID, at,
+		IdentifierSourcePerson))
 }
 
 // ReplaceIdentifiers sets the identifiers of an identity to ids. It removes each

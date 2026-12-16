@@ -466,13 +466,15 @@ func Update(ctx context.Context, q *store.Q, ident *store.Identity, expectedVers
 // RemoveUnproved removes an identifier from its identity after a person proved the
 // address with a code in the flow flowID (record 0032, items 12 and 28). It removes
 // only an unverified identifier that a hook, a connection or the profile step added
-// (store.DeleteUnprovedIdentifier). The identity also loses
+// (store.DeleteUnprovedIdentifier). If owned is true, it removes each unverified
+// identifier, also from an import, from an operator or of unknown source. Only the
+// registration flow sets owned (the flow package, proof.go). The identity also loses
 // each trait that holds the address. RemoveUnproved writes the audit event
 // identifier.removed and the oathid.identity.updated event of that identity. It
 // returns the ID of that identity, or an empty string if no identifier was removed.
 // Call it in a transaction, before the identifier goes to the identity of the
 // person. Thus the identifier is never on two identities.
-func RemoveUnproved(ctx context.Context, q *store.Q, tenantID, typ, value, flowID string) (string, error) {
+func RemoveUnproved(ctx context.Context, q *store.Q, tenantID, typ, value, flowID string, owned bool) (string, error) {
 	idf, err := q.FindIdentifier(ctx, tenantID, typ, value)
 	if errors.Is(err, store.ErrNotFound) {
 		return "", nil
@@ -491,7 +493,7 @@ func RemoveUnproved(ctx context.Context, q *store.Q, tenantID, typ, value, flowI
 	if err != nil {
 		return "", err
 	}
-	source, err := q.DeleteUnprovedIdentifier(ctx, tenantID, other.ID, typ, value)
+	source, err := q.DeleteUnprovedIdentifier(ctx, tenantID, other.ID, typ, value, owned)
 	if errors.Is(err, store.ErrNotFound) {
 		return "", nil
 	}

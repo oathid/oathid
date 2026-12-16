@@ -425,7 +425,8 @@ type Identifier struct {
 
 // The origins of an identifier (migration 0009). An unverified identifier from a
 // hook, a connection or a person gives no sign-in (record 0032, items 12 and 28).
-// A person gives an unverified identifier only in the profile step.
+// A person gives an unverified identifier only in the profile step. The proof of an
+// unverified identifier gives it the source person (SetIdentifierVerified).
 const (
 	// IdentifierSourcePerson: the person gave the identifier in a flow.
 	IdentifierSourcePerson = "person"

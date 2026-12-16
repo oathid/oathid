@@ -302,6 +302,17 @@ func (e *Engine) confirmLink(w http.ResponseWriter, r *http.Request, t *store.Te
 			o.problem = c.gone()
 			return e.linkNotValid(o, c, in)
 		}
+		// A registration that takes an identifier from a different identity does not
+		// move to a different browser (proof.go). The link stays valid in the browser
+		// of the flow.
+		if checkBinding(r, t, c.f, false) != nil {
+			if takes, err := o.linkTakes(); err != nil || takes {
+				if takes {
+					o.problem = c.gone()
+				}
+				return err
+			}
+		}
 		// The code and the link are one credential: when the person uses the link,
 		// the code stops.
 		o.consumeCode()

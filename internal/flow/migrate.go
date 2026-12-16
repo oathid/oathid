@@ -269,7 +269,7 @@ func (o *op) migrate(pw string, res hooks.MigrateResult) (migrateOutcome, string
 	}
 	err = o.q.Savepoint(o.ctx, func(q *store.Q) error {
 		if res.Verified {
-			if _, err := identity.RemoveUnproved(o.ctx, q, o.t.ID, requested.Type, requested.Value, o.f.ID); err != nil {
+			if _, err := identity.RemoveUnproved(o.ctx, q, o.t.ID, requested.Type, requested.Value, o.f.ID, false); err != nil {
 				return err
 			}
 		}

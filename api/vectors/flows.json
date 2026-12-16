@@ -968,6 +968,147 @@
       }
     },
     {
+      "id": "sign_in.native.second_factor.held",
+      "description": "The step second_factor after a code to an unverified identifier from an import: the code is not a factor, and the step offers the first factors of the identity, also the password.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": null,
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "step": {
+            "name": "second_factor",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "second_factor_intro",
+                "text": {
+                  "key": "info.second_factor",
+                  "text": "Confirm the sign-in with a second method.",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "ceremony": "get",
+                "mediation": "optional",
+                "options": {
+                  "challenge": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+                  "timeout": 300000,
+                  "rpId": "localhost",
+                  "allowCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "userVerification": "preferred"
+                },
+                "label": {
+                  "key": "button.security_key",
+                  "text": "Use a passkey or a security key"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "email",
+                "value": "email_code",
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "password",
+                "value": "password",
+                "label": {
+                  "key": "button.password",
+                  "text": "Sign in with a password"
+                },
+                "messages": []
+              }
+            ],
+            "messages": []
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": null,
+          "step": {
+            "name": "second_factor",
+            "messages": [],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "second_factor_intro",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "email",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": "password",
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
       "id": "sign_in.native.second_factor.unavailable",
       "description": "No method gives the requested acr value: only the text node and the cancel button.",
       "source": "flow_api",

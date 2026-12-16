@@ -194,8 +194,9 @@ func handlePassword(o *op, values map[string]json.RawMessage) error {
 			return invalidValue("action")
 		}
 		if a == "back" {
-			// After the step_up step, the back action returns to it.
-			if flowKinds[o.f.Type].choiceStep == stepStepUp {
+			// After the step_up step, and after the step second_factor of a held code
+			// (proof.go), the back action returns to that step.
+			if flowKinds[o.f.Type].choiceStep == stepStepUp || o.d.HeldProof != nil {
 				return o.toChoice()
 			}
 			return o.passwordBack()

@@ -131,17 +131,27 @@ func TestIdentifierSource(t *testing.T) {
 	}
 
 	// DeleteUnprovedIdentifier removes only an unverified identifier from a hook, a
-	// connection or a person, and only of the named identity.
-	if _, err := q.DeleteUnprovedIdentifier(ctx, tid, "idn_b", "email", "hook@example.com"); !errors.Is(err, store.ErrNotFound) {
+	// connection or a person, and only of the named identity. With owned, it also
+	// removes an unverified identifier of a different source: the registration flow.
+	if _, err := q.DeleteUnprovedIdentifier(ctx, tid, "idn_b", "email", "hook@example.com", true); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("a different identity: %v", err)
 	}
-	for _, v := range []string{"hook-verified@example.com", "person-verified@example.com", "admin@example.com", "import@example.com", "unknown@example.com"} {
-		if _, err := q.DeleteUnprovedIdentifier(ctx, tid, "idn_a", "email", v); !errors.Is(err, store.ErrNotFound) {
-			t.Errorf("%s: %v", v, err)
+	for _, owned := range []bool{false, true} {
+		for _, v := range []string{"hook-verified@example.com", "person-verified@example.com"} {
+			if _, err := q.DeleteUnprovedIdentifier(ctx, tid, "idn_a", "email", v, owned); !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("%s, owned %v: %v", v, owned, err)
+			}
 		}
 	}
-	for v, want := range map[string]string{"hook@example.com": "hook", "conn@example.com": "connection", "person@example.com": "person"} {
-		if src, err := q.DeleteUnprovedIdentifier(ctx, tid, "idn_a", "email", v); err != nil || src != want {
+	for _, v := range []string{"admin@example.com", "import@example.com", "unknown@example.com"} {
+		if _, err := q.DeleteUnprovedIdentifier(ctx, tid, "idn_a", "email", v, false); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("%s without owned: %v", v, err)
+		}
+	}
+	for v, want := range map[string]string{"hook@example.com": "hook", "conn@example.com": "connection", "person@example.com": "person",
+		"admin@example.com": "admin", "import@example.com": "import", "unknown@example.com": ""} {
+		owned := want == "admin" || want == "import" || want == ""
+		if src, err := q.DeleteUnprovedIdentifier(ctx, tid, "idn_a", "email", v, owned); err != nil || src != want {
 			t.Errorf("%s: %q %v", v, src, err)
 		}
 		if _, err := q.FindIdentifier(ctx, tid, "email", v); !errors.Is(err, store.ErrNotFound) {
@@ -155,12 +165,39 @@ func TestIdentifierSource(t *testing.T) {
 		t.Error("the source other was accepted")
 	}
 
-	// SetIdentifierVerified changes only an identifier of the named identity.
-	if err := q.SetIdentifierVerified(ctx, tid, "idn_b", "email", "admin@example.com", now); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("a different identity: %v", err)
+	// SetIdentifierVerified changes only an identifier of the named identity. The
+	// proof gives an unverified identifier the source person. A verified identifier
+	// keeps its source.
+	for _, c := range []struct{ value, source string }{
+		{"proof-admin@example.com", store.IdentifierSourceAdmin}, {"proof-import@example.com", store.IdentifierSourceImport},
+		{"proof-unknown@example.com", ""},
+	} {
+		if err := q.AddIdentifier(ctx, &store.Identifier{TenantID: tid, Type: "email", Value: c.value, IdentityID: "idn_a",
+			Source: c.source}); err != nil {
+			t.Fatal(err)
+		}
+		if err := q.SetIdentifierVerified(ctx, tid, "idn_b", "email", c.value, now); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("%s: a different identity: %v", c.value, err)
+		}
+		want := c.source
+		if want == "" {
+			want = "NULL"
+		}
+		if got := sourceOf(t, s, tid, c.value); got != want {
+			t.Errorf("%s: the source changed to %s", c.value, got)
+		}
+		if err := q.SetIdentifierVerified(ctx, tid, "idn_a", "email", c.value, now); err != nil {
+			t.Error(err)
+		}
+		if got := sourceOf(t, s, tid, c.value); got != store.IdentifierSourcePerson {
+			t.Errorf("%s: source %s after the proof, want person", c.value, got)
+		}
 	}
-	if err := q.SetIdentifierVerified(ctx, tid, "idn_a", "email", "admin@example.com", now); err != nil {
+	if err := q.SetIdentifierVerified(ctx, tid, "idn_a", "email", "hook-verified@example.com", now); err != nil {
 		t.Error(err)
+	}
+	if got := sourceOf(t, s, tid, "hook-verified@example.com"); got != store.IdentifierSourceHook {
+		t.Errorf("a verified identifier: source %s after the proof, want hook", got)
 	}
 }
 

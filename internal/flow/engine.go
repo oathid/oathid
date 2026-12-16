@@ -199,6 +199,9 @@ type flowData struct {
 	CodeVerified bool `json:"code_verified,omitempty"`
 	// NoCode tells that no code was sent and that no code is correct.
 	NoCode bool `json:"no_code,omitempty"`
+	// HeldProof is a correct code to an unverified identifier that proves the
+	// identifier after the factors of the identity (proof.go).
+	HeldProof *heldProof `json:"held_proof,omitempty"`
 	// AccountExists is the identity of a known address in the registration flow of
 	// the sign-in form uniform. The flow sends the email account_exists in place of
 	// each code, and no code is correct (NoCode).

@@ -84,11 +84,25 @@ func (o *op) prepareRegistration() (schemaID string, raw json.RawMessage, source
 	typ := o.d.identifierType()
 	// A different flow can take the identifier after the identifier step. An
 	// unverified identifier that a hook or a connection added to a different
-	// identity does not stop the registration (record 0032, item 12).
-	if _, err := o.q.FindSignInIdentifier(o.ctx, o.t.ID, typ, o.d.Identifier); err == nil {
-		o.status = http.StatusBadRequest
-		o.fb.step = append(o.fb.step, msgRegistrationFailed)
-		return "", nil, "", false, nil
+	// identity does not stop the registration (record 0032, item 12). The
+	// registration flow also takes an unverified identifier of a different source
+	// (proof.go). The registration of the sign_in flow does not.
+	if idf, err := o.q.FindSignInIdentifier(o.ctx, o.t.ID, typ, o.d.Identifier); err == nil {
+		takes := false
+		if o.f.Type == typeRegistration {
+			other, err := o.readIdentity(idf.IdentityID)
+			if err != nil {
+				return "", nil, "", false, err
+			}
+			if takes, err = o.registrationTakes(other, idf); err != nil {
+				return "", nil, "", false, err
+			}
+		}
+		if !takes {
+			o.status = http.StatusBadRequest
+			o.fb.step = append(o.fb.step, msgRegistrationFailed)
+			return "", nil, "", false, nil
+		}
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return "", nil, "", false, err
 	}
@@ -123,15 +137,18 @@ func (o *op) createRegistration(schemaID string, raw json.RawMessage, source, pa
 	// The person proved only the identifier of the flow (the email address or the
 	// phone number) with the code. An identifier that the hook adds stays unverified,
 	// with the source "hook". An unverified identifier of the same value on a
-	// different identity goes away first. The savepoint keeps that identifier if the
-	// identity cannot be made.
+	// different identity goes away first (identity.RemoveUnproved). The savepoint
+	// keeps that identifier if the identity cannot be made.
 	proved := identity.IdentifierRef{Type: typ, Value: o.d.Identifier}
 	var ident *store.Identity
 	err := o.q.Savepoint(o.ctx, func(q *store.Q) error {
-		if _, err := identity.RemoveUnproved(o.ctx, q, o.t.ID, typ, o.d.Identifier, o.f.ID); err != nil {
+		owned, err := o.takesAtProof(q, typ, o.d.Identifier)
+		if err != nil {
 			return err
 		}
-		var err error
+		if _, err := identity.RemoveUnproved(o.ctx, q, o.t.ID, typ, o.d.Identifier, o.f.ID, owned); err != nil {
+			return err
+		}
 		ident, err = identity.Create(o.ctx, q, o.t.ID, identity.CreateParams{
 			SchemaID: schemaID, Traits: raw, Verified: []identity.IdentifierRef{proved},
 			Source: source, Sources: map[identity.IdentifierRef]string{proved: store.IdentifierSourcePerson},
