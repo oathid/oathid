@@ -15,9 +15,11 @@ import (
 
 // HostError tells that the domain or the issuer of a tenant does not obey the host
 // rules (checkTenantHosts). Field is "domain" or "issuer". Code is "taken",
-// "invalid" or "invalid_url".
+// "invalid" or "invalid_url". For the code "taken", Holder is the ID of the tenant that
+// holds the host. The caller shows it only to a person who can list all tenants.
 type HostError struct {
 	Field, Code, Detail string
+	Holder              string
 }
 
 func (e *HostError) Error() string { return "store: " + e.Field + ": " + e.Detail }
@@ -184,6 +186,7 @@ func (q *Q) checkTenantHosts(ctx context.Context, selfID string, h hostsOfTenant
 			return fmt.Errorf("store: the stored hosts of the tenant %s are not correct", id)
 		}
 		if e := conflict(h, oh); e != nil {
+			e.Holder = id
 			return e
 		}
 	}

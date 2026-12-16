@@ -2589,7 +2589,10 @@ components:
             (`443` with `https`, `80` with `http`), because a browser does not send
             that port. The host without the port cannot be a host of a different
             tenant (its domain or its issuer), because browsers do not separate cookies
-            by port. Else the request gives the code `taken`.
+            by port. Else the request gives the code `taken`. If the key of the request
+            has the role `owner`, the `detail` of the field error ends with the ID of
+            the tenant that holds the host. For each other role, the detail has no
+            tenant ID.
         issuer:
           type: string
           format: uri
@@ -2600,7 +2603,8 @@ components:
             at the end). It cannot be a host of a different tenant with a domain, and
             for a tenant with a domain it cannot be a host of a different tenant (the
             code `taken`). Tenants without a domain can share a host. The issuer can
-            be on a host that is not the domain, for example behind a proxy.
+            be on a host that is not the domain, for example behind a proxy. The field
+            error `taken` names the holder of the host as for `domain`.
         ui_url:
           type: string
           format: uri
