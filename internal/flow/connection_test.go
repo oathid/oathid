@@ -13,11 +13,17 @@ import (
 // item 74).
 func TestUpstreamAMR(t *testing.T) {
 	acct := social.Account{Claims: map[string]any{"amr": []any{"pwd", "mfa", "custom", "otp", "pwd", 7}}}
-	if got := upstreamAMR(acct); !slices.Equal(got, []string{"pwd", "otp"}) {
+	oidc := &store.Connection{Type: "oidc"}
+	if got := upstreamAMR(oidc, acct); !slices.Equal(got, []string{"pwd", "otp"}) {
 		t.Errorf("amr %v", got)
 	}
-	if got := upstreamAMR(social.Account{Claims: map[string]any{}}); len(got) != 0 {
+	if got := upstreamAMR(oidc, social.Account{Claims: map[string]any{}}); len(got) != 0 {
 		t.Errorf("amr without the claim %v", got)
+	}
+	// The claims of a SAML account are attributes of the identity provider. An
+	// attribute with the name amr gives no AMR value.
+	if got := upstreamAMR(&store.Connection{Type: "saml"}, acct); len(got) != 0 {
+		t.Errorf("amr of a SAML account %v", got)
 	}
 }
 

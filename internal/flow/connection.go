@@ -47,6 +47,13 @@ import (
 //     then does the cookie check.
 //   - After the callback, OathID sends the browser to the UI path of the flow (303).
 //
+// A connection of the type saml (issue #37, record 0032, item 13) uses the same
+// steps. The start keeps the ID of the AuthnRequest in the flow, and RelayState
+// holds the state value. The identity provider sends the response with the HTTP-POST
+// binding only: the POST callback examines RelayState and InResponseTo, and keeps
+// the SAMLResponse until the GET callback. The GET callback examines the response
+// (connectors.SAMLSP.Complete).
+//
 // No log contains the email address, the subject, a code, a token or a secret.
 
 // methodConnection is the method of a sign-in through a connection.
@@ -65,7 +72,10 @@ type upstreamState struct {
 	StateHash []byte `json:"state_hash"`
 	Nonce     string `json:"nonce"`
 	// Verifier is the PKCE code verifier.
-	Verifier  string    `json:"verifier"`
+	Verifier string `json:"verifier"`
+	// RequestID is the ID of the SAML AuthnRequest. A SAML response must have it as
+	// its InResponseTo.
+	RequestID string    `json:"request_id,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 	// Used tells that a POST callback used the state.
 	Used bool `json:"used,omitempty"`
@@ -77,6 +87,8 @@ type upstreamState struct {
 type keptCallback struct {
 	Code  string `json:"code,omitempty"`
 	Error string `json:"error,omitempty"`
+	// SAMLResponse is the SAMLResponse value of a SAML connection.
+	SAMLResponse string `json:"saml_response,omitempty"`
 	// ResumeHash is the hash of the random part of the resume value.
 	ResumeHash []byte    `json:"resume_hash"`
 	ExpiresAt  time.Time `json:"expires_at"`
@@ -168,7 +180,7 @@ func viewIdentifier(v *viewCtx) error {
 	base := strings.TrimRight(v.t.Issuer, "/") + "/v1/flows/" + v.f.ID + "/connections/"
 	v.d.connections = v.d.connections[:0]
 	for _, c := range cs {
-		if connectors.SocialModule(c.Type) == "" {
+		if !connectors.Upstream(c.Type) {
 			continue
 		}
 		provider := c.Type
@@ -257,6 +269,44 @@ func (e *Engine) socialConnection(t *store.Tenant, c *store.Connection) (social.
 	return p, social.Connection{TenantID: t.ID, ID: c.ID, Config: raw, HTTPClient: e.d.Upstream}, nil
 }
 
+// samlProvider returns OathID as the SAML service provider of the connection, with
+// its private key in clear text and the metadata of the identity provider.
+func (e *Engine) samlProvider(ctx context.Context, t *store.Tenant, c *store.Connection) (*connectors.SAMLSP, error) {
+	key, err := e.d.Keys.MasterKey().Open(c.PrivateKeyEnc, connectors.SecretAAD(t.ID, c.ID, connectors.SecretSAMLKey))
+	if err != nil {
+		return nil, errors.New("the private key of the connection does not decrypt")
+	}
+	return e.d.Connectors.SAML().ServiceProvider(ctx, e.d.Upstream, t.Issuer, c, key)
+}
+
+// handleSAMLMetadata is GET /v1/connections/{connection_id}/saml/metadata: the
+// metadata of OathID as the SAML service provider of the connection (record 0032,
+// item 13). A disabled connection also has metadata: tenant staff give it to the
+// identity provider before they enable the connection.
+func (e *Engine) handleSAMLMetadata(w http.ResponseWriter, r *http.Request) {
+	t := tenant.FromContext(r.Context())
+	if t == nil {
+		httpx.NotFound(w, r)
+		return
+	}
+	c, err := e.connectionOf(r, t)
+	if err == nil && c.Type != connectors.TypeSAML {
+		err = httpx.E(httpx.ErrNotFound, "")
+	}
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	b, err := connectors.SAMLMetadata(t.Issuer, c)
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/samlmetadata+xml")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(b)
+}
+
 // notice adds the step messages to the flow, and removes its upstream state. The
 // flow shows the messages at the identifier step.
 func (e *Engine) notice(ctx context.Context, t *store.Tenant, flowID string, msgs ...message) error {
@@ -325,7 +375,7 @@ func (e *Engine) handleConnectionStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := e.d.Store.Q().GetConnection(ctx, t.ID, chi.URLParam(r, "connection_id"))
-	if errors.Is(err, store.ErrNotFound) || (err == nil && (!c.Enabled || connectors.SocialModule(c.Type) == "")) {
+	if errors.Is(err, store.ErrNotFound) || (err == nil && (!c.Enabled || !connectors.Upstream(c.Type))) {
 		httpx.WriteProblem(w, r, httpx.E(httpx.ErrNotFound, "the flow has no redirect node for the connection"))
 		return
 	}
@@ -333,20 +383,35 @@ func (e *Engine) handleConnectionStart(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, err)
 		return
 	}
-	p, sc, err := e.socialConnection(t, c)
-	if err != nil {
-		e.connectionFailed(w, r, t, f, c, err)
-		return
-	}
-	secret, nonce, verifier := id.Secret(32), id.Secret(32), id.Secret(32)
-	sum := sha256.Sum256([]byte(verifier))
-	authURL, err := p.AuthorizationURL(ctx, sc, social.Start{
-		State: f.ID + "." + secret, Nonce: nonce, CodeChallenge: base64.RawURLEncoding.EncodeToString(sum[:]),
-		RedirectURI: callbackURL(t, c.ID),
-	})
-	if err != nil {
-		e.connectionFailed(w, r, t, f, c, err)
-		return
+	secret := id.Secret(32)
+	start := &upstreamState{ConnectionID: c.ID, StateHash: id.Hash(secret), StartedAt: time.Now().UTC()}
+	var authURL string
+	if c.Type == connectors.TypeSAML {
+		// RelayState holds the state value: the flow ID and the random part.
+		sp, err := e.samlProvider(ctx, t, c)
+		if err == nil {
+			authURL, start.RequestID, err = sp.AuthnRequest(f.ID + "." + secret)
+		}
+		if err != nil {
+			e.connectionFailed(w, r, t, f, c, err)
+			return
+		}
+	} else {
+		p, sc, err := e.socialConnection(t, c)
+		if err != nil {
+			e.connectionFailed(w, r, t, f, c, err)
+			return
+		}
+		start.Nonce, start.Verifier = id.Secret(32), id.Secret(32)
+		sum := sha256.Sum256([]byte(start.Verifier))
+		authURL, err = p.AuthorizationURL(ctx, sc, social.Start{
+			State: f.ID + "." + secret, Nonce: start.Nonce, CodeChallenge: base64.RawURLEncoding.EncodeToString(sum[:]),
+			RedirectURI: callbackURL(t, c.ID),
+		})
+		if err != nil {
+			e.connectionFailed(w, r, t, f, c, err)
+			return
+		}
 	}
 	if u, err := url.Parse(authURL); err != nil || u.Host == "" || !(u.Scheme == "https" || (e.d.Dev && u.Scheme == "http")) {
 		e.connectionFailed(w, r, t, f, c, errors.New("the authorization URL of the module is not an https URL"))
@@ -370,8 +435,7 @@ func (e *Engine) handleConnectionStart(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		d.Upstream = &upstreamState{ConnectionID: c.ID, StateHash: id.Hash(secret), Nonce: nonce, Verifier: verifier,
-			StartedAt: time.Now().UTC()}
+		d.Upstream = start
 		d.Notice = nil
 		if f.Data, err = json.Marshal(d); err != nil {
 			return err
@@ -393,7 +457,7 @@ func (e *Engine) connectionOf(r *http.Request, t *store.Tenant) (*store.Connecti
 		return nil, httpx.E(httpx.ErrNotFound, "")
 	}
 	c, err := e.d.Store.Q().GetConnection(r.Context(), t.ID, cid)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && connectors.SocialModule(c.Type) == "") {
+	if errors.Is(err, store.ErrNotFound) || (err == nil && !connectors.Upstream(c.Type)) {
 		return nil, httpx.E(httpx.ErrNotFound, "")
 	}
 	return c, err
@@ -402,9 +466,14 @@ func (e *Engine) connectionOf(r *http.Request, t *store.Tenant) (*store.Connecti
 // errNotBound is the problem of a callback that does not belong to the browser.
 var errNotBound = httpx.E(httpx.ErrForbidden, "the request is not bound to a flow of the connection")
 
-// handleConnectionCallbackPost is the POST callback (response_mode=form_post). The
-// request does not have the flow cookie: it examines the state only, keeps the
-// values in the flow and sends the browser to the GET callback with a resume value.
+// maxCallbackBody is the maximum size of the body of the POST callback of a SAML
+// connection. A SAML response can be larger than a Flow API request.
+const maxCallbackBody = 2 * connectors.MaxSAMLResponse
+
+// handleConnectionCallbackPost is the POST callback (response_mode=form_post, or the
+// SAML HTTP-POST binding). The request does not have the flow cookie: it examines
+// the state only (for SAML: RelayState and InResponseTo), keeps the values in the
+// flow and sends the browser to the GET callback with a resume value.
 func (e *Engine) handleConnectionCallbackPost(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	t := tenant.FromContext(ctx)
@@ -417,12 +486,27 @@ func (e *Engine) handleConnectionCallbackPost(w http.ResponseWriter, r *http.Req
 		httpx.WriteProblem(w, r, err)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxFlowBody)
+	saml := c.Type == connectors.TypeSAML
+	limit := int64(maxFlowBody)
+	if saml {
+		limit = maxCallbackBody
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := r.ParseForm(); err != nil {
 		httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "the body is not a valid form"))
 		return
 	}
-	flowID, secret, ok := splitValue(r.PostForm.Get("state"))
+	state, samlResponse, inResponseTo := r.PostForm.Get("state"), "", ""
+	if saml {
+		// An IdP-initiated response has no InResponseTo: it fails here.
+		var found bool
+		state, samlResponse = r.PostForm.Get("RelayState"), r.PostForm.Get("SAMLResponse")
+		if inResponseTo, found = connectors.SAMLInResponseTo(samlResponse); !found {
+			httpx.WriteProblem(w, r, errNotBound)
+			return
+		}
+	}
+	flowID, secret, ok := splitValue(state)
 	if !ok {
 		httpx.WriteProblem(w, r, errNotBound)
 		return
@@ -447,12 +531,20 @@ func (e *Engine) handleConnectionCallbackPost(w http.ResponseWriter, r *http.Req
 			time.Since(up.StartedAt) > upstreamMaxAge {
 			return errNotBound
 		}
+		// A SAML response must answer the AuthnRequest of the flow.
+		if saml && (up.RequestID == "" || subtle.ConstantTimeCompare([]byte(inResponseTo), []byte(up.RequestID)) != 1) {
+			return errNotBound
+		}
 		if f.State != stateActive || time.Now().After(f.ExpiresAt) {
 			return nil
 		}
 		up.Used = true
-		up.Kept = &keptCallback{Code: r.PostForm.Get("code"), Error: r.PostForm.Get("error"), ResumeHash: id.Hash(resume),
-			ExpiresAt: time.Now().UTC().Add(keepCallback)}
+		up.Kept = &keptCallback{ResumeHash: id.Hash(resume), ExpiresAt: time.Now().UTC().Add(keepCallback)}
+		if saml {
+			up.Kept.SAMLResponse = samlResponse
+		} else {
+			up.Kept.Code, up.Kept.Error = r.PostForm.Get("code"), r.PostForm.Get("error")
+		}
 		if len(up.Kept.Code) > 2048 || len(up.Kept.Error) > 256 {
 			up.Kept.Code, up.Kept.Error = "", "invalid_request"
 		}
@@ -531,7 +623,7 @@ func (e *Engine) handleConnectionCallback(w http.ResponseWriter, r *http.Request
 	// Take the upstream state of the flow: each state and each resume value works
 	// one time only.
 	var up upstreamState
-	var code, upstreamErr string
+	var code, upstreamErr, samlResponse string
 	var cause error
 	err = e.d.Store.Tx(ctx, func(q *store.Q) error {
 		var err error
@@ -549,6 +641,8 @@ func (e *Engine) handleConnectionCallback(w http.ResponseWriter, r *http.Request
 		switch {
 		case *f.Step != stepIdentifier || cur == nil || cur.ConnectionID != c.ID:
 			cause = errors.New("the flow has no sign-in through the connection")
+		case !resume && c.Type == connectors.TypeSAML:
+			cause = errors.New("a SAML response comes only through the POST callback")
 		case resume && (cur.Kept == nil || time.Now().After(cur.Kept.ExpiresAt) || !hashEqual(secret, cur.Kept.ResumeHash)):
 			cause = errors.New("the resume value is not correct or expired")
 		case !resume && (cur.Used || !hashEqual(secret, cur.StateHash)):
@@ -561,7 +655,7 @@ func (e *Engine) handleConnectionCallback(w http.ResponseWriter, r *http.Request
 		if cause == nil {
 			up = *cur
 			if resume {
-				code, upstreamErr = cur.Kept.Code, cur.Kept.Error
+				code, upstreamErr, samlResponse = cur.Kept.Code, cur.Kept.Error, cur.Kept.SAMLResponse
 			} else {
 				code, upstreamErr = qv.Get("code"), qv.Get("error")
 			}
@@ -588,6 +682,10 @@ func (e *Engine) handleConnectionCallback(w http.ResponseWriter, r *http.Request
 		seeOther(w, r, uiURL(t, f))
 		return
 	}
+	if c.Type == connectors.TypeSAML {
+		e.samlCallback(w, r, t, f, c, up, samlResponse)
+		return
+	}
 	switch {
 	case upstreamErr != "":
 		e.connectionFailed(w, r, t, f, c, errors.New("the provider gave the error "+errorName(upstreamErr)))
@@ -603,6 +701,36 @@ func (e *Engine) handleConnectionCallback(w http.ResponseWriter, r *http.Request
 	}
 	acct, err := p.Complete(ctx, sc, social.Completion{Code: code, CodeVerifier: up.Verifier, Nonce: up.Nonce,
 		RedirectURI: callbackURL(t, c.ID)})
+	if err != nil {
+		e.connectionFailed(w, r, t, f, c, err)
+		return
+	}
+	e.upstreamResult(w, r, t, f, c, acct)
+}
+
+// samlCallback examines the SAML response that the POST callback kept, and continues
+// the flow with the account. Each assertion ID works one time only.
+func (e *Engine) samlCallback(w http.ResponseWriter, r *http.Request, t *store.Tenant, f *store.Flow, c *store.Connection, up upstreamState, samlResponse string) {
+	ctx := r.Context()
+	sp, err := e.samlProvider(ctx, t, c)
+	if err != nil {
+		e.connectionFailed(w, r, t, f, c, err)
+		return
+	}
+	use := func(assertionID string, expires time.Time) (bool, error) {
+		return e.d.Store.Q().UseSAMLAssertion(ctx, t.ID, c.ID, assertionID, expires)
+	}
+	acct, err := sp.Complete(samlResponse, up.RequestID, use)
+	if errors.Is(err, connectors.ErrSAMLSignature) {
+		// The identity provider can have a new certificate: read its metadata again
+		// and try one more time. A signature failure records no assertion ID.
+		key, kerr := e.d.Keys.MasterKey().Open(c.PrivateKeyEnc, connectors.SecretAAD(t.ID, c.ID, connectors.SecretSAMLKey))
+		if kerr == nil {
+			if fresh, ok, _ := e.d.Connectors.SAML().Refresh(ctx, e.d.Upstream, t.Issuer, c, key); ok {
+				acct, err = fresh.Complete(samlResponse, up.RequestID, use)
+			}
+		}
+	}
 	if err != nil {
 		e.connectionFailed(w, r, t, f, c, err)
 		return
@@ -730,7 +858,7 @@ func (o *op) upstreamSignIn(c *store.Connection, acct social.Account) error {
 	o.d.IdentityID = ident.ID
 	o.d.setIdentifier(identifierOf(ident))
 	o.d.PasskeyGet, o.d.PasskeyGetOptions = nil, nil
-	o.addFactor(methodConnection, upstreamAMR(acct), false)
+	o.addFactor(methodConnection, upstreamAMR(c, acct), false)
 	// A second factor of the identity follows as after each first factor.
 	return o.factorDone()
 }
@@ -744,10 +872,14 @@ var rfc8176 = map[string]bool{
 
 // upstreamAMR returns the AMR values of the provider that RFC 8176 registers, except
 // mfa, else none (record 0032, item 74). OathID sets mfa from the factors of the flow
-// only: the upstream sign-in gives AAL1.
-func upstreamAMR(acct social.Account) []string {
-	list, _ := acct.Claims["amr"].([]any)
+// only: the upstream sign-in gives AAL1. A SAML 2.0 account gives no AMR values: its
+// claims are attributes of the identity provider.
+func upstreamAMR(c *store.Connection, acct social.Account) []string {
 	out := []string{}
+	if c.Type == connectors.TypeSAML {
+		return out
+	}
+	list, _ := acct.Claims["amr"].([]any)
 	for _, v := range list {
 		if s, ok := v.(string); ok && rfc8176[s] && s != "mfa" {
 			out = appendNew(out, s)
@@ -869,12 +1001,17 @@ func (o *op) upstreamRegister(c *store.Connection, acct social.Account) error {
 	// sign-in with a code, a link or a password, and a person who proves the address
 	// takes it.
 	proved := upstreamProved(c, acct)
+	// SAML 2.0 has no mark for a verified address. The assertion of the identity
+	// provider is signed: with trust_email_verified, the connection trusts the email
+	// addresses that its identity provider gives (record 0032, item 12). The default
+	// of a SAML connection is false.
+	samlTrusted := c.Type == connectors.TypeSAML && c.TrustEmailVerified
 	var verified []identity.IdentifierRef
 	sources := map[identity.IdentifierRef]string{}
 	for _, idf := range idents {
 		ref := identity.IdentifierRef{Type: idf.Type, Value: idf.Value}
 		sources[ref] = store.IdentifierSourceConnection
-		isProved := idf.Type == identity.TypeEmail && idf.Value == proved
+		isProved := idf.Type == identity.TypeEmail && (idf.Value == proved || samlTrusted)
 		if isProved {
 			verified = append(verified, ref)
 		}
@@ -902,7 +1039,7 @@ func (o *op) upstreamRegister(c *store.Connection, acct social.Account) error {
 		return err
 	}
 	acc := &upstreamAccount{ConnectionID: c.ID, Name: c.Name, Subject: acct.Subject, Source: store.IdentifierSourcePerson,
-		AMR: upstreamAMR(acct)}
+		AMR: upstreamAMR(c, acct)}
 	for ref, src := range sources {
 		acc.Identifiers = append(acc.Identifiers, upstreamIdentifier{Type: ref.Type, Value: ref.Value, Source: src,
 			Verified: slices.Contains(verified, ref)})
@@ -963,7 +1100,7 @@ func finishUpstream(o *op, traits json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if !c.Enabled || connectors.SocialModule(c.Type) == "" {
+	if !c.Enabled || !connectors.Upstream(c.Type) {
 		slog.InfoContext(o.ctx, "upstream sign-in failed", "tenant", o.t.ID, "flow", o.f.ID, "connection", c.ID,
 			"err", "the connection is not enabled")
 		return o.dropUpstream(c.Name)

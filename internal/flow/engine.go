@@ -327,6 +327,7 @@ func (e *Engine) Routes(r chi.Router) {
 	r.Get("/flows/{flow_id}/connections/{connection_id}", e.handleConnectionStart)
 	r.Get("/connections/{connection_id}/callback", e.handleConnectionCallback)
 	r.Post("/connections/{connection_id}/callback", e.handleConnectionCallbackPost)
+	r.Get("/connections/{connection_id}/saml/metadata", e.handleSAMLMetadata)
 }
 
 // StartAuthorizeFlow starts a browser sign_in flow for the authorize endpoint. It sets

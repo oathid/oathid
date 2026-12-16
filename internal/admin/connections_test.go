@@ -286,7 +286,8 @@ func TestConnectionValidation(t *testing.T) {
 		body          map[string]any
 		pointer, code string
 	}{
-		{"saml", with(map[string]any{"type": "saml"}), "/type", "not_supported"},
+		{"saml member of a different type", with(map[string]any{"saml": map[string]any{"idp_metadata_url": "https://idp.example.com/m"}}),
+			"/saml", "not_permitted"},
 		{"no type", with(map[string]any{"type": nil}), "/type", "required"},
 		{"unknown type", with(map[string]any{"type": "ldap"}), "/type", "invalid_enum"},
 		{"unknown preset", with(map[string]any{"preset": "myspace"}), "/preset", "invalid_enum"},

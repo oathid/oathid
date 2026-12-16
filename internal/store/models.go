@@ -470,12 +470,12 @@ type Credential struct {
 	LastUsedAt *time.Time
 }
 
-// Connection is an upstream provider of a tenant: social sign-in, OpenID Connect or
-// OAuth 2.0 (issue #35).
+// Connection is an upstream provider of a tenant: social sign-in, OpenID Connect,
+// OAuth 2.0 (issue #35) or SAML 2.0 (issue #37).
 type Connection struct {
 	TenantID string
 	ID       string
-	// Type is oidc or oauth2.
+	// Type is oidc, oauth2 or saml.
 	Type string
 	// Preset is google, apple, microsoft, facebook, github, or nil for a generic
 	// connection.
@@ -487,8 +487,9 @@ type Connection struct {
 	Config ConnectionConfig
 	// ClientSecretEnc is the client secret, encrypted with the master key, or nil.
 	ClientSecretEnc []byte
-	// PrivateKeyEnc is the private key of the preset apple, encrypted with the
-	// master key, or nil.
+	// PrivateKeyEnc is the private key of the preset apple, or the private key of
+	// OathID as the SAML service provider of a connection of the type saml,
+	// encrypted with the master key, or nil.
 	PrivateKeyEnc []byte
 	Version       int
 	CreatedAt     time.Time
@@ -516,6 +517,14 @@ type ConnectionConfig struct {
 	// preset apple.
 	AppleTeamID string `json:"apple_team_id,omitempty"`
 	AppleKeyID  string `json:"apple_key_id,omitempty"`
+	// The members of a connection of the type saml: the metadata of the identity
+	// provider (a URL or the document) and its entity ID.
+	SAMLMetadataURL string `json:"saml_idp_metadata_url,omitempty"`
+	SAMLMetadataXML string `json:"saml_idp_metadata_xml,omitempty"`
+	SAMLEntityID    string `json:"saml_entity_id,omitempty"`
+	// SAMLCertificate is the certificate of OathID as the service provider (DER)
+	// for the key in PrivateKeyEnc. The metadata of the connection gives it.
+	SAMLCertificate []byte `json:"saml_certificate,omitempty"`
 }
 
 // Session is a session of an identity.

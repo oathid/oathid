@@ -27,6 +27,15 @@ type connectionAppleDoc struct {
 	PrivateKey *string `json:"private_key,omitempty"`
 }
 
+// connectionSamlDoc is the member saml of a connection of the type saml (record
+// 0032, items 19 and 47).
+type connectionSamlDoc struct {
+	IdPMetadataURL string `json:"idp_metadata_url,omitempty"`
+	IdPMetadataXML string `json:"idp_metadata_xml,omitempty"`
+	// EntityID is the entity ID of the identity provider.
+	EntityID string `json:"entity_id,omitempty"`
+}
+
 // connectionDoc is the write form of a connection. The client secret and the
 // private key are write-only.
 type connectionDoc struct {
@@ -43,7 +52,7 @@ type connectionDoc struct {
 	UserinfoEndpoint      string              `json:"userinfo_endpoint,omitempty"`
 	Scopes                []string            `json:"scopes,omitempty"`
 	Mapping               map[string]string   `json:"mapping,omitempty"`
-	SAML                  json.RawMessage     `json:"saml,omitempty"`
+	SAML                  *connectionSamlDoc  `json:"saml,omitempty"`
 	Apple                 *connectionAppleDoc `json:"apple,omitempty"`
 	// Button and Domains: this release supports only a connection with a button
 	// and without domains.
@@ -59,6 +68,10 @@ const (
 	maxPrivateKey     = 8192
 	maxScopes         = 50
 	maxMapping        = 50
+	// maxSAMLMetadataXML is the maximum size of idp_metadata_xml. A larger document
+	// uses idp_metadata_url: OathID reads a maximum of 1 MiB there.
+	maxSAMLMetadataXML = 256 << 10
+	maxSAMLEntityID    = 1024
 )
 
 // traitName is the syntax of a trait name in the mapping.
@@ -99,6 +112,58 @@ func (d *connectionDoc) validate(typ, preset string, hasSecret, hasKey, dev bool
 		}
 		d.TrustEmailVerified = &trust
 	}
+	if typ == connectors.TypeSAML {
+		d.validateSAML(&e, hasSecret, dev)
+	} else {
+		d.validateOAuth(&e, typ, preset, hasSecret, dev)
+	}
+	if len(d.Mapping) > maxMapping {
+		e.add("/mapping", "max_items", "use 50 traits or fewer")
+	}
+	for trait, claim := range d.Mapping {
+		ptr := "/mapping/" + strings.ReplaceAll(strings.ReplaceAll(trait, "~", "~0"), "/", "~1")
+		if !traitName.MatchString(trait) || claim == "" || len(claim) > 256 {
+			e.add(ptr, "invalid", "a trait name and a claim name of 1 to 256 characters")
+		}
+	}
+	if d.Button != nil && !*d.Button {
+		e.add("/button", "not_supported", "in this release, each connection has a button")
+	}
+	if len(d.Domains) > 0 {
+		e.add("/domains", "not_supported", "this release does not route email domains to a connection")
+	}
+	if d.SAML != nil && typ != connectors.TypeSAML {
+		e.add("/saml", "not_permitted", "only a connection of the type saml has this member")
+	}
+	if preset == connectors.PresetApple {
+		a := d.Apple
+		if a == nil {
+			a = &connectionAppleDoc{}
+		}
+		if a.TeamID == "" || len(a.TeamID) > 64 {
+			e.add("/apple/team_id", "required", "give the team ID of the Apple developer account")
+		}
+		if a.KeyID == "" || len(a.KeyID) > 64 {
+			e.add("/apple/key_id", "required", "give the key ID of the private key")
+		}
+		switch {
+		case a.PrivateKey != nil && len(*a.PrivateKey) > maxPrivateKey:
+			e.add("/apple/private_key", "too_long", "use 8192 characters or fewer")
+		case a.PrivateKey != nil:
+			if _, err := connectors.ParseApplePrivateKey(*a.PrivateKey); err != nil {
+				e.add("/apple/private_key", "invalid", "use the P-256 private key in the PKCS #8 PEM format (the .p8 file)")
+			}
+		case !hasKey:
+			e.add("/apple/private_key", "required", "give the private key of the client secret JWT")
+		}
+	} else if d.Apple != nil {
+		e.add("/apple", "not_permitted", "only a connection with the preset apple has this member")
+	}
+	return e.err()
+}
+
+// validateOAuth does a check of the members of an OIDC or OAuth 2 connection.
+func (d *connectionDoc) validateOAuth(e *fieldErrs, typ, preset string, hasSecret, dev bool) {
 	switch {
 	case d.ClientID == "":
 		e.add("/client_id", "required", "give the client ID at the provider")
@@ -141,49 +206,57 @@ func (d *connectionDoc) validate(typ, preset string, hasSecret, hasKey, dev bool
 		}
 		seen[s] = true
 	}
-	if len(d.Mapping) > maxMapping {
-		e.add("/mapping", "max_items", "use 50 traits or fewer")
-	}
-	for trait, claim := range d.Mapping {
-		ptr := "/mapping/" + strings.ReplaceAll(strings.ReplaceAll(trait, "~", "~0"), "/", "~1")
-		if !traitName.MatchString(trait) || claim == "" || len(claim) > 256 {
-			e.add(ptr, "invalid", "a trait name and a claim name of 1 to 256 characters")
+}
+
+// validateSAML does a check of the members of a SAML 2.0 connection. A document in
+// idp_metadata_xml without entity_id gives the entity ID: validateSAML sets it.
+// OathID reads the document at idp_metadata_url at the sign-in, thus that URL needs
+// entity_id.
+func (d *connectionDoc) validateSAML(e *fieldErrs, hasSecret, dev bool) {
+	for _, m := range []struct {
+		ptr string
+		set bool
+	}{
+		{"/client_id", d.ClientID != ""}, {"/client_secret", hasSecret || d.ClientSecret != nil},
+		{"/issuer", d.Issuer != ""}, {"/authorization_endpoint", d.AuthorizationEndpoint != ""},
+		{"/token_endpoint", d.TokenEndpoint != ""}, {"/userinfo_endpoint", d.UserinfoEndpoint != ""},
+		{"/scopes", len(d.Scopes) > 0},
+	} {
+		if m.set {
+			e.add(m.ptr, "not_permitted", "a connection of the type saml does not have this member")
 		}
 	}
-	if d.Button != nil && !*d.Button {
-		e.add("/button", "not_supported", "in this release, each connection has a button")
+	sd := d.SAML
+	if sd == nil {
+		e.add("/saml", "required", "give idp_metadata_url or idp_metadata_xml")
+		return
 	}
-	if len(d.Domains) > 0 {
-		e.add("/domains", "not_supported", "this release does not route email domains to a connection")
+	switch {
+	case sd.IdPMetadataURL == "" && sd.IdPMetadataXML == "":
+		e.add("/saml", "required", "give idp_metadata_url or idp_metadata_xml")
+	case sd.IdPMetadataURL != "" && sd.IdPMetadataXML != "":
+		e.add("/saml", "invalid", "give idp_metadata_url or idp_metadata_xml, not the two")
+	case sd.IdPMetadataURL != "" && !httpsURL(sd.IdPMetadataURL, dev):
+		e.add("/saml/idp_metadata_url", "invalid_url", "the URL must be an absolute https URL")
+	case sd.IdPMetadataURL != "" && sd.EntityID == "":
+		e.add("/saml/entity_id", "required", "give the entity ID of the identity provider")
+	case len(sd.IdPMetadataXML) > maxSAMLMetadataXML:
+		e.add("/saml/idp_metadata_xml", "too_long", "use 256 KiB or less, or give idp_metadata_url (a maximum of 1 MiB)")
+	case sd.IdPMetadataXML != "":
+		ed, err := connectors.ParseIdPMetadata([]byte(sd.IdPMetadataXML), sd.EntityID)
+		if err != nil {
+			e.add("/saml/idp_metadata_xml", "invalid", err.Error())
+			return
+		}
+		if !httpsURL(connectors.SAMLSSOURL(ed), dev) {
+			e.add("/saml/idp_metadata_xml", "invalid", "the single sign-on service of the identity provider must have an https URL")
+			return
+		}
+		sd.EntityID = ed.EntityID
 	}
-	if len(d.SAML) > 0 && string(d.SAML) != "null" {
-		e.add("/saml", "not_permitted", "only a connection of the type saml has this member")
+	if len(sd.EntityID) > maxSAMLEntityID {
+		e.add("/saml/entity_id", "too_long", "use 1024 characters or fewer")
 	}
-	if preset == connectors.PresetApple {
-		a := d.Apple
-		if a == nil {
-			a = &connectionAppleDoc{}
-		}
-		if a.TeamID == "" || len(a.TeamID) > 64 {
-			e.add("/apple/team_id", "required", "give the team ID of the Apple developer account")
-		}
-		if a.KeyID == "" || len(a.KeyID) > 64 {
-			e.add("/apple/key_id", "required", "give the key ID of the private key")
-		}
-		switch {
-		case a.PrivateKey != nil && len(*a.PrivateKey) > maxPrivateKey:
-			e.add("/apple/private_key", "too_long", "use 8192 characters or fewer")
-		case a.PrivateKey != nil:
-			if _, err := connectors.ParseApplePrivateKey(*a.PrivateKey); err != nil {
-				e.add("/apple/private_key", "invalid", "use the P-256 private key in the PKCS #8 PEM format (the .p8 file)")
-			}
-		case !hasKey:
-			e.add("/apple/private_key", "required", "give the private key of the client secret JWT")
-		}
-	} else if d.Apple != nil {
-		e.add("/apple", "not_permitted", "only a connection with the preset apple has this member")
-	}
-	return e.err()
 }
 
 type connectionAppleOut struct {
@@ -208,9 +281,11 @@ type connectionOut struct {
 	Scopes                []string            `json:"scopes"`
 	Mapping               map[string]string   `json:"mapping"`
 	Apple                 *connectionAppleOut `json:"apple,omitempty"`
+	SAML                  *connectionSamlDoc  `json:"saml,omitempty"`
 	Button                bool                `json:"button"`
 	Domains               []string            `json:"domains"`
 	CallbackURL           string              `json:"callback_url"`
+	SAMLMetadataURL       string              `json:"saml_metadata_url,omitempty"`
 	CreatedAt             time.Time           `json:"created_at"`
 	UpdatedAt             time.Time           `json:"updated_at"`
 }
@@ -238,7 +313,17 @@ func connectionView(t *store.Tenant, c *store.Connection) connectionOut {
 	if c.PresetName() == connectors.PresetApple {
 		o.Apple = &connectionAppleOut{TeamID: c.Config.AppleTeamID, KeyID: c.Config.AppleKeyID, PrivateKeySet: len(c.PrivateKeyEnc) > 0}
 	}
+	if c.Type == connectors.TypeSAML {
+		o.SAML = samlDocOf(c)
+		o.SAMLMetadataURL = connectors.SAMLMetadataURL(t.Issuer, c.ID)
+	}
 	return o
+}
+
+// samlDocOf returns the member saml of a stored connection.
+func samlDocOf(c *store.Connection) *connectionSamlDoc {
+	return &connectionSamlDoc{IdPMetadataURL: c.Config.SAMLMetadataURL, IdPMetadataXML: c.Config.SAMLMetadataXML,
+		EntityID: c.Config.SAMLEntityID}
 }
 
 // providerChange returns the pointer of a member whose change gives a different
@@ -250,6 +335,11 @@ func connectionView(t *store.Tenant, c *store.Connection) connectionOut {
 func providerChange(cur *store.Connection, d connectionDoc) string {
 	if cur.Config.Issuer != d.Issuer {
 		return "/issuer"
+	}
+	// The NameID of a SAML account is unique only at one identity provider. A
+	// change of the metadata (for example a new certificate) is permitted.
+	if d.SAML != nil && cur.Config.SAMLEntityID != d.SAML.EntityID {
+		return "/saml/entity_id"
 	}
 	for _, m := range []struct{ ptr, old, new string }{
 		{"/token_endpoint", cur.Config.TokenEndpoint, d.TokenEndpoint},
@@ -283,6 +373,9 @@ func docOf(c *store.Connection) connectionDoc {
 	if c.PresetName() == connectors.PresetApple {
 		d.Apple = &connectionAppleDoc{TeamID: c.Config.AppleTeamID, KeyID: c.Config.AppleKeyID}
 	}
+	if c.Type == connectors.TypeSAML {
+		d.SAML = samlDocOf(c)
+	}
 	return d
 }
 
@@ -290,9 +383,15 @@ func docOf(c *store.Connection) connectionDoc {
 // client secret and a new private key with the master key.
 func (a *API) applyConnection(c *store.Connection, d connectionDoc) {
 	c.Name, c.Enabled, c.TrustEmailVerified = d.Name, *d.Enabled, *d.TrustEmailVerified
+	cert := c.Config.SAMLCertificate
 	c.Config = store.ConnectionConfig{
 		ClientID: d.ClientID, Issuer: d.Issuer, AuthorizationEndpoint: d.AuthorizationEndpoint,
 		TokenEndpoint: d.TokenEndpoint, UserinfoEndpoint: d.UserinfoEndpoint, Scopes: d.Scopes, Mapping: d.Mapping,
+		SAMLCertificate: cert,
+	}
+	if d.SAML != nil {
+		c.Config.SAMLMetadataURL, c.Config.SAMLMetadataXML = d.SAML.IdPMetadataURL, d.SAML.IdPMetadataXML
+		c.Config.SAMLEntityID = d.SAML.EntityID
 	}
 	mk := a.d.Keys.MasterKey()
 	if d.ClientSecret != nil {
@@ -338,14 +437,10 @@ func (a *API) createConnection(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case d.Type == "":
-		fail(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/type", Code: "required", Detail: "use oidc or oauth2"}))
+		fail(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/type", Code: "required", Detail: "use oidc, oauth2 or saml"}))
 		return
 	case !connectionTypes[d.Type]:
 		fail(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/type", Code: "invalid_enum", Detail: "use oidc, oauth2 or saml"}))
-		return
-	case d.Type == "saml":
-		fail(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/type", Code: "not_supported",
-			Detail: "this release does not support connections of the type saml"}))
 		return
 	}
 	preset := ""
@@ -395,6 +490,16 @@ func (a *API) createConnection(w http.ResponseWriter, r *http.Request) {
 		d.ClientSecret = nil
 	}
 	a.applyConnection(c, d)
+	if c.Type == connectors.TypeSAML {
+		// OathID is the service provider: each connection gets its own key pair.
+		key, cert, err := connectors.NewSAMLKey(connectors.SAMLMetadataURL(t.Issuer, c.ID))
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		c.Config.SAMLCertificate = cert
+		c.PrivateKeyEnc = a.d.Keys.MasterKey().Seal(key, connectors.SecretAAD(c.TenantID, c.ID, connectors.SecretSAMLKey))
+	}
 	err = a.d.Store.Tx(ctx, func(q *store.Q) error {
 		if err := q.CreateConnection(ctx, c); err != nil {
 			return err

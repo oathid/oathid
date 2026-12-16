@@ -443,7 +443,7 @@ func (o *op) otherSignIn(creds []*store.Credential, target *store.Credential) (b
 }
 
 // connectionSignIn tells if the identity can sign in with the credential c of the
-// type connection: its connection is enabled and has a module.
+// type connection: its connection is enabled and has a supported type.
 func (o *op) connectionSignIn(c *store.Credential) (bool, error) {
 	var data store.ConnectionData
 	if json.Unmarshal(c.Data, &data) != nil || data.ConnectionID == "" {
@@ -456,7 +456,7 @@ func (o *op) connectionSignIn(c *store.Credential) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return conn.Enabled && connectors.SocialModule(conn.Type) != "", nil
+	return conn.Enabled && connectors.Upstream(conn.Type), nil
 }
 
 // smsSignIn tells if the identity of the flow can sign in with an SMS code: the

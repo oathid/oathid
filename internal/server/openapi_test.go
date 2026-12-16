@@ -116,9 +116,7 @@ func diff(t *testing.T, what string, want, got map[string]bool) {
 // in internal/admin/roles_test.go. The test stops in two conditions:
 //   - The list has an operation that the server serves.
 //   - The list has an operation that the documents do not have.
-var contractOnly = map[string]bool{
-	"GET /v1/connections/{}/saml/metadata": true,
-}
+var contractOnly = map[string]bool{}
 
 // withoutContractOnly removes the operations of contractOnly from want. It reports
 // each operation of contractOnly that the server serves. It returns the operations of

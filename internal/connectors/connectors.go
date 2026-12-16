@@ -3,7 +3,9 @@
 //
 // The built-in modules are email.smtp (email.Sender/v1), sms.console
 // (sms.Sender/v1, only in the dev role), and social.oidc and social.oauth2
-// (social.Provider/v1). The core gives them their configuration in
+// (social.Provider/v1). The SAML 2.0 service provider of the connections of the type
+// saml is also built in, but it is not a module (saml.go). The core gives the modules
+// their configuration in
 // the context of module.New. Thus a module of a different package cannot read the
 // configuration, for example the password in OATHID_SMTP_URL.
 package connectors
@@ -97,6 +99,7 @@ type Set struct {
 	email  instances[email.Sender]
 	sms    instances[sms.Sender]
 	social instances[social.Provider]
+	saml   *SAML
 }
 
 // NewSet makes a set with the configuration of the built-in connectors.
@@ -109,8 +112,13 @@ func NewSet(cfg Config) *Set {
 		email:  instances[email.Sender]{iface: module.EmailSenderV1, core: cfg.Core},
 		sms:    instances[sms.Sender]{iface: module.SMSSenderV1, core: cfg.Core},
 		social: instances[social.Provider]{iface: module.SocialProviderV1, core: cfg.Core},
+		saml:   NewSAML(),
 	}
 }
+
+// SAML returns the SAML 2.0 part of the connectors: OathID as the service provider
+// of the connections of the type saml. It is not a module.
+func (s *Set) SAML() *SAML { return s.saml }
 
 // Config returns the configuration of the built-in connectors.
 func (s *Set) Config() Config { return s.cfg }
