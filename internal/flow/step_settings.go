@@ -343,8 +343,8 @@ func (o *op) secondFactorAdded(typ string) error {
 }
 
 // removeCredential removes a credential of the identity. It refuses the removal of
-// the last sign-in method: a passkey or a password, if no other passkey, no
-// password and no email code can sign in.
+// the last sign-in method: a passkey or a password, if no other method can sign in
+// (otherSignIn).
 func (o *op) removeCredential(credentialID string) error {
 	// The row lock of the identity makes the count of the passkeys safe against a
 	// removal in a second flow.
@@ -415,14 +415,27 @@ func (o *op) removeCredential(credentialID string) error {
 	return o.toSettings(&m)
 }
 
-// otherSignIn tells if the identity can sign in without the credential target: with
-// a different passkey, with a password if the sign_in flow has the password method,
-// through an enabled connection, with an email code, or with an SMS code.
+// otherSignIn tells if the identity can sign in without the credential target. It
+// reads the sign_in flow and the identifiers of the identity at the time of the
+// removal. It does not use the identifier that the flow copied at its start. These
+// methods can sign in:
+//
+//   - A different passkey
+//   - A password (passwordSignInWith)
+//   - A link to an enabled connection (connectionSignIn)
+//   - An email code (emailSignInWith)
+//   - An SMS code (smsSignInWith)
 func (o *op) otherSignIn(creds []*store.Credential, target *store.Credential) (bool, error) {
-	pwOK, err := o.passwordSignIn()
+	def, err := o.q.GetFlowDefinition(o.ctx, o.t.ID, typeSignIn)
 	if err != nil {
 		return false, err
 	}
+	idfs, err := o.q.ListIdentifiers(o.ctx, o.t.ID, o.d.IdentityID)
+	if err != nil {
+		return false, err
+	}
+	signIn := &flowData{Def: def.Definition}
+	pwOK := passwordSignInWith(signIn, idfs)
 	for _, c := range creds {
 		if c.ID == target.ID {
 			continue
@@ -436,10 +449,34 @@ func (o *op) otherSignIn(creds []*store.Credential, target *store.Credential) (b
 			}
 		}
 	}
-	if ok, err := o.emailSignIn(); err != nil || ok {
-		return ok, err
+	return emailSignInWith(signIn, idfs) || o.smsSignInWith(signIn, idfs), nil
+}
+
+// passwordSignInWith tells if a password of the identity can sign in with the
+// sign_in flow signIn. These conditions must be true:
+//
+//   - The flow has the password method.
+//   - The identity has an owned identifier (store.Identifier.Owned) of a type that
+//     the identifier input of the flow accepts (acceptsEmail, acceptsPhone).
+//
+// The identifier step of a password sign-in uses the same rules (parseIdentifier,
+// store.FindSignInIdentifier). Thus an unverified email address from a hook, a
+// connection or the profile step does not make the password a sign-in method. A
+// phone number makes the password a sign-in method only if the flow also has the
+// method sms_code.
+func passwordSignInWith(signIn *flowData, idfs []store.Identifier) bool {
+	if !signIn.has(methodPassword) {
+		return false
 	}
-	return o.smsSignIn()
+	for _, idf := range idfs {
+		if !idf.Owned() {
+			continue
+		}
+		if (idf.Type == identity.TypeEmail && signIn.acceptsEmail()) || (idf.Type == identity.TypePhone && signIn.acceptsPhone()) {
+			return true
+		}
+	}
+	return false
 }
 
 // connectionSignIn tells if the identity can sign in with the credential c of the
@@ -459,26 +496,21 @@ func (o *op) connectionSignIn(c *store.Credential) (bool, error) {
 	return conn.Enabled && connectors.Upstream(conn.Type), nil
 }
 
-// smsSignIn tells if the identity of the flow can sign in with an SMS code: the
-// sign_in flow has the method sms_code, and the identity has an owned phone number
-// (store.Identifier.Owned) of a region of the tenant setting sms_countries. An
-// unverified phone number from a hook, a connection or the profile step gives no
-// sign-in (store.FindSignInIdentifier).
-func (o *op) smsSignIn() (bool, error) {
-	methods, err := signInMethods(o.ctx, o.q, o.t.ID)
-	if err != nil || !slices.Contains(methods, methodSMSCode) {
-		return false, err
-	}
-	idfs, err := o.q.ListIdentifiers(o.ctx, o.t.ID, o.d.IdentityID)
-	if err != nil {
-		return false, err
+// smsSignInWith tells if the identity can sign in with an SMS code with the sign_in
+// flow signIn. The flow must have the method sms_code. The identity must have an
+// owned phone number (store.Identifier.Owned) of a region in the list sms_countries
+// of the tenant. An unverified phone number from a hook, a connection or the profile
+// step gives no sign-in (store.FindSignInIdentifier).
+func (o *op) smsSignInWith(signIn *flowData, idfs []store.Identifier) bool {
+	if !signIn.has(methodSMSCode) {
+		return false
 	}
 	for _, idf := range idfs {
 		if idf.Type == identity.TypePhone && idf.Owned() && slices.Contains(o.t.Settings.SMSCountries, identity.PhoneRegion(idf.Value)) {
-			return true, nil
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
 // buildPasswordGroup adds the nodes of the password group: the password with the
@@ -499,18 +531,17 @@ func buildPasswordGroup(creds []*store.Credential, s *step) {
 	s.Nodes = append(s.Nodes, b)
 }
 
-// emailSignIn tells if the identity can sign in with an email code: the sign_in flow
-// has the email_code or the magic_link method and the identity has an email address.
-func (o *op) emailSignIn() (bool, error) {
-	def, err := o.q.GetFlowDefinition(o.ctx, o.t.ID, typeSignIn)
-	if err != nil {
-		return false, err
+// emailSignInWith tells if the identity can sign in with an email code with the
+// sign_in flow signIn. The flow must have the method email_code or magic_link. The
+// identity must have an owned email address (store.Identifier.Owned).
+func emailSignInWith(signIn *flowData, idfs []store.Identifier) bool {
+	if !slices.ContainsFunc(signIn.Def.Methods, isEmail) {
+		return false
 	}
-	hasEmail := false
-	for _, m := range def.Definition.Methods {
-		if isEmail(m) {
-			hasEmail = true
+	for _, idf := range idfs {
+		if idf.Type == identity.TypeEmail && idf.Owned() {
+			return true
 		}
 	}
-	return hasEmail && o.d.Identifier != "" && !o.d.phone(), nil
+	return false
 }

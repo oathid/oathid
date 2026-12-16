@@ -168,10 +168,13 @@ func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error)
 	// magic_link also sends email codes.
 	emailOK := o.d.has(methodEmailCode) || o.d.has(methodMagicLink)
 	if o.f.Type == typeSettings {
-		var err error
-		if emailOK, err = o.emailSignIn(); err != nil {
+		methods, err := signInMethods(o.ctx, o.q, o.t.ID)
+		if err != nil {
 			return nil, nil, err
 		}
+		// m.email tells that the identity has an email address. The code goes to the
+		// identifier of the flow (emailFactor).
+		emailOK = slices.ContainsFunc(methods, isEmail) && o.d.Identifier != "" && !o.d.phone()
 	}
 	// A security key is a second factor: the choice offers it as TOTP. A passkey
 	// needs the passkey method of the flow definition.
