@@ -118,7 +118,7 @@ func enrollTOTPCodes(t *testing.T, h *harness, b *browser) (string, []string) {
 
 	// An incorrect code does not add the app.
 	wrong := "000000"
-	if totpCode(t, secret, time.Now()) == wrong {
+	if totpCode(t, secret, h.eng.now()) == wrong {
 		wrong = "111111"
 	}
 	bad := b.submit(flowID, "totp_enroll", map[string]any{"action": "submit", "totp_code": wrong})
@@ -128,7 +128,7 @@ func enrollTOTPCodes(t *testing.T, h *harness, b *browser) (string, []string) {
 		t.Fatalf("message: %s", bad.raw)
 	}
 
-	res = b.submit(flowID, "totp_enroll", map[string]any{"action": "submit", "totp_code": totpCode(t, secret, time.Now())})
+	res = b.submit(flowID, "totp_enroll", map[string]any{"action": "submit", "totp_code": totpCode(t, secret, h.eng.now())})
 	expectStatus(t, res, http.StatusOK, "")
 	var codes []string
 	if name, _ := stepOf(t, res); name == stepRecoveryCodes {
@@ -170,6 +170,9 @@ func identityIDOf(t *testing.T, b *browser) string {
 
 func TestTOTPEnrollAndSecondFactor(t *testing.T) {
 	h := newHarness(t)
+	// A constant clock gives the same TOTP time steps on each run.
+	now := time.Now().UTC().Truncate(time.Second)
+	h.setClock(now)
 	h.createIdentity("ada@example.com")
 	b := h.browser()
 	signInEmail(t, h, b, "ada@example.com")
@@ -204,7 +207,7 @@ func TestTOTPEnrollAndSecondFactor(t *testing.T) {
 	if b2.do("GET", "/v1/session", nil, nil).status != http.StatusUnauthorized {
 		t.Fatal("a session exists before the second factor")
 	}
-	code := totpCode(t, secret, time.Now().Add(totpPeriod*time.Second))
+	code := totpCode(t, secret, now.Add(totpPeriod*time.Second))
 	res = b2.submit(flowID, "second_factor", map[string]any{"method": "totp", "totp_code": code})
 	expectStatus(t, res, http.StatusOK, "")
 	if res.body["state"] != "completed" {
@@ -244,7 +247,7 @@ func TestTOTPEnrollAndSecondFactor(t *testing.T) {
 		WHERE identity_id = $1`, identityID); err != nil {
 		t.Fatal(err)
 	}
-	res = b4.submit(flowID4, "second_factor", map[string]any{"method": "totp", "totp_code": totpCode(t, secret, time.Now().Add(-totpPeriod*time.Second))})
+	res = b4.submit(flowID4, "second_factor", map[string]any{"method": "totp", "totp_code": totpCode(t, secret, now.Add(-totpPeriod*time.Second))})
 	if res.body["state"] != "failed" || b4.do("GET", "/v1/session", nil, nil).status != http.StatusUnauthorized {
 		t.Fatalf("disabled identity: %s", res.raw)
 	}

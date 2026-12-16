@@ -482,6 +482,9 @@ func TestPasswordSprayingBlocksTheSource(t *testing.T) {
 	h := newHarness(t)
 	h.withDefaultRisk()
 	h.enablePasswords(false)
+	// The submits and the risk engine use one constant clock. Thus Retry-After is the
+	// window of the block on each run.
+	h.setClock(time.Now().UTC().Truncate(time.Second))
 	var idents []*store.Identity
 	for i := 1; i <= 8; i++ {
 		idents = append(idents, h.createWithPassword("user"+strconv.Itoa(i)+"@example.com", "the password of user "+strconv.Itoa(i)))
@@ -504,8 +507,8 @@ func TestPasswordSprayingBlocksTheSource(t *testing.T) {
 	if k != 5 {
 		t.Fatalf("block at the identifier %d, want 5", k)
 	}
-	if ra, _ := strconv.Atoi(res.header.Get("Retry-After")); ra < 890 || ra > 901 {
-		t.Fatalf("Retry-After %q", res.header.Get("Retry-After"))
+	if lock := store.DefaultRiskPolicy().CodeGuessing.LockSeconds; res.header.Get("Retry-After") != strconv.Itoa(lock) {
+		t.Fatalf("Retry-After %q, want %d", res.header.Get("Retry-After"), lock)
 	}
 	if strings.Contains(string(res.raw), "password_spraying") {
 		t.Fatal("the problem shows the cause code")

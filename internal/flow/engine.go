@@ -66,6 +66,8 @@ type Engine struct {
 	codes CodeIssuer
 	// wait waits for the delay of a submit. Only a test replaces it.
 	wait func(ctx context.Context, d time.Duration) bool
+	// now is the clock of the submits. Only a test replaces it.
+	now func() time.Time
 
 	mu sync.Mutex
 	wa map[string]cachedWebAuthn
@@ -79,7 +81,7 @@ func New(d Deps) *Engine {
 	// Make the dummy hash now. Else the first password check of an unknown
 	// identifier makes it, and takes more time than a check of a known identifier.
 	password.Dummy()
-	return &Engine{d: d, wait: sleep, wa: map[string]cachedWebAuthn{}}
+	return &Engine{d: d, wait: sleep, now: time.Now, wa: map[string]cachedWebAuthn{}}
 }
 
 // sleep waits for the duration d. It returns false if ctx stops before the end of d.

@@ -233,11 +233,14 @@ func TestCodeGuessingBlocksTheNetwork(t *testing.T) {
 }
 
 // TestBlockKeepsItsEnd makes sure that a change of lock_seconds does not change a
-// block that exists: the block signal keeps its end.
+// block that exists: the block signal keeps its end. A test clock moves the time.
 func TestBlockKeepsItsEnd(t *testing.T) {
 	s, tn := setup(t)
 	ctx := context.Background()
 	e := risk.New(s)
+	start := time.Now().UTC().Truncate(time.Second)
+	now := start
+	e.SetClock(func() time.Time { return now })
 	setLock := func(seconds int) {
 		t.Helper()
 		pol, err := s.Q().GetRiskPolicy(ctx, tn.ID)
@@ -255,10 +258,11 @@ func TestBlockKeepsItsEnd(t *testing.T) {
 		codeFailure(t, s, e, tn, in)
 	}
 	in.CodeSubmit = true
-	if d := evaluate(t, e, tn, in); d.Action != risk.Block {
+	if d := evaluate(t, e, tn, in); d.Action != risk.Block || !d.Until.Equal(start.Add(time.Second)) {
 		t.Fatalf("decision during the block %+v", d)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	// After the end of the block, lock_seconds gets a larger value.
+	now = start.Add(2 * time.Second)
 	setLock(900)
 	if d := evaluate(t, e, tn, in); slices.Contains(d.CauseCodes, risk.CauseCodeGuessing) && d.Action == risk.Block {
 		t.Fatalf("decision after the end of the block %+v", d)

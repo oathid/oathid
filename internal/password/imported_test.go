@@ -5,9 +5,9 @@ import (
 	"crypto/pbkdf2"
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/bcrypt"
@@ -121,8 +121,16 @@ func (p argonParams) withKey(pw string) argonParams {
 // TestImportedLimits makes sure that a hash with a parameter outside the limits, or
 // with a syntax that is not correct, is not valid. The check and the verification
 // refuse it without the calculation of the hash. Without the limits, some of these
-// hashes take minutes or hours, or a very large quantity of memory.
+// hashes take minutes or hours, or a very large quantity of memory. The test records
+// the hash calculations of each verification and examines their parameters. It does
+// not measure the time.
 func TestImportedLimits(t *testing.T) {
+	calculations := recordCalculations(t)
+	_, _ = Verify(context.Background(), "x", Dummy())
+	dummy := calculations()
+	if !slices.Equal(dummy, []calculation{presentCalculation}) {
+		t.Fatalf("calculations of the dummy hash %v", dummy)
+	}
 	salt, key := b64.EncodeToString([]byte("0123456789abcdef")), b64.EncodeToString(make([]byte, 32))
 	tail := "$" + salt + "$" + key
 	bcryptTail := "$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW"
@@ -153,13 +161,13 @@ func TestImportedLimits(t *testing.T) {
 		if err := CheckHash(h); !errors.Is(err, ErrMalformed) {
 			t.Errorf("CheckHash(%q) = %v, want ErrMalformed", h, err)
 		}
-		start := time.Now()
 		if ok, err := Verify(context.Background(), "x", h); ok || !errors.Is(err, ErrMalformed) {
 			t.Errorf("Verify(%q) = %v %v", h, ok, err)
 		}
-		// The verification does only the check against the dummy hash.
-		if d := time.Since(start); d > 2*time.Second {
-			t.Errorf("Verify(%q) took %v", h, d)
+		// The verification does only the check against the dummy hash: no
+		// calculation with the parameters of h.
+		if got := calculations(); !slices.Equal(got, dummy) {
+			t.Errorf("Verify(%q): calculations %v, want %v", h, got, dummy)
 		}
 	}
 	// The maximum values are valid.

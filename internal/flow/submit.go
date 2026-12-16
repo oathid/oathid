@@ -105,7 +105,7 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, httpx.Invalid(httpx.FieldError{Pointer: "/values", Code: "required"}))
 		return
 	}
-	if err := precheck(f, req.Step, time.Now()); err != nil {
+	if err := precheck(f, req.Step, e.now()); err != nil {
 		if errors.Is(err, errExpired) {
 			if err := e.expire(ctx, t, f.ID); err != nil {
 				httpx.WriteProblem(w, r, err)
@@ -191,7 +191,7 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		if !dec.Until.IsZero() {
 			until = &dec.Until
 		}
-		httpx.WriteProblem(w, r, rateLimitedUntil(until, time.Now()))
+		httpx.WriteProblem(w, r, rateLimitedUntil(until, e.now()))
 		return
 	case risk.Delay:
 		if dec.Delay > 0 && !e.wait(ctx, dec.Delay) {
@@ -215,7 +215,7 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		if err := checkBinding(r, t, f, true); err != nil {
 			return err
 		}
-		if err := precheck(f, req.Step, time.Now()); err != nil {
+		if err := precheck(f, req.Step, e.now()); err != nil {
 			if errors.Is(err, errExpired) {
 				return httpx.E(httpx.ErrFlowExpired, "")
 			}
@@ -225,7 +225,7 @@ func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		o = &op{e: e, r: r, ctx: ctx, q: q, t: t, f: f, d: d, now: time.Now().UTC(), ip: ip, status: http.StatusOK, device: deviceID, mig: mig}
+		o = &op{e: e, r: r, ctx: ctx, q: q, t: t, f: f, d: d, now: e.now().UTC(), ip: ip, status: http.StatusOK, device: deviceID, mig: mig}
 		if err := o.run(req.Values); err != nil {
 			return err
 		}
@@ -361,7 +361,7 @@ func (e *Engine) knownDevice(r *http.Request, t *store.Tenant, f *store.Flow, d 
 			return "", err
 		}
 	}
-	dev, err := device.ForIdentity(ctx, q, r, t, identityID, time.Now().UTC())
+	dev, err := device.ForIdentity(ctx, q, r, t, identityID, e.now().UTC())
 	if err != nil || dev == nil {
 		return "", err
 	}

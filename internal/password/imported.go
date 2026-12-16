@@ -1,7 +1,6 @@
 package password
 
 import (
-	"crypto/pbkdf2"
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
@@ -11,7 +10,6 @@ import (
 	"strings"
 
 	"golang.org/x/crypto/bcrypt"
-	"golang.org/x/crypto/scrypt"
 )
 
 // The algorithms of imported hashes (issue #42). OathID never makes these hashes. After
@@ -148,7 +146,7 @@ func verifyPBKDF2(password, encoded string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	key, err := pbkdf2.Key(sha256.New, password, p.salt, p.iterations, len(p.key))
+	key, err := pbkdf2Key(sha256.New, password, p.salt, p.iterations, len(p.key))
 	if err != nil {
 		// FIPS 140-only mode refuses a short salt or key.
 		return false, ErrMalformed
@@ -202,7 +200,7 @@ func verifyScrypt(password, encoded string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	key, err := scrypt.Key([]byte(password), p.salt, p.n, p.r, p.p, len(p.key))
+	key, err := scryptKey([]byte(password), p.salt, p.n, p.r, p.p, len(p.key))
 	if err != nil {
 		return false, ErrMalformed
 	}
@@ -232,7 +230,7 @@ func verifyBcrypt(password, encoded string) (bool, error) {
 	if err := checkBcrypt(encoded); err != nil {
 		return false, err
 	}
-	err := bcrypt.CompareHashAndPassword([]byte(encoded), []byte(password))
+	err := bcryptCompare([]byte(encoded), []byte(password))
 	switch {
 	case err == nil:
 		return true, nil

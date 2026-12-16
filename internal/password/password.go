@@ -20,12 +20,17 @@ package password
 
 import (
 	"context"
+	"crypto/pbkdf2"
 	"errors"
+	"hash"
 	"runtime"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
+	"golang.org/x/crypto/argon2"
+	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/crypto/scrypt"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -65,6 +70,16 @@ var verifiers = map[string]verifier{
 	"2b":       {check: checkBcrypt, verify: verifyBcrypt},
 	"2y":       {check: checkBcrypt, verify: verifyBcrypt},
 }
+
+// The hash calculations of the verification. Each verifier calls its hash function
+// through one of these variables. Only a test replaces them, to record each
+// calculation and its parameters.
+var (
+	argon2Key     = argon2.IDKey
+	pbkdf2Key     = pbkdf2.Key[hash.Hash]
+	scryptKey     = scrypt.Key
+	bcryptCompare = bcrypt.CompareHashAndPassword
+)
 
 // CheckHash tells if OathID can do a check of a password against the hash. The hash
 // must have a known algorithm, the syntax of that algorithm and parameters in the

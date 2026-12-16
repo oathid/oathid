@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"time"
 
 	"github.com/oathid/oathid/internal/hooks"
 	"github.com/oathid/oathid/internal/httpx"
@@ -88,7 +87,7 @@ func (e *Engine) migrateBefore(ctx context.Context, r *http.Request, t *store.Te
 	in := risk.Input{Operation: risk.OpFlowSubmit, IP: ip, Identifier: d.Identifier, FlowID: f.ID, DeviceID: deviceID, PasswordSubmit: true}
 	if until, err := e.d.Risk.PasswordBlocked(ctx, q, t, in); err != nil || until != nil {
 		if until != nil {
-			return nil, rateLimitedUntil(until, time.Now())
+			return nil, rateLimitedUntil(until, e.now())
 		}
 		return nil, err
 	}
