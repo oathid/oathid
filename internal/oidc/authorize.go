@@ -26,6 +26,9 @@ type codeParams struct {
 	Nonce        string
 	Challenge    string
 	ResponseMode string
+	// FirstParty tells that the client must have the first-party flag (a native
+	// code).
+	FirstParty bool
 }
 
 // codeClientError tells that the client changed before the issue of a code. The
@@ -34,7 +37,8 @@ type codeClientError struct{ cause string }
 
 // The values of codeClientError.cause.
 const (
-	codeClientGone     = "client"       // The client does not exist.
+	codeClientGone     = "client"       // The client does not exist, or it is a new client.
+	codeFirstParty     = "first_party"  // The client does not have the first-party flag.
 	codeRedirectGone   = "redirect_uri" // The client does not have the redirect URI.
 	codeGrantGone      = "grant"        // The client does not have the grant.
 	codeScopesNotKnown = "scope"        // The client has none of the scopes.
@@ -65,6 +69,11 @@ func (p *Provider) issueCode(ctx context.Context, q *store.Q, t *store.Tenant, c
 	}
 	cp.Scopes = clientScopes(lc, cp.Scopes)
 	switch {
+	case !lc.CreatedAt.Equal(c.CreatedAt):
+		// An administrator deleted the client and made a new client with the same ID.
+		return "", &codeClientError{codeClientGone}
+	case cp.FirstParty && !lc.FirstParty:
+		return "", &codeClientError{codeFirstParty}
 	case cp.RedirectURI != "" && !slices.Contains(lc.RedirectURIs, cp.RedirectURI):
 		return "", &codeClientError{codeRedirectGone}
 	case !lc.HasGrant(string(oidc.GrantTypeCode)):
@@ -270,8 +279,8 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 			fail(oidc.ErrInvalidScope().WithDescription("the client does not have the requested scopes"))
 			return
 		case err != nil:
-			slog.ErrorContext(ctx, "authorize: issue the code", "err", err, "trace_id", httpx.TraceID(ctx))
-			fail(oidc.ErrServerError())
+			// The client can be changed: no redirect. WriteProblem writes the log.
+			httpx.WriteProblem(w, r, err)
 			return
 		}
 		redirectWith(w, r, req.RedirectURI, url.Values{"code": {code}, "state": {req.State}, "iss": {t.Issuer}})

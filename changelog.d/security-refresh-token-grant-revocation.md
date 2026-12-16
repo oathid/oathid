@@ -9,6 +9,9 @@
 - A used code of a revoked session records no risk decision, for each cause of the
   revocation. This is the rule of a used refresh token. Before this change, a used
   code after a sign-out recorded the cause code `authorization_code_reuse`.
+- A used refresh token without a session gives `invalid_grant`. It revokes nothing
+  and records no risk decision. Before this change, it revoked the refresh tokens of
+  the identity for the client and recorded the cause code `refresh_token_reuse`.
 - An issue of a refresh token and a revocation of refresh tokens occur one after the
   other. Thus a revocation also revokes a refresh token that a refresh or an exchange
   of an authorization code issues at the same time. This applies to these
@@ -30,4 +33,6 @@
   An exchange of such a code can be in progress. The audit detail
   `codes_scope_reduced` counts these codes too.
 - The authorization endpoint does not send a response to a redirect URI that the
-  client lost during the request. It gives a problem `invalid_request`.
+  client lost during the request. It gives a problem `invalid_request`. A deleted
+  client and a new client with the same ID also give this problem. A database error
+  during the issue of a code gives a problem and no redirect.

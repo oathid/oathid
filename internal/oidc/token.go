@@ -177,9 +177,17 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 		return nil, err
 	}
 	if replayed != nil {
-		if err := p.d.Store.Tx(ctx, func(q *store.Q) error {
-			return p.codeReuse(ctx, q, t, replayed, httpx.ClientIP(r))
-		}); err != nil {
+		// The response to the used code does not stop if the client closes the
+		// connection.
+		runTestHook("code.replayed")
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), afterRequestTimeout)
+		err := p.d.Store.Tx(rctx, func(q *store.Q) error {
+			return p.codeReuse(rctx, q, t, replayed, httpx.ClientIP(r))
+		})
+		cancel()
+		if err != nil {
+			slog.ErrorContext(rctx, "token: the response to a used code", "err", err, "client_id", c.ID,
+				"trace_id", httpx.TraceID(rctx))
 			return nil, err
 		}
 	}
@@ -192,7 +200,8 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 		if resp != nil {
 			return
 		}
-		dctx := context.WithoutCancel(ctx)
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), afterRequestTimeout)
+		defer cancel()
 		if derr := p.d.Store.Q().DeleteAuthRequest(dctx, t.ID, ar.ID); derr != nil && !errors.Is(derr, store.ErrNotFound) {
 			slog.WarnContext(dctx, "token: delete the auth request", "err", derr, "trace_id", httpx.TraceID(dctx))
 		}
@@ -544,6 +553,10 @@ func reusedRefreshToken(rt *store.RefreshToken, sess *store.Session) bool {
 	return rt.UsedAt != nil || revokedForReuse
 }
 
+// afterRequestTimeout is the maximum time of a database write that continues after
+// the client closed the connection.
+const afterRequestTimeout = 10 * time.Second
+
 // issueAttempts is the maximum number of tries of an issue of tokens. A try starts
 // again if the client changed between the signature and the locks.
 const issueAttempts = 3
@@ -654,9 +667,9 @@ func runTestHook(stage string) {
 // one time for each reuse incident. Call it in a transaction.
 func (p *Provider) refreshReuse(ctx context.Context, q *store.Q, t *store.Tenant, rt *store.RefreshToken, sess *store.Session, ip string, now time.Time) error {
 	if sess == nil {
-		// A refresh token without a session gives no refresh. The refresh tokens of
-		// the identity for the client stop, and no decision is recorded.
-		return q.RevokeClientRefreshTokens(ctx, t.ID, rt.IdentityID, rt.ClientID, now)
+		// A refresh token without a session gives no refresh, no revocation and no
+		// decision, as in codeReuse.
+		return nil
 	}
 	if sess.RevokedAt != nil {
 		// A session that is revoked, for each cause, gets no revocation and no
