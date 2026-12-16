@@ -1753,7 +1753,9 @@ paths:
         and `api_key.revoked`. These events are in the record of the install (`GET /audit-events`)
         and have the same `id` there. Thus a tenant that is newer than a key also
         shows the events of the key. The `details` of these events have only the
-        member `role`.
+        member `role`. In the list of a tenant, these events have the `actor`, but no
+        `ip_address` and no `trace_id`. The IP address and the trace ID of an operator
+        of the install are not data of the tenant.
 
         A key with a list of tenants shows only in the list of each tenant of its
         list. Each of these tenants has a copy of the events of the key. The filters
@@ -1794,8 +1796,9 @@ paths:
         parameter `tenant_id` selects the events of one tenant in their place. For a
         tenant that exists, that list is the same as the list of
         `GET /tenants/{tenant_id}/audit-events`. It also has the events of the API
-        keys that can use each tenant. For a deleted tenant, only the event
-        `tenant.deleted` stays. The newest events come first.
+        keys that can use each tenant, without `ip_address` and `trace_id`. For a
+        deleted tenant, only the event `tenant.deleted` stays. The newest events come
+        first.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'

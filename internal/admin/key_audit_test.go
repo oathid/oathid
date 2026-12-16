@@ -156,16 +156,18 @@ func TestKeyEventsInTenantLog(t *testing.T) {
 					t.Fatalf("tenant %s: the event %s names the tenant %s", c.name, e.ID, other)
 				}
 			}
-			// An event of the install has the values of the install record, except the
-			// details: the same values as a copy.
+			// An event of the install has the values of the install record, with the
+			// actor. It has no IP address and no trace ID of the operator of the install.
 			if src, ok := byID[e.ID]; ok {
 				if !src.Time.Equal(e.Time) || src.Action != e.Action || !sameRef(src.Actor, e.Actor) || !sameRef(src.Target, e.Target) ||
-					str(src.IPAddress) != str(e.IPAddress) || str(src.TraceID) != str(e.TraceID) ||
 					!slices.Equal(src.CauseCodes, e.CauseCodes) {
 					t.Fatalf("tenant %s: the event %s is %+v, the install record has %+v", c.name, e.ID, e, src)
 				}
-				if !strings.Contains(string(src.Details), "tenant_ids") {
-					t.Fatalf("the install record of %s has no tenant_ids: the check of the details cannot find a fault", e.ID)
+				if e.IPAddress != nil || e.TraceID != nil {
+					t.Fatalf("tenant %s: the event %s has the IP address %q and the trace ID %q", c.name, e.ID, str(e.IPAddress), str(e.TraceID))
+				}
+				if !strings.Contains(string(src.Details), "tenant_ids") || src.IPAddress == nil || src.TraceID == nil {
+					t.Fatalf("the install record of %s has no tenant_ids, IP address or trace ID: the check cannot find a fault", e.ID)
 				}
 			}
 		}
@@ -207,12 +209,14 @@ func TestKeyEventsFiltersAndCursor(t *testing.T) {
 	tc := h.tenant("kf-c")
 	adminC, adminCID := h.key(admin.RoleTenantAdmin, []string{tc})
 	var keys []string
+	var identity string
 	var middle time.Time
 	for i := range 4 {
 		keys = append(keys, h.makeKey(admin.RoleOwner, nil))
 		r := h.do("POST", "/tenants/"+tc+"/identities", adminC, map[string]any{
 			"traits": map[string]any{"email": "kf" + strconv.Itoa(i) + "@example.com"}})
 		h.expect(r, 201, "")
+		identity = r.m(t)["id"].(string)
 		keys = append(keys, h.makeKey(admin.RoleSupportAgent, []string{"*"}))
 		if i == 1 {
 			time.Sleep(5 * time.Millisecond)
@@ -259,6 +263,12 @@ func TestKeyEventsFiltersAndCursor(t *testing.T) {
 		{"target=" + keys[1], func(e fullAuditItem) bool { return str(e.Target.ID) == keys[1] }},
 		{"action=api_key.created", func(e fullAuditItem) bool { return e.Action == "api_key.created" }},
 		{"action=api_key.revoked", func(e fullAuditItem) bool { return e.Action == "api_key.revoked" }},
+		// The list skips the key part for an action that is not a key action, and for
+		// a target that is not an API key. The expected events come from the list
+		// without a filter, which has the key part. Thus the skip must not change the
+		// result.
+		{"action=identity.created", func(e fullAuditItem) bool { return e.Action == "identity.created" }},
+		{"target=" + identity, func(e fullAuditItem) bool { return str(e.Target.ID) == identity }},
 		{"since=" + url.QueryEscape(middle.UTC().Format(time.RFC3339Nano)), func(e fullAuditItem) bool { return !e.Time.Before(middle) }},
 		{"until=" + url.QueryEscape(middle.UTC().Format(time.RFC3339Nano)), func(e fullAuditItem) bool { return e.Time.Before(middle) }},
 	} {
