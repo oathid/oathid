@@ -80,6 +80,12 @@ func (o *op) enroll(raw json.RawMessage) error {
 	if _, err := o.q.GetIdentityForUpdate(o.ctx, o.t.ID, o.d.IdentityID); err != nil {
 		return err
 	}
+	if ok, err := o.mayWriteCredential(o.d.IdentityID); err != nil || !ok {
+		if err != nil {
+			return err
+		}
+		return fail(errCredentialRefused)
+	}
 	if _, err := o.q.GetCredentialByWebAuthnID(o.ctx, o.t.ID, wc.ID); err == nil {
 		return fail(errors.New("the passkey is already registered"))
 	} else if !errors.Is(err, store.ErrNotFound) {

@@ -104,6 +104,12 @@ func (o *op) makeRecoveryCodes() error {
 	if _, err := o.q.GetIdentityForUpdate(o.ctx, o.t.ID, o.d.IdentityID); err != nil {
 		return err
 	}
+	if ok, err := o.mayWriteCredential(o.d.IdentityID); err != nil || !ok {
+		if err != nil {
+			return err
+		}
+		return invalidValue("action")
+	}
 	creds, err := o.q.ListCredentials(o.ctx, o.t.ID, o.d.IdentityID)
 	if err != nil {
 		return err

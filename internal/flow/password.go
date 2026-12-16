@@ -465,7 +465,9 @@ func containsIdentifier(normalized string, identifiers []string) bool {
 
 // savePassword keeps the new password hash of the identity of the flow. It replaces
 // the earlier password, and writes the audit events and the events of the
-// credentials. replaced tells that the identity had a password before.
+// credentials. replaced tells that the identity had a password before. It adds the
+// new password before it removes the earlier password. Thus a refusal of
+// mayWriteCredential (addPassword) occurs before a removal.
 func (o *op) savePassword(hash string) (replaced bool, err error) {
 	// The row lock of the identity makes the replacement safe against a second flow.
 	if _, err := o.q.GetIdentityForUpdate(o.ctx, o.t.ID, o.d.IdentityID); err != nil {
@@ -473,6 +475,9 @@ func (o *op) savePassword(hash string) (replaced bool, err error) {
 	}
 	creds, err := o.q.ListCredentials(o.ctx, o.t.ID, o.d.IdentityID)
 	if err != nil {
+		return false, err
+	}
+	if err := o.addPassword(hash); err != nil {
 		return false, err
 	}
 	for _, c := range creds {
@@ -487,7 +492,7 @@ func (o *op) savePassword(hash string) (replaced bool, err error) {
 		}
 		replaced = true
 	}
-	return replaced, o.addPassword(hash)
+	return replaced, nil
 }
 
 // The kinds of a password change, in the audit event identity.password_changed.
@@ -546,8 +551,15 @@ func (o *op) passwordChanged(kind string) error {
 	})
 }
 
-// addPassword adds a password credential to the identity of the flow.
+// addPassword adds a password credential to the identity of the flow. A refusal
+// of mayWriteCredential returns an error, and the submit writes nothing.
 func (o *op) addPassword(hash string) error {
+	if ok, err := o.mayWriteCredential(o.d.IdentityID); err != nil || !ok {
+		if err != nil {
+			return err
+		}
+		return httpx.E(httpx.ErrFlowNotActive, "")
+	}
 	data, err := json.Marshal(store.PasswordData{Hash: hash})
 	if err != nil {
 		return err

@@ -290,6 +290,7 @@ func (o *op) migrate(pw string, res hooks.MigrateResult) (migrateOutcome, string
 	if err != nil {
 		return migrateUnusable, "", err
 	}
+	o.created = ident.ID
 	o.d.IdentityID, o.d.Registered = ident.ID, true
 	if err := o.addPassword(hash); err != nil {
 		return migrateUnusable, "", err

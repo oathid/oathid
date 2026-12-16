@@ -1654,14 +1654,20 @@ func (o *op) dropUpstream(name string) error {
 // of the schema, the credential of the type connection and the session. If OathID
 // cannot make the identity, the step gets the message of the refusal, and the flow
 // keeps the pending registration.
-func (o *op) createUpstream(c *store.Connection, schemaID string, raw json.RawMessage, acc *upstreamAccount) error {
+func (o *op) createUpstream(c *store.Connection, schemaID string, raw json.RawMessage, acc *upstreamAccount) (err error) {
+	// After an error, the caller rolls back the identity: the marker goes too.
+	defer func() {
+		if err != nil {
+			o.created = ""
+		}
+	}()
 	verified, sources := acc.params()
 	hctx := o.hookContext()
 	// A proved address takes an unverified identifier of the same value from a
 	// different identity. The savepoint keeps that identifier if the identity
 	// cannot be made.
 	var ident *store.Identity
-	err := o.q.Savepoint(o.ctx, func(q *store.Q) error {
+	err = o.q.Savepoint(o.ctx, func(q *store.Q) error {
 		for _, ref := range verified {
 			if _, err := identity.RemoveUnproved(o.ctx, q, o.t.ID, ref.Type, ref.Value, o.f.ID, false); err != nil {
 				return err
@@ -1690,6 +1696,15 @@ func (o *op) createUpstream(c *store.Connection, schemaID string, raw json.RawMe
 			return o.upstreamFailed(c, "the identity does not agree with the identity schema")
 		}
 		return err
+	}
+	o.created = ident.ID
+	// After a refusal, the error rolls back the transaction or the savepoint of
+	// the caller, with the identity.
+	if ok, err := o.mayWriteCredential(ident.ID); err != nil || !ok {
+		if err != nil {
+			return err
+		}
+		return errCredentialRefused
 	}
 	data, err := json.Marshal(store.ConnectionData{ConnectionID: c.ID})
 	if err != nil {

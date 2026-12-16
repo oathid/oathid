@@ -23,6 +23,9 @@ type factor struct {
 	UserVerified bool `json:"user_verified,omitempty"`
 	// At is the time of the factor.
 	At time.Time `json:"at"`
+	// IdentityID is the identity of the flow at the time of the factor. A factor of
+	// an earlier release has no identity.
+	IdentityID string `json:"identity_id,omitempty"`
 }
 
 // authState is the authentication state of a flow: the factors that the person
@@ -148,9 +151,22 @@ func webAuthnAMR(userVerified bool) []string {
 // authenticated tells if the person completed at least one factor.
 func (a *authState) authenticated() bool { return len(a.Factors) > 0 }
 
+// authenticatedAs tells if the person completed a factor of the identity identityID.
+func (a *authState) authenticatedAs(identityID string) bool {
+	if identityID == "" {
+		return false
+	}
+	for _, f := range a.Factors {
+		if f.IdentityID == identityID {
+			return true
+		}
+	}
+	return false
+}
+
 // addFactor records a completed factor of the flow.
 func (o *op) addFactor(method string, amr []string, userVerified bool) {
-	o.d.Auth.add(factor{Method: method, AMR: amr, UserVerified: userVerified, At: o.now})
+	o.d.Auth.add(factor{Method: method, AMR: amr, UserVerified: userVerified, At: o.now, IdentityID: o.d.IdentityID})
 	o.d.Methods = o.d.Auth.methods()
 	o.dirty = true
 }

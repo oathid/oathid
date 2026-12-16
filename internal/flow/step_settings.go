@@ -321,6 +321,12 @@ func (o *op) addSettingsWebAuthn(raw json.RawMessage, typ string) error {
 	if _, err := o.q.GetIdentityForUpdate(o.ctx, o.t.ID, o.d.IdentityID); err != nil {
 		return err
 	}
+	if ok, err := o.mayWriteCredential(o.d.IdentityID); err != nil || !ok {
+		if err != nil {
+			return err
+		}
+		return fail(errCredentialRefused)
+	}
 	if _, err := o.q.GetCredentialByWebAuthnID(o.ctx, o.t.ID, wc.ID); err == nil {
 		return fail(errors.New("the passkey is already registered"))
 	} else if !errors.Is(err, store.ErrNotFound) {
@@ -374,6 +380,12 @@ func (o *op) removeCredential(credentialID string) error {
 	// removal in a second flow.
 	if _, err := o.q.GetIdentityForUpdate(o.ctx, o.t.ID, o.d.IdentityID); err != nil {
 		return err
+	}
+	if ok, err := o.mayWriteCredential(o.d.IdentityID); err != nil || !ok {
+		if err != nil {
+			return err
+		}
+		return invalidValue("remove_credential")
 	}
 	creds, err := o.q.ListCredentials(o.ctx, o.t.ID, o.d.IdentityID)
 	if err != nil {

@@ -103,6 +103,14 @@ func handleTOTPEnroll(o *op, values map[string]json.RawMessage) error {
 	if _, err := o.q.GetIdentityForUpdate(o.ctx, o.t.ID, o.d.IdentityID); err != nil {
 		return err
 	}
+	if ok, err := o.mayWriteCredential(o.d.IdentityID); err != nil || !ok {
+		if err != nil {
+			return err
+		}
+		o.status = http.StatusBadRequest
+		o.fb.node("totp_code", msgCodeInvalid)
+		return nil
+	}
 	methods, err := o.loadMethods()
 	if err != nil {
 		return err
