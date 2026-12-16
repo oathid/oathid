@@ -3,12 +3,14 @@ package flow
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"time"
 
 	"github.com/oathid/oathid/internal/audit"
 	"github.com/oathid/oathid/internal/device"
 	"github.com/oathid/oathid/internal/events"
+	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/session"
 )
 
@@ -153,31 +155,71 @@ func (a *authState) authenticated() bool { return len(a.Factors) > 0 }
 
 // authenticatedAs tells if the person completed a factor of the identity identityID.
 func (a *authState) authenticatedAs(identityID string) bool {
+	of := a.of(identityID)
+	return of.authenticated()
+}
+
+// of returns the authentication state with only the factors of the identity
+// identityID. A factor of a different identity does not count. A factor of an
+// earlier release has no identity, thus it also does not count. Each decision about
+// a session and each value of a session use only the factors of its identity.
+func (a *authState) of(identityID string) authState {
+	out := *a
+	out.Factors = nil
 	if identityID == "" {
-		return false
+		return out
 	}
 	for _, f := range a.Factors {
 		if f.IdentityID == identityID {
-			return true
+			out.Factors = append(out.Factors, f)
 		}
 	}
-	return false
+	return out
 }
+
+// errNoFactorOfIdentity is the cause of a refused session (sessionRefused).
+var errNoFactorOfIdentity = errors.New("flow: no factor of the identity of the session")
+
+// sessionRefused logs a refused session at info level and returns the error
+// flow_not_active. The flow has no factor of the identity of the session. The log
+// has no identity data and no credential data. The error rolls back the
+// transaction of the submit, thus no session is made or changed.
+func (o *op) sessionRefused(operation string) error {
+	step := ""
+	if o.f.Step != nil {
+		step = *o.f.Step
+	}
+	slog.InfoContext(o.ctx, "session refused", "tenant", o.t.ID, "flow", o.f.ID, "flow_type", o.f.Type, "step", step,
+		"operation", operation, "err", errNoFactorOfIdentity)
+	return httpx.E(httpx.ErrFlowNotActive, "")
+}
+
+// own returns the authentication state with only the factors of the identity of the
+// flow (authState.of).
+func (o *op) own() authState { return o.d.Auth.of(o.d.IdentityID) }
 
 // addFactor records a completed factor of the flow.
 func (o *op) addFactor(method string, amr []string, userVerified bool) {
 	o.d.Auth.add(factor{Method: method, AMR: amr, UserVerified: userVerified, At: o.now, IdentityID: o.d.IdentityID})
-	o.d.Methods = o.d.Auth.methods()
+	own := o.own()
+	o.d.Methods = own.methods()
 	o.dirty = true
 }
 
-// authenticate makes the session of the flow from its authentication state.
+// authenticate makes the session of the identity identityID from the factors of
+// that identity (authState.of). The identity must be the identity of the flow: the
+// rule of the flow (op.satisfied) uses the same factors. Without a factor of the
+// identity, it makes no session (sessionRefused).
 func (o *op) authenticate(identityID string) error {
-	if !o.d.Auth.authenticated() {
-		return errors.New("flow: no authentication factor")
+	if identityID != o.d.IdentityID {
+		return o.sessionRefused("create")
+	}
+	auth := o.d.Auth.of(identityID)
+	if !auth.authenticated() {
+		return o.sessionRefused("create")
 	}
 	s, token, err := o.e.d.Sessions.Create(o.ctx, o.q, o.t, session.CreateParams{
-		IdentityID: identityID, AMR: o.d.Auth.amr(), ACR: o.d.Auth.acr(), Methods: o.d.Auth.methods(),
+		IdentityID: identityID, AMR: auth.amr(), ACR: auth.acr(), Methods: auth.methods(),
 		ClientID: o.f.ClientID, IP: o.ip, UserAgent: o.r.UserAgent(),
 	})
 	if err != nil {
@@ -217,6 +259,11 @@ func defaultResult(o *op) (any, error) {
 			if s, err = o.q.GetSession(o.ctx, o.t.ID, d.SessionID); err != nil {
 				return nil, err
 			}
+		}
+		// The code gives the session to the app. The session must belong to the
+		// identity of the flow, and the flow must have a factor of that identity.
+		if s.IdentityID != d.IdentityID || !d.Auth.authenticatedAs(s.IdentityID) {
+			return nil, o.sessionRefused("native code")
 		}
 		c, err := o.q.GetClient(o.ctx, o.t.ID, f.ClientID)
 		if err != nil {

@@ -566,17 +566,17 @@ func TestRecoveryFlowStepMetric(t *testing.T) {
 // TestRecoveryFlowSatisfied makes sure that a recovery code alone does not satisfy a
 // higher target ACR value.
 func TestRecoveryFlowSatisfied(t *testing.T) {
-	o := &op{d: &flowData{}}
+	a := &authState{}
 	m := &identityMethods{}
-	if recoverySatisfied(o, m) {
+	if recoverySatisfied(a, m) {
 		t.Fatal("no factor satisfies the rule")
 	}
-	o.d.Auth.add(factor{Method: methodRecoveryCode, AMR: []string{"otp"}})
-	if !recoverySatisfied(o, m) {
+	a.add(factor{Method: methodRecoveryCode, AMR: []string{"otp"}})
+	if !recoverySatisfied(a, m) {
 		t.Fatal("a recovery code does not satisfy the rule")
 	}
-	o.d.Auth.TargetACR = session.AAL2
-	if recoverySatisfied(o, m) {
+	a.TargetACR = session.AAL2
+	if recoverySatisfied(a, m) {
 		t.Fatal("a recovery code satisfies the target AAL2")
 	}
 }

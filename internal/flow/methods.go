@@ -113,14 +113,14 @@ func (o *op) stepUpConnections(identityID string) ([]string, error) {
 // signInSatisfied is the rule of a sign-in: if the identity has a second factor,
 // or if the flow has a target ACR value of AAL2, the factors must give AAL2. Else
 // one factor is sufficient.
-func signInSatisfied(o *op, m *identityMethods) bool {
-	if !o.d.Auth.authenticated() {
+func signInSatisfied(a *authState, m *identityMethods) bool {
+	if !a.authenticated() {
 		return false
 	}
 	if m.mfa() {
-		return o.d.Auth.meets(session.AAL2)
+		return a.meets(session.AAL2)
 	}
-	return o.d.Auth.meets(o.d.Auth.TargetACR)
+	return a.meets(a.TargetACR)
 }
 
 // signInAuthenticated makes the session and completes the flow. The identity must be
@@ -162,7 +162,7 @@ func (o *op) factorDone() error {
 	if err := o.resolveTarget(m); err != nil {
 		return err
 	}
-	if k.rule()(o, m) {
+	if o.satisfied(m) {
 		// The factors of the identity are sufficient: a held code proves its
 		// identifier (proof.go, rule 2).
 		if err := o.proveHeld(); err != nil {
@@ -194,7 +194,7 @@ func (o *op) enterChoice(stepName string, m *identityMethods) error {
 	reach := slices.Clone(offer)
 	// After a held code, the step first offers only the first factors of the
 	// identity, as a sign-in without the code (proof.go, rule 2).
-	if o.d.HeldProof != nil && !o.d.Auth.authenticated() {
+	if o.d.HeldProof != nil && !o.d.Auth.authenticatedAs(o.d.IdentityID) {
 		offer, webauthnCreds = firstFactors(offer, webauthnCreds)
 	}
 	if len(webauthnCreds) > 0 {
@@ -239,6 +239,8 @@ func firstFactors(offer []string, creds []*store.Credential) ([]string, []*store
 // flow, and the WebAuthn credentials of the passkey method. It changes nothing.
 func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error) {
 	var offer []string
+	// Only the factors of the identity count (authState.of).
+	own := o.own()
 	// The flow definition limits the passkeys and the email codes. The settings
 	// flow uses the email code only if the sign_in flow has it. The method
 	// magic_link also sends email codes. m.email tells that the identity has a
@@ -255,7 +257,7 @@ func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error)
 	// A security key is a second factor: the choice offers it as TOTP. A passkey
 	// needs the passkey method of the flow definition.
 	var webauthnCreds []*store.Credential
-	if !o.d.Auth.did(methodPasskey) && !o.d.Auth.did(methodSecurityKey) {
+	if !own.did(methodPasskey) && !own.did(methodSecurityKey) {
 		for _, c := range m.webauthn {
 			if c.Type == store.CredentialSecurityKey || o.d.has(methodPasskey) {
 				webauthnCreds = append(webauthnCreds, c)
@@ -265,7 +267,7 @@ func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error)
 	if len(webauthnCreds) > 0 {
 		offer = append(offer, methodPasskey)
 	}
-	if len(m.totp) > 0 && !o.d.Auth.did(methodTOTP) {
+	if len(m.totp) > 0 && !own.did(methodTOTP) {
 		offer = append(offer, methodTOTP)
 	}
 	// After a password, an SMS code or an upstream sign-in, an identity with a second
@@ -273,8 +275,8 @@ func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error)
 	// sufficient. Else a person with the password (or the phone) and the email
 	// account does not need the second factor. The account at a provider often is
 	// the email account.
-	firstOnly := o.d.Auth.did(methodPassword) || o.d.Auth.did(methodSMSCode) || o.d.Auth.did(methodConnection)
-	if m.email && emailOK && !o.d.Auth.didEmail() && !(m.mfa() && firstOnly) {
+	firstOnly := own.did(methodPassword) || own.did(methodSMSCode) || own.did(methodConnection)
+	if m.email && emailOK && !own.didEmail() && !(m.mfa() && firstOnly) {
 		offer = append(offer, methodEmailCode)
 	}
 	pwOK, err := o.passwordStepUp(m)
@@ -284,7 +286,7 @@ func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error)
 	// After a held code, the step second_factor also offers the password. The code
 	// is not a factor. Thus the person can sign in with the password of the identity
 	// (proof.go, rule 2).
-	if o.d.HeldProof != nil && m.password && !o.d.Auth.did(methodPassword) && o.d.has(methodPassword) {
+	if o.d.HeldProof != nil && m.password && !own.did(methodPassword) && o.d.has(methodPassword) {
 		pwOK = true
 	}
 	if pwOK {
@@ -293,7 +295,7 @@ func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error)
 	if o.connectionStepUp(m) {
 		offer = append(offer, methodConnection)
 	}
-	if m.recoveryLeft > 0 && !o.d.Auth.did(methodRecoveryCode) {
+	if m.recoveryLeft > 0 && !own.did(methodRecoveryCode) {
 		offer = append(offer, methodRecoveryCode)
 	}
 	return offer, webauthnCreds, nil
@@ -306,7 +308,8 @@ func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error)
 // maximum age, but a password does not help to get AAL2. The second_factor step
 // never offers the password: it is a first factor.
 func (o *op) passwordStepUp(m *identityMethods) (bool, error) {
-	if !m.password || o.d.Auth.did(methodPassword) || flowKinds[o.f.Type].choiceStep != stepStepUp ||
+	own := o.own()
+	if !m.password || own.did(methodPassword) || flowKinds[o.f.Type].choiceStep != stepStepUp ||
 		!session.MeetsACR(session.AAL1, o.d.Auth.TargetACR) {
 		return false, nil
 	}
@@ -323,7 +326,8 @@ func (o *op) passwordStepUp(m *identityMethods) (bool, error) {
 // applies only to a recent sign-in: not to a target ACR value above AAL1. The flow
 // must be able to have redirect nodes (redirectsAllowed).
 func (o *op) connectionStepUp(m *identityMethods) bool {
-	return len(m.connections) > 0 && !o.d.Auth.did(methodConnection) && flowKinds[o.f.Type].choiceStep == stepStepUp &&
+	own := o.own()
+	return len(m.connections) > 0 && !own.did(methodConnection) && flowKinds[o.f.Type].choiceStep == stepStepUp &&
 		session.MeetsACR(session.AAL1, o.d.Auth.TargetACR) && redirectsAllowed(o.f, o.d)
 }
 

@@ -845,10 +845,14 @@ func failFlow(ctx context.Context, q *store.Q, t *store.Tenant, f *store.Flow, d
 	return events.Emit(ctx, q, t.ID, events.FlowFailed, d.IdentityID, flowEventData(f, d, failure))
 }
 
-// flowEventData returns the data of an oathid.flow.* event.
+// flowEventData returns the data of an oathid.flow.* event. The methods are the
+// methods of the factors of the identity of the flow (authState.of). A flow without
+// factors, for example a settings flow after a step-up, gives the methods of its last
+// factors (d.Methods).
 func flowEventData(f *store.Flow, d *flowData, failure string) map[string]any {
-	methods := d.Auth.methods()
-	if len(methods) == 0 && len(d.Methods) > 0 {
+	own := d.Auth.of(d.IdentityID)
+	methods := own.methods()
+	if len(d.Auth.Factors) == 0 && len(d.Methods) > 0 {
 		methods = d.Methods
 	}
 	m := map[string]any{
