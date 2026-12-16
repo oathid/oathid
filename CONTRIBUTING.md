@@ -136,6 +136,30 @@ A breaking change has `!` after the type, or a `BREAKING CHANGE:` footer. In one
 version of the API, breaking changes are not permitted. The CI workflow compares the
 OpenAPI documents with the previous release (oasdiff).
 
+## Database migrations
+
+The files in `migrations/` make the database schema. The server applies them at each
+start, and `oathid migrate up` applies them too. The table `schema_migrations` records
+the version and the SHA-256 checksum of each applied file.
+
+Before release 1.0, OathID keeps no compatibility with the schema of an earlier
+release. These rules apply:
+
+- Add a migration file only for a new feature.
+- A fix changes the migration file that made the table or the column. Do not add a
+  new file for a fix.
+- A database that has the earlier file cannot use the changed file. At the next start,
+  the server compares the checksums and refuses to start. The error names each file.
+  The operator must make a new database.
+- Thus a change of an applied migration file is a breaking change. Mark its commit
+  with `!`, for example `fix(store)!: ...`. Add a changelog fragment that tells the
+  operators to make a new database.
+
+The server also refuses a database with an applied migration that has no file, and a
+database of a release before the checksums. The
+[migration guide](docs/how-to/database-migrations.md) gives the steps for the
+operators.
+
 ## Documentation and prose
 
 Write all prose in ASD-STE100 Simplified Technical English (STE). This includes the

@@ -4,6 +4,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -29,6 +31,9 @@ var (
 	ErrDuplicate = errors.New("store: duplicate")
 	// ErrVersion tells that the version of the row is not the expected version.
 	ErrVersion = errors.New("store: version mismatch")
+	// ErrMigrationsChanged tells that the applied migrations of the database do not
+	// agree with the migration files (verifyApplied).
+	ErrMigrationsChanged = errors.New("the database does not agree with the migration files of this release")
 )
 
 // DBTX is a pool or a transaction.
@@ -81,7 +86,9 @@ func (s *Store) Tx(ctx context.Context, fn func(q *Q) error) error {
 // Pool returns the pool, for LISTEN and for tests.
 func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 
-// Migrate applies the migrations that are not applied.
+// Migrate applies the migrations that are not applied. First, it compares each
+// applied migration with its file (verifyApplied). If they do not agree, it applies
+// nothing and returns an error with ErrMigrationsChanged.
 func (s *Store) Migrate(ctx context.Context) ([]string, error) {
 	return s.MigrateTo(ctx, "")
 }
@@ -100,6 +107,11 @@ func (s *Store) migrateFS(ctx context.Context, fsys fs.FS, last string) ([]strin
 		return nil, err
 	}
 	sort.Strings(names)
+	// The checksums of all files: an applied migration after last also has a file.
+	sums, err := checksums(fsys, names)
+	if err != nil {
+		return nil, err
+	}
 	if last != "" {
 		n := 0
 		for n < len(names) && migrationNumber(names[n]) <= last {
@@ -120,8 +132,26 @@ func (s *Store) migrateFS(ctx context.Context, fsys fs.FS, last string) ([]strin
 		return nil, err
 	}
 	defer conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, migrationLockKey) //nolint:errcheck
+	// The runner makes the table schema_migrations, not a migration file. The table
+	// of a release before the checksums has no column checksum: then each of its rows
+	// has no checksum, and verifyApplied refuses the database.
 	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
-		version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
+		version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now(), checksum text)`); err != nil {
+		return nil, err
+	}
+	// Also with IF NOT EXISTS, only the owner of the table can do ALTER TABLE, and it
+	// locks the table. Thus the runner adds the column only if it does not exist.
+	var hasChecksum bool
+	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_attribute
+		WHERE attrelid = 'schema_migrations'::regclass AND attname = 'checksum' AND NOT attisdropped)`).Scan(&hasChecksum); err != nil {
+		return nil, err
+	}
+	if !hasChecksum {
+		if _, err := conn.Exec(ctx, `ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum text`); err != nil {
+			return nil, err
+		}
+	}
+	if err := verifyApplied(ctx, conn, sums); err != nil {
 		return nil, err
 	}
 	var applied []string
@@ -139,7 +169,7 @@ func (s *Store) migrateFS(ctx context.Context, fsys fs.FS, last string) ([]strin
 			return applied, err
 		}
 		if noTransaction(sql) {
-			if err := applyWithoutTx(ctx, conn, name, string(sql)); err != nil {
+			if err := applyWithoutTx(ctx, conn, name, string(sql), sums[version]); err != nil {
 				return applied, err
 			}
 			applied = append(applied, version)
@@ -149,7 +179,7 @@ func (s *Store) migrateFS(ctx context.Context, fsys fs.FS, last string) ([]strin
 			if _, err := tx.Exec(ctx, string(sql)); err != nil {
 				return fmt.Errorf("migration %s: %w", name, err)
 			}
-			_, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1)`, version)
+			_, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)`, version, sums[version])
 			return err
 		})
 		if err != nil {
@@ -158,6 +188,93 @@ func (s *Store) migrateFS(ctx context.Context, fsys fs.FS, last string) ([]strin
 		applied = append(applied, version)
 	}
 	return applied, nil
+}
+
+// checksums returns the SHA-256 checksum (hexadecimal) of the bytes of each
+// migration file of fsys, by version (the file name without ".sql").
+func checksums(fsys fs.FS, names []string) (map[string]string, error) {
+	out := make(map[string]string, len(names))
+	for _, name := range names {
+		b, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(b)
+		out[strings.TrimSuffix(name, ".sql")] = hex.EncodeToString(sum[:])
+	}
+	return out, nil
+}
+
+// recreateDatabase is the action of the operator after ErrMigrationsChanged.
+const recreateDatabase = "Before release 1.0, a fix can change a migration file, and no upgrade path " +
+	"applies such a change to a database. Make a new database, and then start OathID again"
+
+// newerRelease is the action of the operator for an applied migration without a file.
+const newerRelease = "If a newer release of OathID applied the file, run that release or a newer one, " +
+	"and do not remove the database"
+
+// verifyApplied compares each applied migration in schema_migrations with the
+// migration files. The checksum of each row must be the checksum of its file
+// (sums). It refuses the database with ErrMigrationsChanged in these cases:
+//
+//   - The file of an applied migration changed.
+//   - An applied migration has no file, for example a file that a subsequent
+//     release removed.
+//   - An applied migration has no checksum: a release before the checksums applied
+//     it. The runner cannot know if the file changed after that release, thus it
+//     does not trust the file.
+//
+// The error names each file and its cause, and tells the operator to make a new
+// database. For an applied migration without a file, it first tells the operator
+// to run the newer release that applied the file. Possibly no such release exists.
+func verifyApplied(ctx context.Context, conn *pgxpool.Conn, sums map[string]string) error {
+	rows, err := conn.Query(ctx, `SELECT version, checksum FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		return err
+	}
+	var changed, noFile, noChecksum []string
+	for rows.Next() {
+		var version string
+		var sum *string
+		if err := rows.Scan(&version, &sum); err != nil {
+			rows.Close()
+			return err
+		}
+		want, ok := sums[version]
+		switch {
+		case !ok:
+			noFile = append(noFile, version+".sql")
+		case sum == nil:
+			noChecksum = append(noChecksum, version+".sql")
+		case *sum != want:
+			changed = append(changed, version+".sql")
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var causes []string
+	for _, c := range []struct {
+		cause string
+		files []string
+	}{
+		{"the file changed", changed},
+		{"no file", noFile},
+		{"no checksum (applied by an earlier release)", noChecksum},
+	} {
+		if len(c.files) > 0 {
+			causes = append(causes, c.cause+": "+strings.Join(c.files, ", "))
+		}
+	}
+	if len(causes) == 0 {
+		return nil
+	}
+	action := recreateDatabase
+	if len(noFile) > 0 {
+		action = newerRelease + ". " + action
+	}
+	return fmt.Errorf("%w: %s. %s", ErrMigrationsChanged, strings.Join(causes, "; "), action)
 }
 
 // migrationNumber returns the number of a migration file: "0002" for
