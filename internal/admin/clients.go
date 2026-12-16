@@ -416,6 +416,12 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 	var c *store.Client
 	var secret string
 	err = a.d.Store.Tx(ctx, func(q *store.Q) error {
+		// The exclusive lock of the tokens of the client, before the writes. An issue
+		// of tokens that started before the change ends first. Thus the revocation
+		// below sees its refresh token. An issue after the change sees the change.
+		if err := q.LockClientTokens(ctx, tid, chi.URLParam(r, "client_id")); err != nil {
+			return err
+		}
 		cur, err := q.GetClient(ctx, tid, chi.URLParam(r, "client_id"))
 		if err != nil {
 			return err
@@ -601,6 +607,10 @@ func (a *API) deleteClient(w http.ResponseWriter, r *http.Request) {
 	tid := tenantFrom(ctx).ID
 	cid := chi.URLParam(r, "client_id")
 	err := a.d.Store.Tx(ctx, func(q *store.Q) error {
+		// The lock of updateClient.
+		if err := q.LockClientTokens(ctx, tid, cid); err != nil {
+			return err
+		}
 		if err := q.DeleteClient(ctx, tid, cid); err != nil {
 			return err
 		}
@@ -624,6 +634,12 @@ func (a *API) rotateClientSecret(w http.ResponseWriter, r *http.Request) {
 	var c *store.Client
 	var secret string
 	err := a.d.Store.Tx(ctx, func(q *store.Q) error {
+		// The lock of updateClient. A token request with the replaced secret that
+		// started before the rotation ends first. A request after it gets
+		// invalid_client.
+		if err := q.LockClientTokens(ctx, tid, chi.URLParam(r, "client_id")); err != nil {
+			return err
+		}
 		cur, err := q.GetClient(ctx, tid, chi.URLParam(r, "client_id"))
 		if err != nil {
 			return err

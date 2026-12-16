@@ -181,12 +181,12 @@ func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 		}
 		now := p.now().UTC()
 		if reusedRefreshToken(rt, sess) {
-			// One response for each reuse: a session that a reuse revoked gets no
-			// second revocation and no second risk decision.
-			if sess != nil && sess.RevokeCause != nil && *sess.RevokeCause == session.CauseRefreshReuse {
-				return nil
-			}
 			return p.refreshReuse(ctx, q, t, rt, sess, httpx.ClientIP(r), now)
+		}
+		// A revoked refresh token that was not used revokes nothing more: the session
+		// can have a newer grant of the client.
+		if rt.RevokedAt != nil {
+			return nil
 		}
 		if rt.SessionID != nil {
 			return q.RevokeSessionClientRefreshTokens(ctx, t.ID, *rt.SessionID, c.ID, now)

@@ -188,15 +188,67 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 	if ar.SessionID != nil {
 		sid = *ar.SessionID
 	}
-	// The checks, the signature and the issue of the refresh token run with the
-	// locks of lockGrant. Thus a revocation of the client or of the session sees the
-	// new refresh token, and a change of the client applies to the checks.
-	var g grant
-	var tk tokens
+	for range issueAttempts {
+		resp, err = p.codeIssue(ctx, t, c, ar, sid)
+		if !errors.Is(err, errGrantChanged) {
+			return resp, err
+		}
+	}
+	return nil, errChangedTooOften()
+}
+
+// codeIssue issues the tokens of an exchanged code. The checks and the signature run
+// first, without locks: thus the before_token hook does not hold a lock. Then a short
+// transaction takes the locks of lockGrant, examines the session, the consent and
+// the client again, and stores the refresh token. A revocation of the client or of
+// the session then sees the new refresh token. If the client changed after the
+// signature, it returns errGrantChanged, and the caller discards the tokens.
+func (p *Provider) codeIssue(ctx context.Context, t *store.Tenant, c *store.Client, ar *store.AuthRequest, sid string) (*oidc.AccessTokenResponse, error) {
+	q := p.d.Store.Q()
+	pc, err := grantClient(ctx, q, t, c, string(oidc.GrantTypeCode))
+	if err != nil {
+		return nil, err
+	}
+	if sid != "" {
+		if _, err := p.d.Sessions.Active(ctx, t, sid); errors.Is(err, session.ErrNoSession) {
+			return nil, invalidGrant("the session is not active")
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	// An administrator can remove the redirect URI after the issue of the code.
+	// A native code without a redirect URI does not use this check.
+	if ar.RedirectURI != "" && !slices.Contains(pc.RedirectURIs, ar.RedirectURI) {
+		return nil, invalidGrant("the redirect URI of the code is not a redirect URI of the client")
+	}
+	ident, err := activeIdentity(ctx, q, t, *ar.Subject)
+	if err != nil {
+		return nil, err
+	}
+	// An administrator can remove scopes from the client after the issue of the
+	// code. The tokens get only the scopes that the client has at this time. A new
+	// authorization request gets the same scopes.
+	scopes := clientScopes(pc, ar.Scopes)
+	if len(scopes) == 0 {
+		return nil, invalidGrant("the client does not have the scopes of the code")
+	}
+	// The person can revoke the consent after the issue of the code.
+	if _, err := consentFor(ctx, q, t, pc, ident.ID, scopes, ar.CreatedAt); err != nil {
+		return nil, err
+	}
+	g := grant{
+		GrantType: string(oidc.GrantTypeCode), Client: pc, Identity: ident, SessionID: sid, AuthTime: *ar.AuthTime,
+		AMR: ar.AMR, ACR: ar.ACR, Scopes: scopes, Nonce: ar.Nonce,
+	}
+	tk, err := p.sign(ctx, t, g)
+	if err != nil {
+		return nil, err
+	}
+	runTestHook("code.signed")
 	refresh := ""
 	err = p.d.Store.Tx(ctx, func(q *store.Q) error {
 		runTestHook("code.before_lock")
-		lc, s, err := lockGrant(ctx, q, t, c, sid)
+		s, err := lockGrant(ctx, q, t, c, pc, string(oidc.GrantTypeCode), sid)
 		if err != nil {
 			return err
 		}
@@ -204,31 +256,7 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 		if sid != "" && (s == nil || !s.Active(p.now())) {
 			return invalidGrant("the session is not active")
 		}
-		// An administrator can remove the redirect URI after the issue of the code.
-		// A native code without a redirect URI does not use this check.
-		if ar.RedirectURI != "" && !slices.Contains(lc.RedirectURIs, ar.RedirectURI) {
-			return invalidGrant("the redirect URI of the code is not a redirect URI of the client")
-		}
-		ident, err := activeIdentity(ctx, q, t, *ar.Subject)
-		if err != nil {
-			return err
-		}
-		// An administrator can remove scopes from the client after the issue of the
-		// code. The tokens get only the scopes that the client has at this time. A
-		// new authorization request gets the same scopes.
-		scopes := clientScopes(lc, ar.Scopes)
-		if len(scopes) == 0 {
-			return invalidGrant("the client does not have the scopes of the code")
-		}
-		// The person can revoke the consent after the issue of the code.
-		if _, err := consentFor(ctx, q, t, lc, ident.ID, scopes, ar.CreatedAt); err != nil {
-			return err
-		}
-		g = grant{
-			GrantType: string(oidc.GrantTypeCode), Client: lc, Identity: ident, SessionID: sid, AuthTime: *ar.AuthTime,
-			AMR: ar.AMR, ACR: ar.ACR, Scopes: scopes, Nonce: ar.Nonce,
-		}
-		if tk, err = p.sign(ctx, t, g); err != nil {
+		if _, err := consentFor(ctx, q, t, pc, ident.ID, scopes, ar.CreatedAt); err != nil {
 			return err
 		}
 		// clientScopes keeps offline_access only with the grant refresh_token.
@@ -240,7 +268,7 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 	if err != nil {
 		return nil, err
 	}
-	return tokenResponse(tk, refresh, g.Scopes), nil
+	return tokenResponse(tk, refresh, scopes), nil
 }
 
 // codeCheck does the checks of a code that do not use the time. It examines the
@@ -307,33 +335,72 @@ func (p *Provider) refreshGrant(ctx context.Context, r *http.Request, t *store.T
 		return nil, oidc.ErrInvalidRequest().WithDescription("refresh_token is missing")
 	}
 	ip := httpx.ClientIP(r)
+	for range issueAttempts {
+		resp, err := p.refreshOnce(ctx, t, c, req, ip)
+		if !errors.Is(err, errGrantChanged) {
+			return resp, err
+		}
+	}
+	return nil, errChangedTooOften()
+}
+
+// refreshPrep is the result of the first part of a refresh: the client, the scopes
+// and the signed tokens.
+type refreshPrep struct {
+	client  *store.Client
+	granted []string
+	scopes  []string
+	g       grant
+	tk      tokens
+}
+
+// refreshOnce does one try of a refresh. The checks and the signature run first,
+// without locks (prepareRefresh): thus the before_token hook does not hold a lock.
+// Then a short transaction takes the locks of lockGrant and the lock of the refresh
+// token. It examines the token and the session again, and stores the rotation. If
+// the client changed after the signature, it returns errGrantChanged, and the caller
+// discards the tokens.
+func (p *Provider) refreshOnce(ctx context.Context, t *store.Tenant, c *store.Client, req oidc.RefreshTokenRequest, ip string) (*oidc.AccessTokenResponse, error) {
+	// The read without a lock gives the session of the refresh token. The session of
+	// a refresh token does not change.
+	rt, err := p.d.Store.Q().GetRefreshTokenByHashNoLock(ctx, t.ID, id.Hash(req.RefreshToken))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, invalidGrant("the refresh token is not valid")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if rt.ClientID != c.ID {
+		return nil, invalidGrant("the refresh token is not valid")
+	}
+	runTestHook("refresh.read")
+	// A used or revoked refresh token gets no signature. The locked part gives the
+	// response, for example the response to a reuse.
+	var prep *refreshPrep
+	if rt.UsedAt == nil && rt.RevokedAt == nil {
+		if prep, err = p.prepareRefresh(ctx, t, c, rt, req); err != nil {
+			return nil, err
+		}
+	}
+	runTestHook("refresh.signed")
+	sid := ""
+	if rt.SessionID != nil {
+		sid = *rt.SessionID
+	}
 	var resp *oidc.AccessTokenResponse
 	var reused bool
-	err := p.d.Store.Tx(ctx, func(q *store.Q) error {
-		// The lock order of lockGrant: the read without a lock gives the session of
-		// the refresh token. The session of a refresh token does not change.
-		rt, err := q.GetRefreshTokenByHashNoLock(ctx, t.ID, id.Hash(req.RefreshToken))
-		if errors.Is(err, store.ErrNotFound) {
-			return invalidGrant("the refresh token is not valid")
+	err = p.d.Store.Tx(ctx, func(q *store.Q) error {
+		var prepared *store.Client
+		if prep != nil {
+			prepared = prep.client
 		}
-		if err != nil {
-			return err
-		}
-		if rt.ClientID != c.ID {
-			return invalidGrant("the refresh token is not valid")
-		}
-		runTestHook("refresh.read")
-		sid := ""
-		if rt.SessionID != nil {
-			sid = *rt.SessionID
-		}
-		// lc is the client with the lock: its scopes and its first-party flag apply.
-		lc, sess, err := lockGrant(ctx, q, t, c, sid)
+		runTestHook("refresh.before_lock")
+		sess, err := lockGrant(ctx, q, t, c, prepared, string(oidc.GrantTypeRefreshToken), sid)
 		if err != nil {
 			return err
 		}
 		runTestHook("refresh.session_locked")
-		rt, err = q.GetRefreshTokenByHash(ctx, t.ID, id.Hash(req.RefreshToken))
+		rt, err := q.GetRefreshTokenByHash(ctx, t.ID, id.Hash(req.RefreshToken))
 		if errors.Is(err, store.ErrNotFound) {
 			return invalidGrant("the refresh token is not valid")
 		}
@@ -346,7 +413,10 @@ func (p *Provider) refreshGrant(ctx context.Context, r *http.Request, t *store.T
 			reused = true
 			return p.refreshReuse(ctx, q, t, rt, sess, ip, now)
 		}
-		if rt.RevokedAt != nil || !now.Before(rt.ExpiresAt) || sess == nil || !sess.Active(now) {
+		// A revocation of the consent takes the exclusive lock of the client and revokes
+		// the refresh tokens. Thus this check also refuses the token after a revocation
+		// that occurred after the consent check of prepareRefresh.
+		if prep == nil || rt.RevokedAt != nil || !now.Before(rt.ExpiresAt) || sess == nil || !sess.Active(now) {
 			return invalidGrant("the refresh token is not valid")
 		}
 		ok, err := q.MarkRefreshTokenUsed(ctx, t.ID, rt.ID, now)
@@ -357,62 +427,15 @@ func (p *Provider) refreshGrant(ctx context.Context, r *http.Request, t *store.T
 			reused = true
 			return p.refreshReuse(ctx, q, t, rt, sess, ip, now)
 		}
-		// An administrator can remove scopes from the client after the issue of the
-		// refresh token. The grant keeps only the scopes that the client has at this
-		// time, and the new refresh token stores this smaller grant. Thus a refresh
-		// cannot add a scope that the grant lost, also when the client gets the scope
-		// again. The refresh token is the grant of offline_access. Without this
-		// scope, the refresh token is not valid.
-		granted := clientScopes(lc, rt.Scopes)
-		if !slices.Contains(granted, oidc.ScopeOfflineAccess) {
-			return invalidGrant("the client does not have the scope offline_access")
-		}
-		// A request for fewer scopes gets only the requested scopes that the client
-		// has, as an authorization request (RFC 6749 section 3.3). The refresh token
-		// can be without a scope that the client lost: a change of the client scopes
-		// removes it. Thus a scope that the client does not have is ignored before
-		// the check. A scope of the client outside the refresh token gives
-		// invalid_scope (RFC 6749 section 6).
-		scopes := granted
-		if len(req.Scopes) > 0 {
-			scopes = nil
-			for _, s := range c.KeepScopes(req.Scopes) {
-				if !slices.Contains(granted, s) {
-					return oidc.ErrInvalidScope().WithDescription("the scope is not a scope of the refresh token")
-				}
-				scopes = append(scopes, s)
-			}
-			if len(scopes) == 0 {
-				return oidc.ErrInvalidScope().WithDescription("the client does not have the requested scopes")
-			}
-		}
-		ident, err := activeIdentity(ctx, q, t, rt.IdentityID)
-		if err != nil {
-			return err
-		}
-		// A revocation of the consent revokes the refresh tokens. This check also
-		// refuses a refresh token that a token request issued during the revocation.
-		// It examines the scopes of this issue: after a consent for fewer scopes, a
-		// refresh for the remaining scopes stays possible.
-		if _, err := consentFor(ctx, q, t, lc, rt.IdentityID, scopes, rt.CreatedAt); err != nil {
-			return err
-		}
-		g := grant{
-			GrantType: string(oidc.GrantTypeRefreshToken), Client: lc, Identity: ident, SessionID: sess.ID,
-			AuthTime: rt.AuthTime, AMR: rt.AMR, ACR: rt.ACR, Scopes: scopes,
-		}
-		tk, err := p.sign(ctx, t, g)
-		if err != nil {
-			return err
-		}
 		// The new refresh token keeps the scopes of the grant, also after a request
 		// for fewer scopes (RFC 6749 section 6).
-		g.Scopes = granted
+		g := prep.g
+		g.Scopes = prep.granted
 		next, err := p.newRefreshToken(ctx, q, t, g)
 		if err != nil {
 			return err
 		}
-		resp = tokenResponse(tk, next, scopes)
+		resp = tokenResponse(prep.tk, next, prep.scopes)
 		return nil
 	})
 	if err != nil {
@@ -424,6 +447,74 @@ func (p *Provider) refreshGrant(ctx context.Context, r *http.Request, t *store.T
 	return resp, nil
 }
 
+// prepareRefresh does the checks of a refresh without locks and signs the tokens.
+func (p *Provider) prepareRefresh(ctx context.Context, t *store.Tenant, c *store.Client, rt *store.RefreshToken, req oidc.RefreshTokenRequest) (*refreshPrep, error) {
+	q := p.d.Store.Q()
+	pc, err := grantClient(ctx, q, t, c, string(oidc.GrantTypeRefreshToken))
+	if err != nil {
+		return nil, err
+	}
+	if !p.now().Before(rt.ExpiresAt) || rt.SessionID == nil {
+		return nil, invalidGrant("the refresh token is not valid")
+	}
+	sess, err := q.GetSession(ctx, t.ID, *rt.SessionID)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && !sess.Active(p.now())) {
+		return nil, invalidGrant("the refresh token is not valid")
+	}
+	if err != nil {
+		return nil, err
+	}
+	// An administrator can remove scopes from the client after the issue of the
+	// refresh token. The grant keeps only the scopes that the client has at this
+	// time, and the new refresh token stores this smaller grant. Thus a refresh
+	// cannot add a scope that the grant lost, also when the client gets the scope
+	// again. The refresh token is the grant of offline_access. Without this scope,
+	// the refresh token is not valid.
+	granted := clientScopes(pc, rt.Scopes)
+	if !slices.Contains(granted, oidc.ScopeOfflineAccess) {
+		return nil, invalidGrant("the client does not have the scope offline_access")
+	}
+	// A request for fewer scopes gets only the requested scopes that the client has,
+	// as an authorization request (RFC 6749 section 3.3). The refresh token can be
+	// without a scope that the client lost: a change of the client scopes removes it.
+	// Thus a scope that the client does not have is ignored before the check. A scope
+	// of the client outside the refresh token gives invalid_scope (RFC 6749 section
+	// 6).
+	scopes := granted
+	if len(req.Scopes) > 0 {
+		scopes = nil
+		for _, s := range pc.KeepScopes(req.Scopes) {
+			if !slices.Contains(granted, s) {
+				return nil, oidc.ErrInvalidScope().WithDescription("the scope is not a scope of the refresh token")
+			}
+			scopes = append(scopes, s)
+		}
+		if len(scopes) == 0 {
+			return nil, oidc.ErrInvalidScope().WithDescription("the client does not have the requested scopes")
+		}
+	}
+	ident, err := activeIdentity(ctx, q, t, rt.IdentityID)
+	if err != nil {
+		return nil, err
+	}
+	// A revocation of the consent revokes the refresh tokens. This check also refuses
+	// a refresh token that a token request issued during the revocation. It examines
+	// the scopes of this issue: after a consent for fewer scopes, a refresh for the
+	// remaining scopes stays possible.
+	if _, err := consentFor(ctx, q, t, pc, rt.IdentityID, scopes, rt.CreatedAt); err != nil {
+		return nil, err
+	}
+	g := grant{
+		GrantType: string(oidc.GrantTypeRefreshToken), Client: pc, Identity: ident, SessionID: sess.ID,
+		AuthTime: rt.AuthTime, AMR: rt.AMR, ACR: rt.ACR, Scopes: scopes,
+	}
+	tk, err := p.sign(ctx, t, g)
+	if err != nil {
+		return nil, err
+	}
+	return &refreshPrep{client: pc, granted: granted, scopes: scopes, g: g, tk: tk}, nil
+}
+
 // reusedRefreshToken tells if a refresh token comes back after its rotation: it is
 // used, or the session is revoked because of a reuse.
 func reusedRefreshToken(rt *store.RefreshToken, sess *store.Session) bool {
@@ -432,41 +523,79 @@ func reusedRefreshToken(rt *store.RefreshToken, sess *store.Session) bool {
 	return rt.UsedAt != nil || revokedForReuse
 }
 
-// lockGrant locks the rows of a grant before an issue of a refresh token: the
-// client row (FOR SHARE) and then the session row (FOR NO KEY UPDATE). The
-// refresh token row comes after them. Each revocation of refresh tokens writes the
-// client row or the session row before it changes the refresh tokens. Thus an issue
-// and a revocation occur one after the other. The revocation sees each refresh
-// token of the issue.
+// issueAttempts is the maximum number of tries of an issue of tokens. A try starts
+// again if the client changed between the signature and the locks.
+const issueAttempts = 3
+
+// errGrantChanged tells that the client changed between the signature of the tokens
+// and the locks of lockGrant. The caller discards the tokens and tries again.
+var errGrantChanged = errors.New("oidc: the client changed during the issue")
+
+func errChangedTooOften() error {
+	return oidc.ErrServerError().WithDescription("the client changed during the request: send the request again")
+}
+
+// grantClient reads the client of a grant. The client must be the client of the
+// authentication of the request, with the grant type gt. These clients get an error:
+//   - A client that was deleted and made again: invalid_client.
+//   - A client with a different authentication method, secret or JWKS:
+//     invalid_client.
+//   - A client without the grant type: unauthorized_client.
+func grantClient(ctx context.Context, q *store.Q, t *store.Tenant, c *store.Client, gt string) (*store.Client, error) {
+	gc, err := q.GetClient(ctx, t.ID, c.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, invalidClient("the client changed: authenticate the client again")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !gc.CreatedAt.Equal(c.CreatedAt) || gc.TokenEndpointAuthMethod != c.TokenEndpointAuthMethod ||
+		!sameSecret(gc.SecretHash, c.SecretHash) || !bytes.Equal(gc.JWKS, c.JWKS) {
+		return nil, invalidClient("the client changed: authenticate the client again")
+	}
+	if !gc.HasGrant(gt) {
+		return nil, oidc.ErrUnauthorizedClient().WithDescription("the client cannot use this grant type")
+	}
+	return gc, nil
+}
+
+// lockGrant takes the locks of an issue of tokens in this order:
+//  1. The session row (FOR NO KEY UPDATE).
+//  2. The shared advisory lock of the tokens of the client (LockClientTokensShared).
 //
-// It returns the client and the session as they are with the locks. The session is
-// nil if sessionID is empty or if the session does not exist. The client must be the
-// client of the authentication of the request. These clients get invalid_client:
-//   - A client that was deleted and made again.
-//   - A client with a different authentication method, secret or JWKS.
-func lockGrant(ctx context.Context, q *store.Q, t *store.Tenant, c *store.Client, sessionID string) (*store.Client, *store.Session, error) {
-	lc, err := q.GetClientForShare(ctx, t.ID, c.ID)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, nil, invalidClient("the client changed: authenticate the client again")
+// A refresh token row comes after them. Each revocation of
+// the refresh tokens of a session writes the session row first. Each change of a
+// client, and each other revocation of its refresh tokens, takes the exclusive
+// advisory lock first. Thus an issue and a revocation occur one after the other, and
+// the revocation sees each refresh token of the issue. The locks stay only for the
+// short writes of the issue: the signature occurs before them.
+//
+// With the locks, it reads the client again (grantClient). If prepared is not nil,
+// the client must be the same version as prepared, the client of the signature:
+// else it returns errGrantChanged. It returns the session, or nil if sessionID is
+// empty or if the session does not exist.
+func lockGrant(ctx context.Context, q *store.Q, t *store.Tenant, c, prepared *store.Client, gt, sessionID string) (*store.Session, error) {
+	var s *store.Session
+	if sessionID != "" {
+		var err error
+		s, err = q.GetSessionForNoKeyUpdate(ctx, t.ID, sessionID)
+		if errors.Is(err, store.ErrNotFound) {
+			s = nil
+		} else if err != nil {
+			return nil, err
+		}
 	}
+	if err := q.LockClientTokensShared(ctx, t.ID, c.ID); err != nil {
+		return nil, err
+	}
+	lc, err := grantClient(ctx, q, t, c, gt)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	if !lc.CreatedAt.Equal(c.CreatedAt) || lc.TokenEndpointAuthMethod != c.TokenEndpointAuthMethod ||
-		!sameSecret(lc.SecretHash, c.SecretHash) || !bytes.Equal(lc.JWKS, c.JWKS) {
-		return nil, nil, invalidClient("the client changed: authenticate the client again")
+	if prepared != nil && lc.Version != prepared.Version {
+		return nil, errGrantChanged
 	}
-	if sessionID == "" {
-		return lc, nil, nil
-	}
-	s, err := q.GetSessionForNoKeyUpdate(ctx, t.ID, sessionID)
-	if errors.Is(err, store.ErrNotFound) {
-		return lc, nil, nil
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	return lc, s, nil
+	return s, nil
 }
 
 // sameSecret tells if two stored secret hashes are the same.
@@ -485,22 +614,30 @@ func runTestHook(stage string) {
 	}
 }
 
-// refreshReuse revokes the session of a refresh token that was used again, with all
-// its refresh tokens, and records the risk decision. Call it in a transaction.
+// refreshReuse handles a refresh token that comes back after its rotation. It
+// revokes the session with all its refresh tokens and records the risk decision,
+// one time for each reuse incident, as codeReuse does. Call it in a transaction.
 func (p *Provider) refreshReuse(ctx context.Context, q *store.Q, t *store.Tenant, rt *store.RefreshToken, sess *store.Session, ip string, now time.Time) error {
-	sid := ""
-	if sess != nil {
-		sid = sess.ID
+	if sess == nil {
+		// A refresh token without a session gives no refresh. The refresh tokens of
+		// the identity for the client stop, and no decision is recorded.
+		return q.RevokeClientRefreshTokens(ctx, t.ID, rt.IdentityID, rt.ClientID, now)
+	}
+	switch {
+	case sess.RevokedAt == nil:
 		if err := p.d.Sessions.Revoke(ctx, q, t.ID, sess, session.CauseRefreshReuse, []string{risk.CauseRefreshReuse}); err != nil {
 			return err
 		}
-	} else if err := q.RevokeClientRefreshTokens(ctx, t.ID, rt.IdentityID, rt.ClientID, now); err != nil {
-		return err
+	case sess.RevokeCause != nil && *sess.RevokeCause == session.CauseRefreshReuse:
+		// One decision for each reuse incident.
+		return nil
 	}
+	// A session that a sign-out or an administrator revoked gets no revocation, but
+	// the decision records the reuse.
 	if p.d.Risk == nil {
 		return nil
 	}
-	return p.d.Risk.RefreshReuse(ctx, q, t, risk.Input{IdentityID: rt.IdentityID, SessionID: sid, IP: ip})
+	return p.d.Risk.RefreshReuse(ctx, q, t, risk.Input{IdentityID: rt.IdentityID, SessionID: sess.ID, IP: ip})
 }
 
 // clientCredentialsGrant issues an access token to a confidential client for
@@ -513,8 +650,27 @@ func (p *Provider) clientCredentialsGrant(ctx context.Context, r *http.Request, 
 	if err := p.decoder.Decode(&req, r.PostForm); err != nil {
 		return nil, oidc.ErrInvalidRequest().WithDescription("the token request is not valid")
 	}
+	for range issueAttempts {
+		resp, err := p.clientCredentialsOnce(ctx, t, c, req)
+		if !errors.Is(err, errGrantChanged) {
+			return resp, err
+		}
+	}
+	return nil, errChangedTooOften()
+}
+
+// clientCredentialsOnce does one try of a client_credentials grant. It signs the
+// token without locks, and then examines the client again with the locks of
+// lockGrant. A client that was deleted or changed after the authentication gets no
+// token.
+func (p *Provider) clientCredentialsOnce(ctx context.Context, t *store.Tenant, c *store.Client, req oidc.ClientCredentialsRequest) (*oidc.AccessTokenResponse, error) {
+	gt := string(oidc.GrantTypeClientCredentials)
+	pc, err := grantClient(ctx, p.d.Store.Q(), t, c, gt)
+	if err != nil {
+		return nil, err
+	}
 	var allowed []string
-	for _, s := range c.Scopes {
+	for _, s := range pc.Scopes {
 		if !slices.Contains(supportedScopes, s) {
 			allowed = append(allowed, s)
 		}
@@ -531,9 +687,16 @@ func (p *Provider) clientCredentialsGrant(ctx context.Context, r *http.Request, 
 			}
 		}
 	}
-	g := grant{GrantType: string(oidc.GrantTypeClientCredentials), Client: c, Scopes: scopes}
+	g := grant{GrantType: gt, Client: pc, Scopes: scopes}
 	tk, err := p.sign(ctx, t, g)
 	if err != nil {
+		return nil, err
+	}
+	runTestHook("client_credentials.signed")
+	if err := p.d.Store.Tx(ctx, func(q *store.Q) error {
+		_, err := lockGrant(ctx, q, t, c, pc, gt, "")
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	return tokenResponse(tk, "", scopes), nil

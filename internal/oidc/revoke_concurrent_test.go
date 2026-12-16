@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oathid/oathid/internal/flow"
 	"github.com/oathid/oathid/internal/id"
+	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/oidc"
 	"github.com/oathid/oathid/internal/risk"
 	"github.com/oathid/oathid/internal/session"
@@ -216,6 +218,9 @@ func (e *env) changeClient(change func(c *store.Client)) result {
 // refresh tokens of the client, as the Admin API does for some changes.
 func (e *env) updateClient(change func(c *store.Client), revoke bool) result {
 	return e.tx(func(q *store.Q) error {
+		if err := q.LockClientTokens(e.ctx, e.ten.ID, webClient); err != nil {
+			return err
+		}
 		c, err := q.GetClient(e.ctx, e.ten.ID, webClient)
 		if err != nil {
 			return err
@@ -233,6 +238,9 @@ func (e *env) updateClient(change func(c *store.Client), revoke bool) result {
 // of the Admin API (deleteClient).
 func (e *env) deleteClient() result {
 	return e.tx(func(q *store.Q) error {
+		if err := q.LockClientTokens(e.ctx, e.ten.ID, webClient); err != nil {
+			return err
+		}
 		if err := q.DeleteClient(e.ctx, e.ten.ID, webClient); err != nil {
 			return err
 		}
@@ -403,8 +411,12 @@ func TestCodeExchangeAfterChange(t *testing.T) {
 		}, http.StatusUnauthorized, "invalid_client"},
 		{"removal of the refresh grant", func(e *env, _ string) result { return e.changeClient(withoutRefreshGrant) }, http.StatusOK, ""},
 		{"removal of the redirect URI", func(e *env, _ string) result {
-			// The calls of the Admin API: the update and the removal of the codes.
+			// The calls of the Admin API: the lock, the update and the removal of the
+			// codes.
 			return e.tx(func(q *store.Q) error {
+				if err := q.LockClientTokens(e.ctx, e.ten.ID, webClient); err != nil {
+					return err
+				}
 				c, err := q.GetClient(e.ctx, e.ten.ID, webClient)
 				if err != nil {
 					return err
@@ -417,6 +429,9 @@ func TestCodeExchangeAfterChange(t *testing.T) {
 				return err
 			})
 		}, http.StatusBadRequest, "invalid_grant"},
+		{"removal of the grant authorization_code", func(e *env, _ string) result {
+			return e.updateClient(func(c *store.Client) { c.GrantTypes = []string{"refresh_token"} }, false)
+		}, http.StatusBadRequest, "unauthorized_client"},
 		{"different authentication method with the same secret", func(e *env, _ string) result {
 			return e.updateClient(func(c *store.Client) { c.TokenEndpointAuthMethod = "client_secret_post" }, false)
 		}, http.StatusUnauthorized, "invalid_client"},
@@ -443,9 +458,10 @@ func TestCodeExchangeAfterChange(t *testing.T) {
 			mustOK(t, "web client", e.tx(e.addWebClient))
 			code, verifier := e.webCode(cookie)
 			var changed result
+			var once sync.Once
 			restore := oidc.SetTestHook(func(s string) {
 				if s == "code.before_lock" {
-					changed = c.change(e, sess.ID)
+					once.Do(func() { changed = c.change(e, sess.ID) })
 				}
 			})
 			r := e.webExchange(code, verifier)
@@ -546,7 +562,7 @@ func TestRevokeEndpointLockOrder(t *testing.T) {
 }
 
 // TestRefreshLockOrder: a revocation of the session of a refresh token starts after
-// the refresh read the token and before the refresh took a lock. The refresh must
+// the refresh signed its tokens and before the refresh took a lock. The refresh must
 // take its locks in the order of lockGrant (the session before the refresh token),
 // else the two transactions wait for each other. The revocation goes first, thus
 // the refresh gets invalid_grant.
@@ -557,7 +573,7 @@ func TestRefreshLockOrder(t *testing.T) {
 	stopped, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	restore := oidc.SetTestHook(func(s string) {
-		if s == "refresh.read" {
+		if s == "refresh.before_lock" {
 			once.Do(func() {
 				close(stopped)
 				<-release
@@ -620,17 +636,20 @@ func TestRefreshUsesClientUnderLock(t *testing.T) {
 	_, _, cookie := e.signIn("conc13@example.com", "Conc")
 	rt1 := e.codeTokens(cookie, "openid email offline_access")["refresh_token"].(string)
 	var changed result
+	var once sync.Once
 	restore := oidc.SetTestHook(func(s string) {
-		if s != "refresh.read" {
+		if s != "refresh.signed" {
 			return
 		}
-		changed = e.tx(func(q *store.Q) error {
-			c, err := q.GetClient(e.ctx, e.ten.ID, spaClient)
-			if err != nil {
-				return err
-			}
-			c.Scopes = []string{"openid", "profile", "offline_access"}
-			return q.UpdateClient(e.ctx, c, c.Version)
+		once.Do(func() {
+			changed = e.tx(func(q *store.Q) error {
+				c, err := q.GetClient(e.ctx, e.ten.ID, spaClient)
+				if err != nil {
+					return err
+				}
+				c.Scopes = []string{"openid", "profile", "offline_access"}
+				return q.UpdateClient(e.ctx, c, c.Version)
+			})
 		})
 	})
 	r := e.spaRefresh(rt1)
@@ -639,5 +658,531 @@ func TestRefreshUsesClientUnderLock(t *testing.T) {
 	mustOK(t, "refresh", r)
 	if r.body["scope"] != "openid offline_access" {
 		t.Fatalf("refresh scope %v, want openid offline_access", r.body["scope"])
+	}
+}
+
+// hold stops the first token request that gets to the stage. The request waits until
+// release is closed. stopped is closed when the request gets to the stage.
+func hold(stage string) (stopped, release chan struct{}, restore func()) {
+	stopped, release = make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	restore = oidc.SetTestHook(func(s string) {
+		if s == stage {
+			once.Do(func() {
+				close(stopped)
+				<-release
+			})
+		}
+	})
+	return stopped, release, restore
+}
+
+// revokeSession revokes the session as a sign-out does.
+func (e *env) revokeSession(sessionID string) result {
+	return e.tx(func(q *store.Q) error {
+		s, err := q.GetSessionForUpdate(e.ctx, e.ten.ID, sessionID)
+		if err != nil {
+			return err
+		}
+		return e.sessions.Revoke(e.ctx, q, e.ten.ID, s, session.CauseSignOut, nil)
+	})
+}
+
+// riskDecisions gives the count of the risk.decision audit events of the tenant.
+func (e *env) riskDecisions(t *testing.T) int {
+	t.Helper()
+	evs, _, err := e.s.Q().ListAuditEvents(e.ctx, e.ten.ID, store.AuditFilter{Action: "risk.decision"}, store.Page{Limit: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(evs)
+}
+
+// TestSignOutDoesNotWaitForTheSignature: a refresh signs its tokens without locks,
+// thus a sign-out does not wait for the before_token hook of a refresh. The refresh
+// examines the session again with its locks and gives no tokens.
+func TestSignOutDoesNotWaitForTheSignature(t *testing.T) {
+	e := newEnv(t)
+	_, sess, cookie := e.signIn("conc14@example.com", "Conc")
+	rt1 := e.codeTokens(cookie, "openid offline_access")["refresh_token"].(string)
+	stopped, release, restore := hold("refresh.signed")
+	defer restore()
+	issued := make(chan result, 1)
+	go func() { issued <- e.spaRefresh(rt1) }()
+	<-stopped
+	revoked := make(chan result, 1)
+	go func() { revoked <- e.revokeSession(sess.ID) }()
+	rr, waited := waitForLockWait(e, revoked)
+	close(release)
+	ri := <-issued
+	if waited {
+		<-revoked
+		t.Fatal("the sign-out waits for a lock of a refresh during its signature")
+	}
+	mustOK(t, "sign-out", rr)
+	if ri.status != http.StatusBadRequest || ri.body["error"] != "invalid_grant" {
+		t.Fatalf("refresh after the sign-out: %d %v %v", ri.status, ri.body, ri.err)
+	}
+	var n int
+	if err := e.s.Pool().QueryRow(e.ctx, `SELECT count(*) FROM refresh_tokens WHERE tenant_id = $1 AND session_id = $2`,
+		e.ten.ID, sess.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("the session has %d refresh tokens, want 1", n)
+	}
+}
+
+// TestClientChangeDoesNotWaitWithoutEnd: token requests of a client that come one
+// after the other cannot make a change of the client wait without end. A request
+// that comes after the change waits behind it.
+func TestClientChangeDoesNotWaitWithoutEnd(t *testing.T) {
+	e := newEnv(t)
+	_, _, cookieA := e.signIn("conc15a@example.com", "Conc")
+	_, _, cookieB := e.signIn("conc15b@example.com", "Conc")
+	rtA := e.codeTokens(cookieA, "openid offline_access")["refresh_token"].(string)
+	rtB := e.codeTokens(cookieB, "openid offline_access")["refresh_token"].(string)
+	firstStopped, secondStopped := make(chan struct{}), make(chan struct{})
+	release1, release2 := make(chan struct{}), make(chan struct{})
+	var mu sync.Mutex
+	n := 0
+	restore := oidc.SetTestHook(func(s string) {
+		if s != "refresh.locked" {
+			return
+		}
+		mu.Lock()
+		n++
+		k := n
+		mu.Unlock()
+		switch k {
+		case 1:
+			close(firstStopped)
+			<-release1
+		case 2:
+			close(secondStopped)
+			<-release2
+		}
+	})
+	defer restore()
+	issuedA, issuedB, changed := make(chan result, 1), make(chan result, 1), make(chan result, 1)
+	go func() { issuedA <- e.spaRefresh(rtA) }()
+	<-firstStopped
+	go func() {
+		changed <- e.tx(func(q *store.Q) error {
+			if err := q.LockClientTokens(e.ctx, e.ten.ID, spaClient); err != nil {
+				return err
+			}
+			c, err := q.GetClient(e.ctx, e.ten.ID, spaClient)
+			if err != nil {
+				return err
+			}
+			c.Name = "SPA 2"
+			return q.UpdateClient(e.ctx, c, c.Version)
+		})
+	}()
+	if _, waited := waitForLockWait(e, changed); !waited {
+		close(release1)
+		close(release2)
+		t.Fatal("the change of the client does not wait for the token request")
+	}
+	go func() { issuedB <- e.spaRefresh(rtB) }()
+	// The second request must wait behind the change: two connections wait.
+	ctx, cancel := context.WithTimeout(e.ctx, 30*time.Second)
+	defer cancel()
+	for queued := false; !queued; {
+		select {
+		case <-secondStopped:
+			close(release1)
+			close(release2)
+			t.Fatal("a new token request got its locks before the waiting change of the client")
+		case <-ctx.Done():
+			close(release1)
+			close(release2)
+			t.Fatal("the second token request does not wait")
+		case <-time.After(5 * time.Millisecond):
+			var waiting int
+			if err := e.s.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			queued = waiting >= 2
+		}
+	}
+	close(release1)
+	select {
+	case r := <-changed:
+		mustOK(t, "change of the client", r)
+	case <-ctx.Done():
+		close(release2)
+		t.Fatal("the change of the client does not end")
+	}
+	close(release2)
+	mustOK(t, "first refresh", <-issuedA)
+	mustOK(t, "second refresh", <-issuedB)
+}
+
+// TestRevokeEndpointBeforeRefresh: the revocation endpoint revokes an unused refresh
+// token before the locks of a refresh with it. The refresh gets invalid_grant. The
+// session stays, and no reuse is recorded.
+func TestRevokeEndpointBeforeRefresh(t *testing.T) {
+	e := newEnv(t)
+	_, sess, cookie := e.signIn("conc16@example.com", "Conc")
+	rt1 := e.codeTokens(cookie, "openid offline_access")["refresh_token"].(string)
+	stopped, release, restore := hold("refresh.before_lock")
+	defer restore()
+	issued := make(chan result, 1)
+	go func() { issued <- e.spaRefresh(rt1) }()
+	<-stopped
+	mustOK(t, "revoke", e.spaRevoke(rt1))
+	close(release)
+	ri := <-issued
+	if ri.status != http.StatusBadRequest || ri.body["error"] != "invalid_grant" {
+		t.Fatalf("refresh after the revocation: %d %v %v", ri.status, ri.body, ri.err)
+	}
+	got, err := e.s.Q().GetSession(e.ctx, e.ten.ID, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RevokedAt != nil || e.riskDecisions(t) != 0 {
+		t.Fatalf("a revocation without a reuse revoked the session or recorded a decision: %+v", got)
+	}
+}
+
+// TestRevokeEndpointWithSiblingDuringRefresh: the client revokes a different refresh
+// token of the same session during a refresh. The new refresh token of the refresh
+// is revoked too: it is in the same grant.
+func TestRevokeEndpointWithSiblingDuringRefresh(t *testing.T) {
+	e := newEnv(t)
+	_, _, cookie := e.signIn("conc17@example.com", "Conc")
+	rtA := e.codeTokens(cookie, "openid offline_access")["refresh_token"].(string)
+	rtB := e.codeTokens(cookie, "openid offline_access")["refresh_token"].(string)
+	ri, rr := concurrent(t, e, "refresh.locked", func() result { return e.spaRefresh(rtA) }, func() result { return e.spaRevoke(rtB) })
+	mustOK(t, "refresh", ri)
+	mustOK(t, "revoke of the sibling token", rr)
+	e.revokedToken(t, "revoke of the sibling token", ri.body["refresh_token"].(string), e.spaRefresh)
+}
+
+// TestCodeExchangeAndRevokeEndpoint: the client revokes a refresh token of the
+// session while an exchange of a code of the same session issues a refresh token.
+func TestCodeExchangeAndRevokeEndpoint(t *testing.T) {
+	e := newEnv(t)
+	_, _, cookie := e.signIn("conc18@example.com", "Conc")
+	rtX := e.codeTokens(cookie, "openid offline_access")["refresh_token"].(string)
+	verifier, challenge := pkce()
+	code := e.authorize(cookie, "openid offline_access", challenge)
+	ri, rr := concurrent(t, e, "code.locked", func() result {
+		return e.send("/oauth2/token", url.Values{"grant_type": {"authorization_code"}, "code": {code},
+			"redirect_uri": {spaRedirect}, "client_id": {spaClient}, "code_verifier": {verifier}}, "", "")
+	}, func() result { return e.spaRevoke(rtX) })
+	mustOK(t, "exchange", ri)
+	mustOK(t, "revoke", rr)
+	e.revokedToken(t, "exchange and revoke endpoint", ri.body["refresh_token"].(string), e.spaRefresh)
+}
+
+// TestRefreshAndIdentityDeletion: an administrator deletes the identity during a
+// refresh. The new refresh token does not stay.
+func TestRefreshAndIdentityDeletion(t *testing.T) {
+	e := newEnv(t)
+	ident, _, cookie := e.signIn("conc19@example.com", "Conc")
+	rt1 := e.codeTokens(cookie, "openid offline_access")["refresh_token"].(string)
+	ri, rr := concurrent(t, e, "refresh.locked", func() result { return e.spaRefresh(rt1) }, func() result {
+		return e.tx(func(q *store.Q) error { return identity.Delete(e.ctx, q, e.ten.ID, ident.ID) })
+	})
+	mustOK(t, "refresh", ri)
+	mustOK(t, "identity deletion", rr)
+	rt2 := ri.body["refresh_token"].(string)
+	var n int
+	if err := e.s.Pool().QueryRow(e.ctx, `SELECT count(*) FROM refresh_tokens WHERE tenant_id = $1 AND token_hash = $2
+		AND revoked_at IS NULL`, e.ten.ID, id.Hash(rt2)).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.spaRefresh(rt2); n != 0 || r.status == http.StatusOK {
+		t.Fatalf("the refresh token of the deleted identity stays: %d active rows, refresh %d", n, r.status)
+	}
+}
+
+// TestClientCredentialsAfterChange: a change of the client after the authentication
+// and before the locks of a client_credentials grant. The grant gives no token.
+func TestClientCredentialsAfterChange(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(q *store.Q, e *env) error
+	}{
+		{"new client secret", func(q *store.Q, e *env) error {
+			cl, err := q.GetClient(e.ctx, e.ten.ID, svcClient)
+			if err != nil {
+				return err
+			}
+			h := id.HashString("new-svc-secret")
+			cl.SecretHash = &h
+			return q.UpdateClient(e.ctx, cl, cl.Version)
+		}},
+		{"deletion of the client", func(q *store.Q, e *env) error { return q.DeleteClient(e.ctx, e.ten.ID, svcClient) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			var changed result
+			var once sync.Once
+			restore := oidc.SetTestHook(func(s string) {
+				if s == "client_credentials.signed" {
+					once.Do(func() {
+						changed = e.tx(func(q *store.Q) error {
+							if err := q.LockClientTokens(e.ctx, e.ten.ID, svcClient); err != nil {
+								return err
+							}
+							return c.change(q, e)
+						})
+					})
+				}
+			})
+			r := e.send("/oauth2/token", url.Values{"grant_type": {"client_credentials"}, "scope": {"orders:read"}}, svcClient, svcSecret)
+			restore()
+			mustOK(t, "change", changed)
+			if r.status != http.StatusUnauthorized || r.body["error"] != "invalid_client" || r.body["access_token"] != nil {
+				t.Fatalf("client_credentials after the change: %d %v", r.status, r.body)
+			}
+		})
+	}
+}
+
+// TestRevokeEndpointRevokedTokenKeepsNewerGrant: a revocation with a refresh token
+// that was revoked and not used revokes nothing more. A newer grant of the same
+// session and client stays.
+func TestRevokeEndpointRevokedTokenKeepsNewerGrant(t *testing.T) {
+	e := newEnv(t)
+	_, _, cookie := e.signIn("conc20@example.com", "Conc")
+	rtA := e.codeTokens(cookie, "openid offline_access")["refresh_token"].(string)
+	mustOK(t, "first revoke", e.spaRevoke(rtA))
+	rtN := e.codeTokens(cookie, "openid offline_access")["refresh_token"].(string)
+	mustOK(t, "second revoke with the revoked token", e.spaRevoke(rtA))
+	mustOK(t, "refresh with the newer grant", e.spaRefresh(rtN))
+}
+
+// TestOneDecisionForEachReuse: the revocation endpoint and the token endpoint with the
+// same used refresh token give one risk decision.
+func TestOneDecisionForEachReuse(t *testing.T) {
+	e := newEnv(t)
+	_, _, cookie := e.signIn("conc21@example.com", "Conc")
+	rt1 := e.codeTokens(cookie, "openid offline_access")["refresh_token"].(string)
+	mustOK(t, "refresh", e.spaRefresh(rt1))
+	mustOK(t, "revoke with the used token", e.spaRevoke(rt1))
+	for range 2 {
+		if r := e.spaRefresh(rt1); r.status != http.StatusBadRequest {
+			t.Fatalf("refresh with the used token: %d %v", r.status, r.body)
+		}
+	}
+	if n := e.riskDecisions(t); n != 1 {
+		t.Fatalf("one reuse gave %d risk decisions", n)
+	}
+}
+
+// revokeThirdConsent revokes the consent of the identity for the third-party client,
+// with the calls of the settings flow (revokeConsent).
+func (e *env) revokeThirdConsent(identityID string) result {
+	return e.tx(func(q *store.Q) error {
+		if err := q.LockClientTokens(e.ctx, e.ten.ID, thirdClient); err != nil {
+			return err
+		}
+		if _, err := q.RevokeConsent(e.ctx, e.ten.ID, identityID, thirdClient, time.Now().UTC()); err != nil {
+			return err
+		}
+		return q.RevokeClientRefreshTokens(e.ctx, e.ten.ID, identityID, thirdClient, time.Now().UTC())
+	})
+}
+
+// thirdTokens gives the tokens of an exchange of a code of the third-party client.
+func (e *env) thirdTokens(t *testing.T, cookie string) map[string]any {
+	t.Helper()
+	verifier, challenge := pkce()
+	code := e.thirdAuthorize(cookie, "openid offline_access", challenge, nil).Query().Get("code")
+	status, body := e.thirdToken(code, verifier)
+	if status != http.StatusOK {
+		t.Fatalf("exchange: %d %v", status, body)
+	}
+	return body
+}
+
+// TestConsentRevocationAfterSignature: the person revokes the consent after the
+// signature of the tokens and before the locks of an exchange or of a refresh. The
+// issue examines the consent again with its locks and gives no tokens.
+func TestConsentRevocationAfterSignature(t *testing.T) {
+	t.Run("exchange of a code", func(t *testing.T) {
+		e := newEnv(t)
+		e.addThirdParty()
+		ident, _, cookie := e.signIn("conc22@example.com", "Conc")
+		e.grantConsent(ident.ID, store.DefaultConsentPolicyVersion, "openid", "offline_access")
+		verifier, challenge := pkce()
+		code := e.thirdAuthorize(cookie, "openid offline_access", challenge, nil).Query().Get("code")
+		var changed result
+		var once sync.Once
+		restore := oidc.SetTestHook(func(s string) {
+			if s == "code.signed" {
+				once.Do(func() { changed = e.revokeThirdConsent(ident.ID) })
+			}
+		})
+		status, body := e.thirdToken(code, verifier)
+		restore()
+		mustOK(t, "consent revocation", changed)
+		if status != http.StatusBadRequest || body["error"] != "invalid_grant" || body["access_token"] != nil {
+			t.Fatalf("exchange after the revocation: %d %v", status, body)
+		}
+	})
+	t.Run("refresh", func(t *testing.T) {
+		e := newEnv(t)
+		e.addThirdParty()
+		ident, _, cookie := e.signIn("conc23@example.com", "Conc")
+		e.grantConsent(ident.ID, store.DefaultConsentPolicyVersion, "openid", "offline_access")
+		rt1 := e.thirdTokens(t, cookie)["refresh_token"].(string)
+		var changed result
+		var once sync.Once
+		restore := oidc.SetTestHook(func(s string) {
+			if s == "refresh.signed" {
+				once.Do(func() { changed = e.revokeThirdConsent(ident.ID) })
+			}
+		})
+		r := e.send("/oauth2/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt1}, "client_id": {thirdClient}}, "", "")
+		restore()
+		mustOK(t, "consent revocation", changed)
+		if r.status != http.StatusBadRequest || r.body["error"] != "invalid_grant" || r.body["access_token"] != nil {
+			t.Fatalf("refresh after the revocation: %d %v", r.status, r.body)
+		}
+	})
+}
+
+// holdClientChange holds the exclusive lock of the tokens of the SPA client, as a
+// change by the Admin API does. After release, it removes the scope email from the
+// client and commits.
+func (e *env) holdClientChange(t *testing.T) (release chan struct{}, done chan result) {
+	t.Helper()
+	locked, release, done := make(chan error, 1), make(chan struct{}), make(chan result, 1)
+	go func() {
+		done <- e.tx(func(q *store.Q) error {
+			if err := q.LockClientTokens(e.ctx, e.ten.ID, spaClient); err != nil {
+				locked <- err
+				return err
+			}
+			locked <- nil
+			<-release
+			c, err := q.GetClient(e.ctx, e.ten.ID, spaClient)
+			if err != nil {
+				return err
+			}
+			c.Scopes = []string{"openid", "profile", "offline_access"}
+			return q.UpdateClient(e.ctx, c, c.Version)
+		})
+	}()
+	if err := <-locked; err != nil {
+		t.Fatal(err)
+	}
+	return release, done
+}
+
+// codeScopes gives the scopes of the stored code.
+func (e *env) codeScopes(t *testing.T, code string) []string {
+	t.Helper()
+	a, err := e.s.Q().GetAuthRequestByCode(e.ctx, e.ten.ID, id.Hash(code))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a.Scopes
+}
+
+// waitOrDone waits until a connection waits for a lock. It stops the test if done
+// gets a value first.
+func waitOrDone[T any](t *testing.T, e *env, done chan T, release chan struct{}, what string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(e.ctx, 30*time.Second)
+	defer cancel()
+	for !lockWait(ctx, e) {
+		select {
+		case <-done:
+			close(release)
+			t.Fatalf("the %s did not wait for the change of the client", what)
+		case <-ctx.Done():
+			close(release)
+			t.Fatalf("the %s does not end and does not wait", what)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+// TestAuthorizeCodeWaitsForClientChange: the authorization endpoint takes the shared
+// lock of the client before the issue of a code. A change of the client by the Admin
+// API (the exclusive lock) cannot occur between the read of the client and the write
+// of the code. The code gets the scopes of the changed client.
+func TestAuthorizeCodeWaitsForClientChange(t *testing.T) {
+	e := newEnv(t)
+	_, _, cookie := e.signIn("conc24@example.com", "Conc")
+	release, changed := e.holdClientChange(t)
+	_, challenge := pkce()
+	q := url.Values{
+		"response_type": {"code"}, "client_id": {spaClient}, "redirect_uri": {spaRedirect}, "scope": {"openid email"},
+		"state": {"st1"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"},
+	}
+	type authorized struct {
+		loc string
+		err error
+	}
+	done := make(chan authorized, 1)
+	go func() {
+		req, _ := http.NewRequest(http.MethodGet, e.srv.URL+"/oauth2/authorize?"+q.Encode(), nil)
+		req.AddCookie(&http.Cookie{Name: session.CookieBase, Value: cookie})
+		resp, err := e.http.Do(req)
+		if err != nil {
+			done <- authorized{err: err}
+			return
+		}
+		resp.Body.Close()
+		done <- authorized{loc: resp.Header.Get("Location")}
+	}()
+	waitOrDone(t, e, done, release, "authorization")
+	close(release)
+	mustOK(t, "change of the client", <-changed)
+	r := <-done
+	loc, err := url.Parse(r.loc)
+	if r.err != nil || err != nil || loc.Query().Get("code") == "" {
+		t.Fatalf("authorize: %q %v %v", r.loc, r.err, err)
+	}
+	if got := e.codeScopes(t, loc.Query().Get("code")); !slices.Equal(got, []string{"openid"}) {
+		t.Fatalf("the code has the scopes %v, want [openid]", got)
+	}
+}
+
+// TestNativeCodeWaitsForClientChange: the issue of a native code takes the shared lock
+// of the client, as the authorization endpoint does.
+func TestNativeCodeWaitsForClientChange(t *testing.T) {
+	e := newEnv(t)
+	_, sess, _ := e.signIn("conc25@example.com", "Conc")
+	c, err := e.s.Q().GetClient(e.ctx, e.ten.ID, spaClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, changed := e.holdClientChange(t)
+	_, challenge := pkce()
+	type issued struct {
+		code string
+		err  error
+	}
+	done := make(chan issued, 1)
+	go func() {
+		var code string
+		err := e.s.Tx(e.ctx, func(q *store.Q) error {
+			var err error
+			code, err = e.p.IssueNativeCode(e.ctx, q, e.ten, c, sess, flow.NativeAuth{
+				CodeChallenge: challenge, CodeChallengeMethod: "S256", Scope: "openid email",
+			})
+			return err
+		})
+		done <- issued{code, err}
+	}()
+	waitOrDone(t, e, done, release, "native code issue")
+	close(release)
+	mustOK(t, "change of the client", <-changed)
+	r := <-done
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	if got := e.codeScopes(t, r.code); !slices.Equal(got, []string{"openid"}) {
+		t.Fatalf("the native code has the scopes %v, want [openid]", got)
 	}
 }

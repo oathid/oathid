@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/store"
@@ -351,7 +352,49 @@ func TestConsentEndToEnd(t *testing.T) {
 	if st, _ := settings.submit("settings", map[string]any{"revoke_consent": "cli_unknown"}); st != http.StatusBadRequest {
 		t.Fatalf("revoke an unknown consent: %d", st)
 	}
-	st, f = settings.submit("settings", map[string]any{"revoke_consent": partnerClient})
+	// The revocation takes the exclusive lock of the tokens of the client. Thus it
+	// waits for a token issue of the client that holds the shared lock, and it
+	// revokes the refresh token of that issue.
+	locked, release, held := make(chan error, 1), make(chan struct{}), make(chan error, 1)
+	go func() {
+		held <- e.s.Tx(t.Context(), func(q *store.Q) error {
+			err := q.LockClientTokensShared(t.Context(), e.tn.ID, partnerClient)
+			locked <- err
+			<-release
+			return err
+		})
+	}()
+	if err := <-locked; err != nil {
+		t.Fatal(err)
+	}
+	type submitted struct {
+		st int
+		f  map[string]any
+	}
+	done := make(chan submitted, 1)
+	go func() {
+		st, f := settings.submit("settings", map[string]any{"revoke_consent": partnerClient})
+		done <- submitted{st, f}
+	}()
+	for waiting := 0; waiting == 0; {
+		if err := e.s.Pool().QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case r := <-done:
+			close(release)
+			<-held
+			t.Fatalf("the revocation of the consent did not wait for a token issue: %d %v", r.st, r.f)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	close(release)
+	if err := <-held; err != nil {
+		t.Fatal(err)
+	}
+	res := <-done
+	st, f = res.st, res.f
 	if st != 200 || stepName(f) != "settings" || nodes(f)["consent."+partnerClient] != nil {
 		t.Fatalf("revoke: %d %v", st, f)
 	}

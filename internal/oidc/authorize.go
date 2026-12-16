@@ -28,9 +28,34 @@ type codeParams struct {
 	ResponseMode string
 }
 
+// errCodeClientChanged tells that the client lost the grant, the redirect URI or all
+// scopes of a code before the issue of the code.
+var errCodeClientChanged = errors.New("oidc: the client changed before the issue of the code")
+
 // issueCode stores an auth request that is done for the session, with the hash of
-// a new code, and returns the code. The code is valid for 60 seconds.
+// a new code, and returns the code. The code is valid for 60 seconds. Call it in a
+// transaction.
+//
+// It takes the shared lock of the tokens of the client and then reads the client
+// again. The code gets the scopes that the client has with the lock. Thus a change of
+// the client (the exclusive lock) cannot occur between the read of the client and the
+// write of the code.
 func (p *Provider) issueCode(ctx context.Context, q *store.Q, t *store.Tenant, c *store.Client, s *store.Session, cp codeParams) (string, error) {
+	if err := q.LockClientTokensShared(ctx, t.ID, c.ID); err != nil {
+		return "", err
+	}
+	lc, err := q.GetClient(ctx, t.ID, c.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", errCodeClientChanged
+	}
+	if err != nil {
+		return "", err
+	}
+	cp.Scopes = clientScopes(lc, cp.Scopes)
+	if len(cp.Scopes) == 0 || !lc.HasGrant(string(oidc.GrantTypeCode)) ||
+		(cp.RedirectURI != "" && !slices.Contains(lc.RedirectURIs, cp.RedirectURI)) {
+		return "", errCodeClientChanged
+	}
 	code := id.Secret(32)
 	now := p.now().UTC()
 	subject, sid, authTime := s.IdentityID, s.ID, s.AuthenticatedAt
@@ -207,9 +232,14 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if sess != nil && !stepUp {
-		code, err := p.issueCode(ctx, p.d.Store.Q(), t, c, sess, codeParams{
-			RedirectURI: req.RedirectURI, Scopes: scopes, State: req.State, Nonce: req.Nonce,
-			Challenge: req.CodeChallenge, ResponseMode: string(req.ResponseMode),
+		var code string
+		err := p.d.Store.Tx(ctx, func(q *store.Q) error {
+			var err error
+			code, err = p.issueCode(ctx, q, t, c, sess, codeParams{
+				RedirectURI: req.RedirectURI, Scopes: scopes, State: req.State, Nonce: req.Nonce,
+				Challenge: req.CodeChallenge, ResponseMode: string(req.ResponseMode),
+			})
+			return err
 		})
 		if err != nil {
 			slog.ErrorContext(ctx, "authorize: issue the code", "err", err, "trace_id", httpx.TraceID(ctx))

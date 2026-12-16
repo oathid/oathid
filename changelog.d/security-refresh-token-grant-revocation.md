@@ -12,9 +12,13 @@
   - The revocation endpoint.
   - The revocation of sessions.
   - Each change of a client in the Admin API that revokes its refresh tokens.
-- A token request that authenticated the client gets `invalid_client` and no
-  refresh token in these conditions:
+- The revocation endpoint does not revoke a newer grant when it gets a revoked
+  refresh token that was not used.
+- A token request gets `invalid_client` and no token in these conditions:
   - The authentication method, the secret or the JWKS of the client changed after
     the authentication.
   - The client was deleted after the authentication, and a new client has the same
     ID.
+- A change of a client in the Admin API waits only for the token requests of the
+  client that started before it. This includes a rotation of the secret and a
+  deletion.
