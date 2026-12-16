@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 
+	"github.com/oathid/oathid/internal/connectors"
 	"github.com/oathid/oathid/internal/intel"
 	"github.com/oathid/oathid/internal/store"
 )
@@ -12,6 +13,7 @@ import (
 const (
 	warningBreachedPasswordsMissing = "breached_passwords_missing"
 	warningMigrateCredentialTiming  = "migrate_credential_timing"
+	warningSMSSMPPPlaintext         = "sms_smpp_plaintext"
 )
 
 // warningCheck finds one problem of the configuration of a tenant.
@@ -25,6 +27,7 @@ type warningCheck struct {
 var warningChecks = []warningCheck{
 	{warningBreachedPasswordsMissing, (*API).breachedPasswordsMissing},
 	{warningMigrateCredentialTiming, (*API).migrateCredentialTiming},
+	{warningSMSSMPPPlaintext, (*API).smsSMPPPlaintext},
 }
 
 // tenantWarnings returns the codes of the warnings of the tenant. The list is empty
@@ -57,4 +60,11 @@ func (a *API) breachedPasswordsMissing(ctx context.Context, t *store.Tenant) (bo
 // not in the store (record 0032, item 41).
 func (a *API) migrateCredentialTiming(_ context.Context, t *store.Tenant) (bool, error) {
 	return t.Settings.Hooks.MigrateCredential.Configured() && t.Settings.UniformSignIn(), nil
+}
+
+// smsSMPPPlaintext tells if the tenant uses sms.smpp with "tls": false. The system
+// ID and the password then go over the link without encryption (record 0032, item
+// 82).
+func (a *API) smsSMPPPlaintext(_ context.Context, t *store.Tenant) (bool, error) {
+	return connectors.SMPPPlaintext(t.Settings.Modules, t.Settings.ModuleConfig), nil
 }

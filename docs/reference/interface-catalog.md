@@ -138,6 +138,15 @@ number in the E.164 format), `Text` and `Kind`.
   (see [Sign in with SMS codes](../how-to/sms-codes.md)). If `Send` returns an error,
   the worker tries again after a wait. Outside the dev role, the worker cannot send
   the SMS of a tenant without a module.
+- The core has three connectors of this interface for all roles. A tenant selects one
+  in `settings.modules`. [Select an SMS connector](../how-to/sms-codes.md#1-select-an-sms-connector)
+  gives their configurations.
+
+  | Module | Name | Function |
+  |---|---|---|
+  | `sms.http` | HTTP gateway | Sends a request to the HTTP API of an SMS gateway, from a request template |
+  | `sms.smpp` | SMPP 3.4 | Sends `submit_sm` to the SMS center (SMSC) of a network operator, over TCP or TLS. It operates in an air gap. |
+  | `sms.twilio` | Twilio | Sends the message through the Messaging API of Twilio (`api.twilio.com`) |
 
 ### social.Provider/v1
 

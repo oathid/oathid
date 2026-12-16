@@ -2399,6 +2399,10 @@ components:
               `warning.migrate_credential_timing`: "The migrate_credential hook can
               show that an account does not exist, because the sign-in form is
               uniform."
+            - `sms_smpp_plaintext`: the tenant uses the module `sms.smpp` with `tls`
+              = `false`. The system ID and the password go over the link without
+              encryption. Key `warning.sms_smpp_plaintext`: "The SMPP connector
+              sends the password without encryption."
 
             Other codes can occur in a subsequent release.
           items:
