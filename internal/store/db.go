@@ -210,8 +210,9 @@ const recreateDatabase = "Before release 1.0, a fix can change a migration file,
 var removedMigrations = []string{"0002_client_assertions", "0003_id_collation", "0008_erasure_indexes",
 	"0009_identifier_origin", "0011_identifier_verified_index", "0015_api_key_all_tenants"}
 
-// newerRelease is the action of the operator for an applied migration without a file.
-const newerRelease = "If a newer release of OathID applied the file, run that release or a newer one, " +
+// newerRelease is the action of the operator for an applied migration without a file
+// or with a changed file. The runner cannot know if a newer release made the database.
+const newerRelease = "If a newer release of OathID made the database, run that release or a newer one, " +
 	"and do not remove the database"
 
 // verifyApplied compares each applied migration in schema_migrations with the
@@ -226,8 +227,9 @@ const newerRelease = "If a newer release of OathID applied the file, run that re
 //     does not trust the file.
 //
 // The error names each file and its cause, and tells the operator to make a new
-// database. For an applied migration without a file, it first tells the operator
-// to run the newer release that applied the file. Possibly no such release exists.
+// database. An applied migration can have no file or a changed file. Then the error
+// first tells the operator to run the newer release that made the database. Possibly
+// no such release exists.
 func verifyApplied(ctx context.Context, conn *pgxpool.Conn, sums map[string]string) error {
 	rows, err := conn.Query(ctx, `SELECT version, checksum FROM schema_migrations ORDER BY version`)
 	if err != nil {
@@ -275,7 +277,7 @@ func verifyApplied(ctx context.Context, conn *pgxpool.Conn, sums map[string]stri
 		return nil
 	}
 	action := recreateDatabase
-	if len(noFile) > 0 {
+	if len(noFile) > 0 || len(changed) > 0 {
 		action = newerRelease + ". " + action
 	}
 	return fmt.Errorf("%w: %s. %s", ErrMigrationsChanged, strings.Join(causes, "; "), action)

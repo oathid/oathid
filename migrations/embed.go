@@ -11,6 +11,11 @@
 //     no new file.
 //   - The store refuses a database with a changed or removed applied file, or with an
 //     applied file without a checksum. Then the operator makes a new database.
+//
+// A migration file for a feature runs on the database of an earlier release, in one
+// transaction. A new index on a large table of that database blocks the writes to the
+// table during the build. Thus such a file does not add an index to a large table of
+// an earlier release. If it must, the operator gets a documented step.
 package migrations
 
 import "embed"

@@ -79,9 +79,10 @@ func TestMigrationChangedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := s.Migrate(ctx)
-	expectRefused(t, "changed file", err, "the file changed: 0005_consents.sql")
-	if strings.Contains(err.Error(), "0001_init.sql") || strings.Contains(err.Error(), "newer") {
-		t.Fatalf("the error names a file that did not change, or a newer release: %v", err)
+	// Possibly a newer release made the database: the error tells that case first.
+	expectRefused(t, "changed file", err, "the file changed: 0005_consents.sql", "do not remove the database")
+	if strings.Contains(err.Error(), "0001_init.sql") {
+		t.Fatalf("the error names a file that did not change: %v", err)
 	}
 
 	applied, err := s.MigrateFS(ctx, fstest.MapFS{"9901_new.sql": {Data: []byte(`CREATE TABLE checksum_new (a int);`)}})
@@ -102,7 +103,7 @@ func TestMigrationMissingFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := s.Migrate(ctx)
-	// Possibly a newer release applied the file: the error tells that case first.
+	// Possibly a newer release made the database: the error tells that case first.
 	expectRefused(t, "missing file", err, "no file: 0099_removed.sql", "run that release or a newer one")
 }
 

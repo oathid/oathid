@@ -191,9 +191,10 @@ func sortedKeys(a, b map[string]string) []string {
 // release 0.33.13 or 0.34.0. These releases have the same migration files. The table
 // schema_migrations of release 0.33.13 has no checksums, and the table of release
 // 0.34.0 has the checksums of the files. The two have the versions of the removed
-// files. The error names each cause and tells the operator to make a new database. It
-// does not tell the operator to keep the database for a newer release. The runner
-// applies nothing.
+// files. The error names each cause and tells the operator to make a new database. A
+// removed file or a file without a checksum does not tell the operator to keep the
+// database for a newer release. A changed file tells it, because the runner cannot
+// know if a newer release made the database. The runner applies nothing.
 func TestUpgradeFromRelease03313(t *testing.T) {
 	removed := "removed file: 0002_client_assertions.sql, 0003_id_collation.sql, 0008_erasure_indexes.sql, " +
 		"0009_identifier_origin.sql, 0011_identifier_verified_index.sql, 0015_api_key_all_tenants.sql"
@@ -201,10 +202,11 @@ func TestUpgradeFromRelease03313(t *testing.T) {
 		release   string
 		checksums bool
 		want      []string
+		newer     bool
 	}{
 		{"0.33.13", false, []string{removed,
-			"no checksum (applied by an earlier release): 0001_init.sql, 0004_session_methods.sql"}},
-		{"0.34.0", true, []string{removed, "the file changed: 0001_init.sql, 0006_devices.sql, 0007_native_apps.sql;"}},
+			"no checksum (applied by an earlier release): 0001_init.sql, 0004_session_methods.sql"}, false},
+		{"0.34.0", true, []string{removed, "the file changed: 0001_init.sql, 0006_devices.sql, 0007_native_apps.sql;"}, true},
 	} {
 		t.Run(c.release, func(t *testing.T) {
 			ctx := context.Background()
@@ -220,10 +222,11 @@ func TestUpgradeFromRelease03313(t *testing.T) {
 					t.Errorf("the error %q does not contain %q", err, w)
 				}
 			}
-			for _, w := range []string{"no file:", "do not remove the database"} {
-				if strings.Contains(err.Error(), w) {
-					t.Errorf("the error %q contains %q", err, w)
-				}
+			if strings.Contains(err.Error(), "no file:") {
+				t.Errorf("the error %q names a file without a file", err)
+			}
+			if got := strings.Contains(err.Error(), "do not remove the database"); got != c.newer {
+				t.Errorf("the error %q: the text for a newer release is %v, want %v", err, got, c.newer)
 			}
 			if c.checksums && strings.Contains(err.Error(), "no checksum") {
 				t.Errorf("the error %q names a file without a checksum", err)
