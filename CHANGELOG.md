@@ -9,6 +9,19 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.33.4] - 2026-12-16
+
+### Fixed
+
+- The audit log of a tenant shows the events `api_key.created` and
+  `api_key.revoked` of each API key that can use the tenant. That is each key with
+  `tenant_ids` = `["*"]` and each owner key, also a key that is older than the
+  tenant. Before, these events were only in the audit log of the install. In the
+  log of a tenant, the `details` of these events have only the member `role`, and
+  the events have no `ip_address` and no `trace_id`.
+  `GET /admin/v1/audit-events?tenant_id=...` gives the same events for a tenant that
+  exists.
+
 ## [0.33.3] - 2026-12-16
 
 ### Changed
@@ -1133,7 +1146,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.3...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.4...HEAD
+[0.33.4]: https://github.com/oathid/oathid/compare/v0.33.3...v0.33.4
 [0.33.3]: https://github.com/oathid/oathid/compare/v0.33.2...v0.33.3
 [0.33.2]: https://github.com/oathid/oathid/compare/v0.33.1...v0.33.2
 [0.33.1]: https://github.com/oathid/oathid/compare/v0.33.0...v0.33.1
