@@ -75,6 +75,19 @@ func (q *Q) MarkAuthRequestUsed(ctx context.Context, tenantID, id string, until 
 	return tag.RowsAffected() == 1, nil
 }
 
+// DeleteClientCodes removes the codes of the client that it did not exchange (done)
+// and that have one of the redirect URIs. It keeps the used codes: a used code gives
+// no tokens, and it lets the token endpoint find a second exchange of a code (RFC
+// 6749, section 4.1.2). It returns the count of the removed codes.
+func (q *Q) DeleteClientCodes(ctx context.Context, tenantID, clientID string, redirectURIs []string) (int64, error) {
+	tag, err := q.db.Exec(ctx, `DELETE FROM auth_requests WHERE tenant_id = $1 AND client_id = $2
+		AND redirect_uri = ANY($3) AND done`, tenantID, clientID, redirectURIs)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 // DeleteAuthRequest removes an auth request. It returns ErrNotFound if it does not
 // exist, thus a code can be used one time only.
 func (q *Q) DeleteAuthRequest(ctx context.Context, tenantID, id string) error {

@@ -1,6 +1,8 @@
 package flow
 
 import (
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -72,7 +74,9 @@ func (e *Engine) StartLogoutFlow(w http.ResponseWriter, r *http.Request, t *stor
 }
 
 // logoutResult returns the result of a completed logout flow: signed_out with the
-// post-logout redirect URI and the state, or a redirect to null after cancel.
+// post-logout redirect URI and the state, or a redirect to null after cancel. The
+// client must have the post-logout redirect URI at this time. An administrator can
+// remove it after the start of the flow: then the result has no redirect URI.
 func logoutResult(o *op) (any, error) {
 	l := o.d.Logout
 	if l == nil {
@@ -83,10 +87,35 @@ func logoutResult(o *op) (any, error) {
 	}
 	var to *string
 	if l.PostLogoutRedirectURI != "" {
-		u := withState(l.PostLogoutRedirectURI, l.State)
-		to = &u
+		registered, err := o.postLogoutRegistered(l.PostLogoutRedirectURI)
+		if err != nil {
+			return nil, err
+		}
+		if registered {
+			u := withState(l.PostLogoutRedirectURI, l.State)
+			to = &u
+		} else {
+			slog.InfoContext(o.ctx, "post-logout redirect removed", "tenant", o.t.ID, "flow", o.f.ID,
+				"err", "the client does not have the post-logout redirect URI at this time")
+		}
 	}
 	return map[string]any{"type": "signed_out", "redirect_to": to}, nil
+}
+
+// postLogoutRegistered tells if the client of the flow has the post-logout redirect
+// URI uri at this time.
+func (o *op) postLogoutRegistered(uri string) (bool, error) {
+	if o.f.ClientID == "" {
+		return false, nil
+	}
+	c, err := o.q.GetClient(o.ctx, o.t.ID, o.f.ClientID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(c.PostLogoutRedirectURIs, uri), nil
 }
 
 // withState returns uri with the state parameter added to its query. An empty state

@@ -315,3 +315,28 @@ func TestStartRefusesLogoutFlow(t *testing.T) {
 		t.Fatalf("errors: %s", res.raw)
 	}
 }
+
+// TestLogoutFlowRemovedRedirectURI: the client loses the post-logout redirect URI
+// after the start of the flow. The sign-out completes without the redirect URI.
+func TestLogoutFlowRemovedRedirectURI(t *testing.T) {
+	h := newHarness(t)
+	c := h.logoutClient()
+	ident := h.createIdentity("removed@example.com")
+	_, tok := h.newSession(ident.ID, "", "")
+	b := h.browser()
+	b.setSession(tok)
+	flowID, _ := b.startLogout(c, LogoutRequest{PostLogoutRedirectURI: logoutURI, State: "st"}, nil)
+	c.PostLogoutRedirectURIs = []string{"http://localhost:3001/other"}
+	if err := h.s.Q().UpdateClient(context.Background(), c, 0); err != nil {
+		t.Fatal(err)
+	}
+	res := b.submit(flowID, "logout", map[string]any{"action": "logout"})
+	expectStatus(t, res, http.StatusOK, "")
+	got := resultOf(t, res)
+	if v, found := got["redirect_to"]; got["type"] != "signed_out" || !found || v != nil {
+		t.Fatalf("result: %s", res.raw)
+	}
+	if !clearsSession(h, res) {
+		t.Fatal("the sign-out did not remove the session cookie")
+	}
+}
