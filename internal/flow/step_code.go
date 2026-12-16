@@ -199,6 +199,17 @@ func (o *op) resend() error {
 		o.fb.step = append(o.fb.step, msgResendLimit)
 		return nil
 	}
+	// A flow of the current session sends the email code to the owned email address
+	// of the identity at this time, as emailFactor. The code of a change of the email
+	// address goes to the new address.
+	if flowKinds[o.f.Type].session && !o.d.EmailChange.pending() && !o.d.phone() {
+		if ok, err := o.useOwnedEmail(); err != nil || !ok {
+			if err != nil {
+				return err
+			}
+			return invalidValue("action")
+		}
+	}
 	if minutes, err := o.codeSendWait(o.d.Identifier, o.d.IdentityID); err != nil || minutes > 0 {
 		if minutes > 0 {
 			o.status = http.StatusBadRequest

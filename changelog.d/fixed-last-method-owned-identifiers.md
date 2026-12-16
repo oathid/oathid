@@ -1,0 +1,3 @@
+- The flow type `settings` counts a password or an email code as a sign-in method only with an address that can sign in with it. Thus a person cannot remove the last passkey when the password or the email code cannot sign in.
+- The flow type `settings` counts a passkey as a sign-in method only if the sign_in flow has the passkey method. A person can remove a passkey or a password that cannot sign in.
+- The step_up step of the flow types `settings` and `step_up` sends the email code to the email address that the identity has at that time. Without such an address, the step offers no email code.
