@@ -463,6 +463,15 @@ func (h *harness) withDefaultRisk() {
 	}
 }
 
+// setClock sets the clock of the submits and the clock of the risk engine to the
+// constant time now. Thus each run of a test gets the same time steps and windows.
+// Other requests of the engine, for example the start of a flow and the sign-in
+// links, use the wall clock.
+func (h *harness) setClock(now time.Time) {
+	h.eng.now = func() time.Time { return now }
+	h.eng.d.Risk.SetClock(func() time.Time { return now })
+}
+
 // guessRun is the result of guessCodes.
 type guessRun struct {
 	res     result // the last response
