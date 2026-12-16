@@ -129,7 +129,11 @@ func TestMagicLinkEndToEnd(t *testing.T) {
 		}
 		return out
 	}
-	if preview := link(map[string]any{"token": fragment.Get("token")}); preview["address"] != "ma•••n@example.com" || preview["flow_type"] != "sign_in" {
+	// The preview also gives client_id and return_to of the flow, as the problem
+	// flow_expired does. Thus the link page can start a new sign-in after a reload.
+	preview := link(map[string]any{"token": fragment.Get("token")})
+	if preview["address"] != "ma•••n@example.com" || preview["flow_type"] != "sign_in" ||
+		preview["client_id"] != tenant.DevClientID || preview["return_to"] == nil {
 		t.Fatalf("preview: %v", preview)
 	}
 	if confirm := link(map[string]any{"token": fragment.Get("token"), "confirm": true}); confirm["flow_id"] != f.id || confirm["flow_type"] != "sign_in" {
@@ -169,7 +173,7 @@ func TestMagicLinkEndToEnd(t *testing.T) {
 	// The link works one time only. The problem gives the next action.
 	var gone map[string]any
 	if st := second.jsonDo("POST", e.pub.URL+"/v1/links", map[string]any{"token": token, "confirm": true}, nil, &gone); st != http.StatusGone ||
-		gone["code"] != "flow_expired" || gone["client_id"] != tenant.DevClientID || gone["return_to"] == nil {
+		gone["code"] != "flow_expired" || gone["client_id"] != tenant.DevClientID || gone["return_to"] != preview["return_to"] {
 		t.Fatalf("second use: %d %v", st, gone)
 	}
 

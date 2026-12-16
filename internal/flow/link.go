@@ -37,8 +37,8 @@ import (
 //   - GET /v1/links/{token} does not use the token, because mail security gateways
 //     open each link of an email. It sends the browser to {ui_url}/link#token={token}.
 //     The logs have the route pattern only, not the path with the token.
-//   - POST /v1/links with the token only is a preview: the masked address and the
-//     flow type. The token stays valid.
+//   - POST /v1/links with the token only is a preview: the masked address, the
+//     flow type, and client_id and return_to of the flow. The token stays valid.
 //   - POST /v1/links with the token and confirm = true uses the token. The device
 //     that sends it gets the session: the flow moves to that browser and continues
 //     after the code step. The risk engine evaluates it as a code submit.
@@ -202,10 +202,14 @@ func (c linkCheck) gone() *httpx.Error {
 	return e
 }
 
-// linkPreview is the response of POST /v1/links without confirm.
+// linkPreview is the response of POST /v1/links without confirm. ClientID and
+// ReturnTo are also in the problem flow_expired of a known token. With them, the link
+// page can start a new sign-in after a reload (record 0032, item 77).
 type linkPreview struct {
-	Address  string `json:"address"`
-	FlowType string `json:"flow_type"`
+	Address  string  `json:"address"`
+	FlowType string  `json:"flow_type"`
+	ClientID string  `json:"client_id"`
+	ReturnTo *string `json:"return_to"`
 }
 
 // linkResult is the response of POST /v1/links with confirm.
@@ -214,11 +218,11 @@ type linkResult struct {
 	FlowType string `json:"flow_type"`
 }
 
-// previewLink gives the masked address and the flow type of a valid token. It does
-// not use the token. The risk engine does not evaluate the preview, and an unknown
-// token does not count as an incorrect code. Cause: the preview gives no access, and
-// nobody can guess 256 random bits. The rate limit of the Flow API applies (record
-// 0032, item 68).
+// previewLink gives the masked address, the flow type, the client and the return URL
+// of the flow of a valid token. It does not use the token. The risk engine does not
+// evaluate the preview, and an unknown token does not count as an incorrect code.
+// Cause: the preview gives no access, and nobody can guess 256 random bits. The rate
+// limit of the Flow API applies (record 0032, item 68).
 func (e *Engine) previewLink(w http.ResponseWriter, r *http.Request, t *store.Tenant, token string) {
 	c, err := findLink(r.Context(), e.d.Store.Q(), t, token, time.Now(), false)
 	if err != nil {
@@ -229,7 +233,8 @@ func (e *Engine) previewLink(w http.ResponseWriter, r *http.Request, t *store.Te
 		httpx.WriteProblem(w, r, c.gone())
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, linkPreview{Address: identity.MaskEmailPreview(c.d.codeAddress()), FlowType: c.f.Type})
+	httpx.WriteJSON(w, http.StatusOK, linkPreview{Address: identity.MaskEmailPreview(c.d.codeAddress()), FlowType: c.f.Type,
+		ClientID: c.f.ClientID, ReturnTo: c.f.ReturnTo})
 }
 
 // confirmLink uses a valid token. The risk engine evaluates the request as a code
