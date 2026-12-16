@@ -9,6 +9,22 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-16
+
+### Added
+
+- A tenant can connect to LDAP or Active Directory with the module `directory.ldap` in
+  the new slot `directory`. The module uses only connections with TLS (LDAPS or
+  StartTLS). Only the `dev` role accepts LDAP without TLS. The password of the service
+  account is a tenant secret.
+- `POST /tenants/{tenant_id}/identity-imports` with the JSON body
+  `{"source": "directory"}` imports the accounts of the directory, without passwords.
+- The `migrate_credential` hook accepts `"module": "directory"` in place of a URL.
+  Then OathID does a check of the password with a bind to the directory, and makes the
+  identity at the first sign-in.
+- The core API version 1.4 adds the interface `directory.Directory/v1` for directory
+  modules.
+
 ## [0.27.1] - 2026-12-16
 
 ### Fixed
@@ -941,7 +957,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.27.1...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/oathid/oathid/compare/v0.27.1...v0.28.0
 [0.27.1]: https://github.com/oathid/oathid/compare/v0.27.0...v0.27.1
 [0.27.0]: https://github.com/oathid/oathid/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/oathid/oathid/compare/v0.25.0...v0.26.0
