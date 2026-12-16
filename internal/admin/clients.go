@@ -402,6 +402,14 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	// methodSent tells if the request body has the member
+	// token_endpoint_auth_method, also with the value of the client.
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(patch, &members); err != nil {
+		fail(w, r, httpx.E(httpx.ErrInvalidRequest, "the body is not valid JSON"))
+		return
+	}
+	_, methodSent := members["token_endpoint_auth_method"]
 	ctx := r.Context()
 	tid := tenantFrom(ctx).ID
 	var c *store.Client
@@ -429,23 +437,27 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 		version, wasFirstParty := cur.Version, cur.FirstParty
 		fromMethod, hadSecret := cur.TokenEndpointAuthMethod, cur.SecretHash != nil
 		d.apply(c)
-		// A change of the method: a change to a secret method from a method without
-		// a secret makes a new secret. The response gives it one time. A change
-		// between two secret methods keeps the secret. apply removed the secret for
-		// a method without a secret. The audit event records the change, never the
-		// secret.
-		var details map[string]any
-		if toMethod := c.TokenEndpointAuthMethod; toMethod != fromMethod {
-			details = map[string]any{"method_from": fromMethod, "method_to": toMethod}
-			switch {
-			case secretMethods[toMethod] && !secretMethods[fromMethod]:
-				var hash string
-				secret, hash = newClientSecret()
-				c.SecretHash = &hash
-				details["secret"] = "created"
-			case !secretMethods[toMethod] && hadSecret:
-				details["secret"] = "deleted"
-			}
+		// The secret: a request can send token_endpoint_auth_method with a secret
+		// method. It makes a new secret if the client comes from a method without a
+		// secret, or if the client has no stored secret. The response gives the
+		// secret one time. A change between two secret methods keeps the stored secret. A
+		// request without the member changes nothing about the secret: a client
+		// without a secret uses the secret rotation. apply removed the secret for a
+		// method without a secret. The audit event records the change of the method
+		// and the action on the secret, never the secret.
+		details := map[string]any{}
+		toMethod := c.TokenEndpointAuthMethod
+		if toMethod != fromMethod {
+			details["method_from"], details["method_to"] = fromMethod, toMethod
+		}
+		switch {
+		case methodSent && secretMethods[toMethod] && (!secretMethods[fromMethod] || !hadSecret):
+			var hash string
+			secret, hash = newClientSecret()
+			c.SecretHash = &hash
+			details["secret"] = "created"
+		case !secretMethods[toMethod] && hadSecret:
+			details["secret"] = "deleted"
 		}
 		if err := q.UpdateClient(ctx, c, version); err != nil {
 			return err

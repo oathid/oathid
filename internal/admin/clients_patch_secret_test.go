@@ -170,3 +170,86 @@ func TestClientPatchSecret(t *testing.T) {
 		t.Fatalf("audit details of a PATCH of the name: %v", ev.Details)
 	}
 }
+
+// dropSecret removes the stored secret of the client, as a change of the method
+// before release 0.33.2 did. It returns the ETag of the client.
+func (h *harness) dropSecret(tid, cid string) string {
+	h.t.Helper()
+	ctx := context.Background()
+	c, err := h.s.Q().GetClient(ctx, tid, cid)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	c.SecretHash = nil
+	if err := h.s.Q().UpdateClient(ctx, c, 0); err != nil {
+		h.t.Fatal(err)
+	}
+	return `"v` + strconv.Itoa(c.Version) + `"`
+}
+
+// TestClientPatchSecretWithoutStoredSecret: a client on a secret method can have no
+// stored secret. A PATCH with the member token_endpoint_auth_method and a secret
+// method makes a new secret for it, also with the current method. A PATCH without
+// the member makes no secret. The two content types of the body give the same
+// result.
+func TestClientPatchSecretWithoutStoredSecret(t *testing.T) {
+	h := newHarness(t)
+	tid := h.tenant("no-secret")
+	for _, ct := range []string{"application/json", "application/merge-patch+json"} {
+		cid, _ := h.clientWith(tid, "client_secret_basic")
+		path := "/tenants/" + tid + "/clients/" + cid
+		for _, tt := range []struct {
+			name     string
+			patch    map[string]any
+			from, to string // The change of the method, or "".
+			created  bool
+		}{
+			{"basic to post", map[string]any{"token_endpoint_auth_method": "client_secret_post"}, "client_secret_basic", "client_secret_post", true},
+			{"post again", map[string]any{"token_endpoint_auth_method": "client_secret_post"}, "", "", true},
+			{"post to basic", map[string]any{"token_endpoint_auth_method": "client_secret_basic"}, "client_secret_post", "client_secret_basic", true},
+			{"redirect_uris only", map[string]any{"redirect_uris": []string{"https://app.example.com/other"}}, "", "", false},
+			{"name only", map[string]any{"name": "Renamed"}, "", "", false},
+		} {
+			name := ct + ", " + tt.name
+			etag := h.dropSecret(tid, cid)
+			r := h.do("PATCH", path, h.owner, tt.patch, "If-Match", etag, "Content-Type", ct)
+			h.expect(r, 200, "")
+			secret, hasSecret := r.m(t)["client_secret"].(string)
+			hash := h.secretHash(tid, cid)
+			ev, raw := h.lastClientUpdate(tid, cid)
+			if tt.created {
+				if !strings.HasPrefix(secret, "cs_") || hash != id.HashString(secret) {
+					t.Fatalf("%s: secret %q, stored hash %q", name, secret, hash)
+				}
+				if ev.Details["secret"] != "created" || strings.Contains(raw, secret) || strings.Contains(raw, hash) {
+					t.Fatalf("%s: audit %s", name, raw)
+				}
+			} else if hasSecret || hash != "" || ev.Details["secret"] != nil {
+				t.Fatalf("%s: a PATCH without the method made a secret: %s, audit %v", name, r.body, ev.Details)
+			}
+			if ev.Details["method_from"] != nilIfEmpty(tt.from) || ev.Details["method_to"] != nilIfEmpty(tt.to) {
+				t.Fatalf("%s: audit details %v", name, ev.Details)
+			}
+		}
+		// With a stored secret, the same method again keeps the secret.
+		r := h.do("GET", path, h.owner, nil)
+		h.expect(r, 200, "")
+		r = h.do("POST", path+"/rotate-secret", h.owner, nil)
+		h.expect(r, 200, "")
+		hash := h.secretHash(tid, cid)
+		r = h.do("PATCH", path, h.owner, map[string]any{"token_endpoint_auth_method": "client_secret_basic"},
+			"If-Match", r.header.Get("ETag"), "Content-Type", ct)
+		h.expect(r, 200, "")
+		if _, ok := r.m(t)["client_secret"]; ok || h.secretHash(tid, cid) != hash {
+			t.Fatalf("%s: the same method with a stored secret changed the secret: %s", ct, r.body)
+		}
+	}
+}
+
+// nilIfEmpty returns nil for "", else s. An audit detail that is not there is nil.
+func nilIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -132,5 +133,31 @@ func TestClientPatchSecretEndToEnd(t *testing.T) {
 	}
 	if st, body := token(post.ID, *c.Secret, "client_secret_post"); st != http.StatusOK {
 		t.Fatalf("the new secret: %d %v", st, body)
+	}
+
+	// A client on a secret method without a stored secret (a change of the method
+	// in an earlier release). A PATCH without the method makes no secret. A PATCH
+	// with the method makes one, and the token endpoint accepts it.
+	legacy := create(map[string]any{"name": "Legacy", "token_endpoint_auth_method": "client_secret_basic", "grant_types": machine})
+	stored, err := e.s.Q().GetClient(context.Background(), e.tn.ID, legacy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored.SecretHash = nil
+	if err := e.s.Q().UpdateClient(context.Background(), stored, 0); err != nil {
+		t.Fatal(err)
+	}
+	if c = patch(legacy.ID, `"v2"`, map[string]any{"name": "Legacy client"}); c.Secret != nil {
+		t.Fatalf("a PATCH of the name gives a secret: %+v", c)
+	}
+	c = patch(legacy.ID, `"v3"`, map[string]any{"token_endpoint_auth_method": "client_secret_post"})
+	if c.Secret == nil || *c.Secret == *legacy.Secret {
+		t.Fatalf("client_secret_basic to client_secret_post without a stored secret: %+v", c)
+	}
+	if st, body := token(legacy.ID, *legacy.Secret, "client_secret_post"); st != http.StatusUnauthorized {
+		t.Fatalf("the secret of the create: %d %v", st, body)
+	}
+	if st, body := token(legacy.ID, *c.Secret, "client_secret_post"); st != http.StatusOK {
+		t.Fatalf("the new secret of the legacy client: %d %v", st, body)
 	}
 }
