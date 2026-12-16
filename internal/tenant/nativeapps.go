@@ -89,19 +89,33 @@ func (r *Resolver) NativeApps(ctx context.Context, t *store.Tenant) (NativeApps,
 	if r == nil || r.Store == nil {
 		return nativeAppsOf(nil), nil
 	}
+	now := r.clockTime()
 	r.mu.Lock()
 	c, ok := r.apps[t.ID]
+	gen := r.gen
 	r.mu.Unlock()
-	if ok && time.Since(c.at) < cacheTTL {
+	if ok && now.Sub(c.at) < cacheTTL {
 		return c.apps, nil
 	}
-	clients, err := r.Store.Q().ListNativeApps(ctx, t.ID)
+	v, err := r.share(ctx, flightKey(gen, "apps:"+t.ID), func() (any, error) {
+		r.loads.Add(1)
+		lctx, cancel := loadContext(ctx)
+		defer cancel()
+		clients, err := r.Store.Q().ListNativeApps(lctx, t.ID)
+		if err != nil {
+			return nil, err
+		}
+		apps := nativeAppsOf(clients)
+		runTestHook("apps.loaded")
+		r.mu.Lock()
+		if r.gen == gen {
+			r.apps[t.ID] = cachedApps{apps: apps, at: now}
+		}
+		r.mu.Unlock()
+		return apps, nil
+	})
 	if err != nil {
 		return NativeApps{}, err
 	}
-	apps := nativeAppsOf(clients)
-	r.mu.Lock()
-	r.apps[t.ID] = cachedApps{apps: apps, at: time.Now()}
-	r.mu.Unlock()
-	return apps, nil
+	return v.(NativeApps), nil
 }

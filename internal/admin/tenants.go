@@ -7,7 +7,6 @@ import (
 	"errors"
 	"maps"
 	"net/http"
-	"net/url"
 	"reflect"
 	"regexp"
 	"slices"
@@ -26,8 +25,6 @@ import (
 	"github.com/oathid/oathid/internal/tenant"
 	"github.com/oathid/oathid/module"
 )
-
-var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,62}$`)
 
 // settingsDoc is the write form of the tenant settings. A nil value means the
 // default.
@@ -459,22 +456,14 @@ type tenantDoc struct {
 	Settings settingsDoc `json:"settings"`
 }
 
-func validDomain(d string) bool {
-	if d == "" || len(d) > 253 || strings.ContainsAny(d, "/?#@ \t") {
-		return false
-	}
-	u, err := url.Parse("http://" + d)
-	return err == nil && u.Host == d && u.Hostname() != ""
-}
-
 // validate does a check of the tenant document and sets the defaults.
 func (d *tenantDoc) validate(create bool) error {
 	var e fieldErrs
-	if create && !slugRe.MatchString(d.Slug) {
+	if create && !tenant.ValidSlug(d.Slug) {
 		if d.Slug == "" {
 			e.add("/slug", "required", "")
 		} else {
-			e.add("/slug", "invalid", "the slug must match ^[a-z0-9][a-z0-9-]{1,62}$")
+			e.add("/slug", "invalid", "the slug must match "+tenant.SlugPattern)
 		}
 	}
 	d.Name = strings.TrimSpace(d.Name)
@@ -487,7 +476,7 @@ func (d *tenantDoc) validate(create bool) error {
 		v := strings.ToLower(strings.TrimSpace(*d.Domain))
 		if v == "" {
 			d.Domain = nil
-		} else if !validDomain(v) {
+		} else if !tenant.ValidDomain(v) {
 			e.add("/domain", "invalid", "the domain is a host and an optional port")
 		} else {
 			d.Domain = &v
