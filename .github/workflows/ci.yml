@@ -3,10 +3,13 @@
 # commit SHA. After all jobs pass on a push to main, the release job makes the
 # next version (record 0018).
 #
-# The job "commits" classifies the change. For a change that is only
-# documentation (scripts/hooks/classify-change.sh), the Go build and tests and
-# the image build do not run, and their checks show "skipped". The checks of
-# the commits, the workflows, the OpenAPI documents and the licenses always run.
+# The job "commits" classifies the change (scripts/hooks/classify-change.sh).
+# For a change that is only documentation, the Go build and tests, the image
+# build and the conformance suite do not run. Their checks show "skipped". The
+# checks of the commits, the workflows, the OpenAPI documents and the licenses
+# always run. A pull request compares its head with the merge base. A push to
+# main compares its head with the last release tag: thus a run that can
+# release code runs all jobs.
 #
 # Go caches: each job that uses setup-go has its own cache key. setup-go makes
 # the key from the Go version and a hash of the files in cache-dependency-path.
@@ -65,10 +68,19 @@ jobs:
       - name: Classify the change (documentation only or not)
         id: classify
         env:
+          EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          result=$(scripts/hooks/classify-change.sh "$BASE_SHA" "$HEAD_SHA")
+          # A push to main: the changes since the last release tag, not only
+          # the files of the push. A push of documentation after code that no
+          # release has thus runs all jobs. The tags come from the checkout
+          # (fetch-depth: 0).
+          if [ "$EVENT" = push ]; then
+            result=$(scripts/hooks/classify-change.sh --since-release "$HEAD_SHA")
+          else
+            result=$(scripts/hooks/classify-change.sh "$BASE_SHA" "$HEAD_SHA")
+          fi
           echo "$result"
           echo "$result" >> "$GITHUB_OUTPUT"
       - name: No JavaScript files
