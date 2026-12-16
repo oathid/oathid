@@ -3486,6 +3486,7 @@ components:
         domains:
           type: array
           default: []
+          maxItems: 100
           items:
             type: string
           description: |
@@ -3496,6 +3497,9 @@ components:
             routes no domain. A domain belongs to one connection of the tenant only: a
             domain of a different connection gets `409` with the problem `conflict`.
             Only the Admin API can add a domain.
+            A connection has a maximum of 100 domains. A connection of the type `saml`
+            is for browser flows only (record 0032, item 81): in a native flow, an
+            address of its domain gets `error.connection_unavailable`.
           example: [example.com]
         trust_email_verified:
           type: boolean

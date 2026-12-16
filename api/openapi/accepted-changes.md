@@ -19,22 +19,10 @@ go run github.com/oasdiff/oasdiff@v1.43.0 breaking --format singleline <base> <n
   sed -E 's/^error at [^,]*, in API //; s/ \[[a-z-]+\]\..*$//; s/^/- /'
 ```
 
-## Preview 3: contract part A
+## Preview 3: a maximum of 100 email domains for each connection (record 0032, item 81)
 
-The `redirect` node and the credential types `password` and `connection`.
+The server refused more than 100 domains from the first release that accepts the
+member `domains`. Thus no client of a release can send more.
 
-- POST /v1/flows added `#/components/schemas/RedirectNode` to the `step/anyOf[#/components/schemas/Step]/nodes/items` response property `oneOf` list for the response status `201`
-- GET /v1/flows/{flow_id} added `#/components/schemas/RedirectNode` to the `step/anyOf[#/components/schemas/Step]/nodes/items` response property `oneOf` list for the response status `200`
-- POST /v1/flows/{flow_id}/submit added `#/components/schemas/RedirectNode` to the `step/anyOf[#/components/schemas/Step]/nodes/items` response property `oneOf` list for the response status `200`
-- POST /v1/flows/{flow_id}/submit added `#/components/schemas/RedirectNode` to the `step/anyOf[#/components/schemas/Step]/nodes/items` response property `oneOf` list for the response status `400`
-- GET /tenants/{tenant_id}/identities/{identity_id}/credentials added the new `connection` enum value to the `data/items/type` response property for the response status `200`
-- GET /tenants/{tenant_id}/identities/{identity_id}/credentials added the new `password` enum value to the `data/items/type` response property for the response status `200`
-
-## Preview 3: module_config value can be null in a merge patch
-
-A response never gives `null` for the configuration of a slot. Only a merge patch sends it.
-
-- GET /tenants the response property `data/items/settings/module_config/additionalProperties` became nullable for the status `200`
-- POST /tenants the response property `settings/module_config/additionalProperties` became nullable for the status `201`
-- GET /tenants/{tenant_id} the response property `settings/module_config/additionalProperties` became nullable for the status `200`
-- PATCH /tenants/{tenant_id} the response property `settings/module_config/additionalProperties` became nullable for the status `200`
+- PATCH /tenants/{tenant_id}/connections/{connection_id} the `domains` request property's maxItems was set to `100` (media type: application/json)
+- PATCH /tenants/{tenant_id}/connections/{connection_id} the `domains` request property's maxItems was set to `100` (media type: application/merge-patch+json)
