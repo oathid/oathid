@@ -105,12 +105,12 @@ func lists() []list {
 				l, next, err := q.ListThemes(ctx, mixedTenant, p(c))
 				return idsOf(l, func(v *store.Theme) string { return v.ID }), next, err
 			}},
-		{name: "ListIdentities", index: "identities_pkey", want: byteOrder("idn_", mixedIDs, false),
+		{name: "ListIdentities", index: "identities_pkey", since: "0009", want: byteOrder("idn_", mixedIDs, false),
 			page: func(ctx context.Context, q *store.Q, c string) ([]string, string, error) {
 				l, next, err := q.ListIdentities(ctx, mixedTenant, store.IdentityFilter{}, p(c))
 				return idsOf(l, func(v *store.Identity) string { return v.ID }), next, err
 			}},
-		{name: "ListIdentities/identifier", index: "identities_pkey", want: []string{mixedIdentity},
+		{name: "ListIdentities/identifier", index: "identities_pkey", since: "0009", want: []string{mixedIdentity},
 			page: func(ctx context.Context, q *store.Q, c string) ([]string, string, error) {
 				f := store.IdentityFilter{IdentifierType: "email", IdentifierValue: mixedEmail}
 				l, next, err := q.ListIdentities(ctx, mixedTenant, f, p(c))

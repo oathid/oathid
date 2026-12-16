@@ -435,8 +435,10 @@ func (o *op) otherSignIn(creds []*store.Credential, target *store.Credential) (b
 }
 
 // smsSignIn tells if the identity of the flow can sign in with an SMS code: the
-// sign_in flow has the method sms_code, and the identity has a phone number of a
-// region of the tenant setting sms_countries.
+// sign_in flow has the method sms_code, and the identity has an owned phone number
+// (store.Identifier.Owned) of a region of the tenant setting sms_countries. An
+// unverified phone number from a hook, a connection or the profile step gives no
+// sign-in (store.FindSignInIdentifier).
 func (o *op) smsSignIn() (bool, error) {
 	methods, err := signInMethods(o.ctx, o.q, o.t.ID)
 	if err != nil || !slices.Contains(methods, methodSMSCode) {
@@ -447,7 +449,7 @@ func (o *op) smsSignIn() (bool, error) {
 		return false, err
 	}
 	for _, idf := range idfs {
-		if idf.Type == identity.TypePhone && slices.Contains(o.t.Settings.SMSCountries, identity.PhoneRegion(idf.Value)) {
+		if idf.Type == identity.TypePhone && idf.Owned() && slices.Contains(o.t.Settings.SMSCountries, identity.PhoneRegion(idf.Value)) {
 			return true, nil
 		}
 	}

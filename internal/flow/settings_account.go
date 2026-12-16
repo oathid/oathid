@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/oathid/oathid/internal/audit"
@@ -310,7 +311,11 @@ func (o *op) newEmail(values map[string]json.RawMessage) (string, *message, erro
 	if err != nil {
 		return "", &msgIdentifierInvalid, nil
 	}
-	if email == emailOf(ident) {
+	// Each email identifier of the identity is taken, also an unverified identifier
+	// that gets no code and no notice (emailOf). A change to it cannot complete.
+	if slices.ContainsFunc(ident.Identifiers, func(idf store.Identifier) bool {
+		return idf.Type == identity.TypeEmail && idf.Value == email
+	}) {
 		return "", &msgEmailTaken, nil
 	}
 	return email, nil, nil
