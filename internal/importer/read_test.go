@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -118,5 +119,31 @@ func TestReadLinesErrors(t *testing.T) {
 	_, err = ReadLines(bytes.NewReader([]byte("{}\n")), func([]store.ImportLine) error { return stop })
 	if !errors.Is(err, stop) || errors.As(err, &re) {
 		t.Fatalf("error %v, want the error of flush", err)
+	}
+}
+
+// Batches keeps the limits of ReadLines: 500 lines or 4 MiB in one batch.
+func TestBatches(t *testing.T) {
+	lines := make([]store.ImportLine, 1203)
+	for i := range lines {
+		lines[i] = store.ImportLine{Number: i + 1, Data: []byte("{}")}
+	}
+	var sizes []int
+	for _, b := range Batches(lines) {
+		sizes = append(sizes, len(b))
+	}
+	if !slices.Equal(sizes, []int{500, 500, 203}) {
+		t.Fatalf("batches %v", sizes)
+	}
+	big := []store.ImportLine{{Number: 1, Data: make([]byte, 3<<20)}, {Number: 2, Data: make([]byte, 2<<20)}, {Number: 3, Data: []byte("{}")}}
+	sizes = nil
+	for _, b := range Batches(big) {
+		sizes = append(sizes, len(b))
+	}
+	if !slices.Equal(sizes, []int{2, 1}) {
+		t.Fatalf("batches of large lines %v", sizes)
+	}
+	if got := Batches(nil); len(got) != 0 {
+		t.Fatalf("batches of no lines %v", got)
 	}
 }

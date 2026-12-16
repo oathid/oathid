@@ -768,6 +768,25 @@ paths:
         with an identifier of a different identity gets the error code
         `identifier_taken`. After the first sign-in with an imported hash that is not
         Argon2id with the present parameters, OathID replaces it with an Argon2id hash.
+
+        In place of the NDJSON body, the JSON body `{"source": "directory"}`
+        (`IdentityImportSource`) imports the accounts of the directory module of the
+        tenant (the slot `directory`). OathID reads the accounts page by page before
+        the response.
+
+        OathID makes one line for each account. The line has the traits of
+        the mapping of the module. It also has an identifier for each identifier
+        trait of the default identity schema, without the verified state. A line has
+        no password hash. The rules of a line of the NDJSON body apply.
+
+        If OathID cannot read the directory, it makes no job:
+
+        - `409` with the problem `conflict`: the tenant has no directory module, the
+          module configuration is not usable, or the tenant secret does not exist.
+          Also if the deployment does not let OathID connect to the address of the
+          server, or if the directory gives no accounts.
+        - `503` with the problem `service_unavailable`: the server did not give a
+          correct response.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -781,6 +800,11 @@ paths:
                 (`#/components/schemas/IdentityImportLine`).
             example: |
               {"traits":{"email":"ada@example.com","name":"Ada"},"identifiers":[{"type":"email","value":"ada@example.com","verified":true}],"credentials":[{"type":"password","hash":"$2b$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW"}]}
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IdentityImportSource'
+            example:
+              source: directory
       responses:
         '202':
           description: The job is in the queue.
@@ -2265,14 +2289,18 @@ components:
         migrate_credential:
           description: |
             The request of this hook contains a password, thus its `url` must use
-            `https`.
-          allOf:
-            - $ref: '#/components/schemas/HookConfig'
-            - type: [object, 'null']
-              properties:
-                url:
-                  type: string
-                  pattern: '^https://'
+            `https`. In place of `url`, `module` = `directory` makes OathID do the
+            check of the password with a bind to the directory module of the tenant
+            (`ModuleHookConfig`).
+          oneOf:
+            - allOf:
+                - $ref: '#/components/schemas/HookConfig'
+                - type: [object, 'null']
+                  properties:
+                    url:
+                      type: string
+                      pattern: '^https://'
+            - $ref: '#/components/schemas/ModuleHookConfig'
     HookConfig:
       type: [object, 'null']
       required: [url]
@@ -2296,6 +2324,38 @@ components:
             The Standard Webhooks secret: `whsec_` and 16 to 64 bytes in standard
             Base64. It is required when you add a hook. OathID never returns it.
             A merge patch without `secret` keeps the stored secret.
+    ModuleHookConfig:
+      type: object
+      description: |
+        A `migrate_credential` hook without a URL. OathID does the check of the
+        password with the module of the tenant. The results are the results of the
+        hook:
+
+        - A correct password gives `migrate` with the traits of the mapping of the
+          module. No identifier of the new identity has the verified state.
+        - An incorrect password gives `reject`.
+        - An unknown identifier gives `not_found`.
+        - A different error gives the failure policy.
+
+        The hook is possible only with a module in the slot `directory`. Else the
+        response is `validation_failed` with the pointer
+        `/settings/hooks/migrate_credential/module`. The hook has no `secret`:
+        OathID ignores a secret.
+      required: [module]
+      properties:
+        module:
+          type: string
+          enum: [directory]
+          description: '`directory`: a bind to the directory module of the tenant.'
+        timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 10000
+          default: 2000
+        failure_policy:
+          type: string
+          enum: [fail_closed, fail_open]
+          default: fail_closed
     Tenant:
       type: object
       required: [id, slug, name, issuer, ui_url, settings, created_at, updated_at]
@@ -2708,6 +2768,20 @@ components:
                   A password hash in the PHC string format or the bcrypt format: it
                   starts with `$argon2id$`, `$pbkdf2-sha256$`, `$scrypt$`, `$2a$`,
                   `$2b$` or `$2y$`.
+    IdentityImportSource:
+      type: object
+      description: |
+        The JSON body of an identity import from a source of the tenant, in place of
+        the NDJSON body.
+      required: [source]
+      properties:
+        source:
+          type: string
+          enum: [directory]
+          description: |
+            `directory`: the accounts of the directory module of the tenant (the slot
+            `directory`).
+          example: directory
     IdentityImportError:
       type: object
       description: One line with an error. It contains no value from the file.

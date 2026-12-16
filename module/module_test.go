@@ -181,7 +181,7 @@ func TestCheckAndSelected(t *testing.T) {
 	if got := module.Selected(map[string]string{module.SlotKeyDriver: "keys.test_c"}, module.SlotKeyDriver); got != "keys.test_c" {
 		t.Fatalf("Selected: %q", got)
 	}
-	if got := module.Slots(); !slices.Equal(got, []string{"email.sender", "keys.driver", "sms.provider"}) {
+	if got := module.Slots(); !slices.Equal(got, []string{"directory", "email.sender", "keys.driver", "sms.provider"}) {
 		t.Fatalf("Slots: %v", got)
 	}
 	// The slot sms.provider has no built-in module.
@@ -258,12 +258,12 @@ func TestCatalog(t *testing.T) {
 			t.Errorf("LookupInterface(%s): %+v", i.ID, got)
 		}
 	}
-	want := []string{"audit.Sink/v1", "email.Sender/v1", "intelligence.Source/v1", "keys.Driver/v1",
+	want := []string{"audit.Sink/v1", "directory.Directory/v1", "email.Sender/v1", "intelligence.Source/v1", "keys.Driver/v1",
 		"replication.Replicator/v1", "sms.Sender/v1", "social.Provider/v1"}
 	if !slices.Equal(ids, want) {
 		t.Fatalf("Interfaces: %v", ids)
 	}
-	if got := module.CoreAPI().String(); got != "1.3" {
+	if got := module.CoreAPI().String(); got != "1.4" {
 		t.Fatalf("CoreAPI: %s", got)
 	}
 	for _, c := range []struct {
@@ -274,6 +274,7 @@ func TestCatalog(t *testing.T) {
 		{module.EmailSenderV1.Info(), module.InterfaceInfo{ID: "email.Sender/v1", Slot: "email.sender", Builtin: "email.smtp", Since: module.CoreAPIv1_1}},
 		{module.SMSSenderV1.Info(), module.InterfaceInfo{ID: "sms.Sender/v1", Slot: "sms.provider", Since: module.CoreAPIv1_1}},
 		{module.SocialProviderV1.Info(), module.InterfaceInfo{ID: "social.Provider/v1", Since: module.CoreAPIv1_1}},
+		{module.DirectoryV1.Info(), module.InterfaceInfo{ID: "directory.Directory/v1", Slot: "directory", Since: module.CoreAPIv1_4}},
 	} {
 		if c.got != c.want {
 			t.Errorf("catalog entry %+v, want %+v", c.got, c.want)

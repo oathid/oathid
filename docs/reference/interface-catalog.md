@@ -32,6 +32,7 @@ procedure with `oathid build`.
 | `email.Sender/v1` | `github.com/oathid/oathid/ext/email` | 1.1 | `email.sender` | `email.smtp` | Current |
 | `sms.Sender/v1` | `github.com/oathid/oathid/ext/sms` | 1.1 | `sms.provider` | None | Current |
 | `social.Provider/v1` | `github.com/oathid/oathid/ext/social` | 1.1 | None | None | Current |
+| `directory.Directory/v1` | `github.com/oathid/oathid/ext/directory` | 1.4 | `directory` | None | Current |
 
 The package `github.com/oathid/oathid/module` has a variable for each interface. Use
 it to register a module:
@@ -45,6 +46,7 @@ it to register a module:
 | `email.Sender/v1` | `module.EmailSenderV1` |
 | `sms.Sender/v1` | `module.SMSSenderV1` |
 | `social.Provider/v1` | `module.SocialProviderV1` |
+| `directory.Directory/v1` | `module.DirectoryV1` |
 
 The interfaces `email.Sender/v1`, `sms.Sender/v1` and `social.Provider/v1` are the
 connector interfaces. A connector sends messages to a person, or signs in a person
@@ -166,6 +168,34 @@ slot: the type of a connection of the tenant selects the module.
   The presets `google`, `apple` and `microsoft` are configurations of `social.oidc`.
   The presets `facebook` and `github` are configurations of `social.oauth2`.
 
+### directory.Directory/v1
+
+A directory module reads the accounts of a directory, for example LDAP or Active
+Directory, and does a check of the password of an account.
+
+| Method | Function |
+|---|---|
+| `Accounts(ctx, request, page)` | Reads all the accounts of the directory, page by page. It calls `page` for each page. |
+| `Authenticate(ctx, request, login, password)` | Does a check of the password of the account with the login identifier. Returns the account if the password is correct. |
+
+- The request gives the tenant ID and the member `directory` of
+  `settings.module_config` of the tenant.
+- An account has the traits of an identity: a JSON object. The configuration of the
+  module gives the traits and their source in the account.
+- `Authenticate` returns `directory.ErrNoAccount` if the directory has no account with
+  the login identifier, and `directory.ErrWrongPassword` if the password is not
+  correct. An empty password is never correct.
+- An error that wraps `directory.ErrConfig` tells that the configuration of the module
+  for the tenant is not usable.
+- The slot `directory` has no built-in module. The core uses the directory of the
+  tenant for two operations:
+  - The identity import with the body `{"source": "directory"}` reads all the accounts.
+    See [Import identities](../how-to/import-identities.md).
+  - The `migrate_credential` hook with `"module": "directory"` does a check of the
+    password of an identifier that is not in the store.
+- The core has the module `directory.ldap` for LDAP and Active Directory. See
+  [Connect to LDAP and Active Directory](../how-to/ldap-directory.md).
+
 ### Rules for connectors
 
 - Do not write personal data or a one-time code to a log or a metric. For example, an
@@ -181,6 +211,7 @@ slot: the type of a connection of the tenant selects the module.
 | `keys.driver` | `keys.Driver/v1` | `keys.local` | Not permitted |
 | `email.sender` | `email.Sender/v1` | `email.smtp` | Permitted |
 | `sms.provider` | `sms.Sender/v1` | None (`sms.console` in the dev role) | Permitted |
+| `directory` | `directory.Directory/v1` | None | Permitted |
 
 The Admin API sets the slots in the member `settings.modules` of a tenant:
 
@@ -257,7 +288,8 @@ starts with `/settings/module_config/<slot>`:
 | `not_found` | The binary does not have the module of the slot, thus the configuration cannot get a check. |
 
 The built-in modules `keys.local`, `email.smtp` and `sms.console` have no module
-configuration.
+configuration. The configuration of `directory.ldap` is in
+[Connect to LDAP and Active Directory](../how-to/ldap-directory.md).
 
 `GET /admin/v1/modules` lists the modules of the binary with the slot, the display name,
 the interface and the configuration schema of each module. The admin app makes the form
@@ -520,6 +552,7 @@ func init() {
 | 1.1 | The configuration schema of a module (`module.Info.ConfigSchema`) and the connector interfaces `email.Sender/v1`, `sms.Sender/v1` and `social.Provider/v1` |
 | 1.2 | The permissions of a module: `module.Info.Name`, `module.Info.Hosts`, `module.Info.PII`, the marker `x-oathid-secret` of a configuration schema, and the methods `Secret`, `HTTPClient` and `PII` of `module.Context` |
 | 1.3 | The hosts of a tenant: the marker `x-oathid-host` of a configuration schema, and the methods `TenantHTTPClient` and `Dial` of `module.Context` |
+| 1.4 | The interface `directory.Directory/v1` |
 
 A module gives the core API version that is necessary for it. Use the variable of the
 version in the package `module`, for example `module.CoreAPIv1_0`. A module cannot
@@ -530,7 +563,7 @@ is necessary for the module, the variable does not exist. Then the Go compiler s
 the build of the binary with this message:
 
 ```text
-undefined: module.CoreAPIv1_4
+undefined: module.CoreAPIv1_5
 ```
 
 `oathid build` then shows a message. The message gives the module, the core API version

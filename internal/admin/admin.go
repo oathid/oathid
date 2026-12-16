@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/oathid/oathid/internal/audit"
+	"github.com/oathid/oathid/internal/hooks"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/importer"
@@ -38,6 +39,9 @@ type Deps struct {
 	Dev bool
 	// Intel tells which intelligence bundles are loaded. Nil: no bundle is loaded.
 	Intel IntelState
+	// Directories gives the directory module of a tenant, for the identity import
+	// with the source directory. Nil: the import refuses that source.
+	Directories hooks.Directories
 }
 
 // IntelState tells which intelligence bundles are loaded. intel.Set implements it.

@@ -1,11 +1,13 @@
 package importer
 
 import (
+	"encoding/json"
 	"math/rand/v2"
 	"strings"
 	"testing"
 
 	"github.com/oathid/oathid/internal/httpx"
+	"github.com/oathid/oathid/internal/identity"
 )
 
 const validHash = "$2b$05$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW"
@@ -132,5 +134,25 @@ func TestSchemaError(t *testing.T) {
 	}
 	if e := schemaError(httpx.E(httpx.ErrNotFound, ""), props); e != nil {
 		t.Fatalf("a different error: %+v", e)
+	}
+}
+
+// The line of a directory account has the traits and an unverified identifier for
+// each identifier trait with a text value. It has no credentials.
+func TestDirectoryLine(t *testing.T) {
+	props := []identity.Property{{Name: "email", Identifier: "email"}, {Name: "phone", Identifier: "phone"}, {Name: "name"}}
+	for traits, want := range map[string]string{
+		`{"email":"Ada@Example.com","name":"Ada"}`:     `{"identifiers":[{"type":"email","value":"Ada@Example.com","verified":false}],"traits":{"email":"Ada@Example.com","name":"Ada"}}`,
+		`{"email":"a@example.com","phone":"+4420794"}`: `{"identifiers":[{"type":"email","value":"a@example.com","verified":false},{"type":"phone","value":"+4420794","verified":false}],"traits":{"email":"a@example.com","phone":"+4420794"}}`,
+		`{"name":"No Mail","email":""}`:                `{"identifiers":[],"traits":{"name":"No Mail","email":""}}`,
+		`not json`:                                     `{"identifiers":[],"traits":{}}`,
+	} {
+		if got := string(DirectoryLine(props, json.RawMessage(traits))); got != want {
+			t.Errorf("%s: %s", traits, got)
+		}
+	}
+	long := `{"name":"` + strings.Repeat("x", MaxLine) + `"}`
+	if got := DirectoryLine(props, json.RawMessage(long)); got != nil {
+		t.Fatalf("a long line has data: %d bytes", len(got))
 	}
 }

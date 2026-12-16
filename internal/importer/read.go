@@ -28,6 +28,25 @@ const (
 	batchBytes = 4 << 20
 )
 
+// Batches divides lines into batches for the store, with the limits of ReadLines:
+// batchLines lines or batchBytes bytes. Thus the memory of one statement does not
+// depend on the number or the size of the lines.
+func Batches(lines []store.ImportLine) [][]store.ImportLine {
+	var out [][]store.ImportLine
+	start, size := 0, 0
+	for i, l := range lines {
+		size += len(l.Data)
+		if i+1-start >= batchLines || size >= batchBytes {
+			out = append(out, lines[start:i+1])
+			start, size = i+1, 0
+		}
+	}
+	if start < len(lines) {
+		out = append(out, lines[start:])
+	}
+	return out
+}
+
 // ReadError is an error of the reader of the body, for example a body that is larger
 // than the limit (*http.MaxBytesError).
 type ReadError struct{ Err error }

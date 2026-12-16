@@ -84,7 +84,7 @@ Run `oathid version` with the new binary:
 
 ```text
 oathid 1.4.0 (commit none, built unknown)
-core API 1.3
+core API 1.4
 modules:
   ID           INTERFACE        CORE API
   email.smtp   email.Sender/v1  1.2
@@ -114,8 +114,8 @@ not have that version, the build stops with this message:
 
 ```text
 oathid: build: the module example.com/acme/keys is not compatible with OathID v1.4.0.
-  The module must have the core API version 1.4. OathID v1.4.0 has the core API versions 1.0, 1.1, 1.2, 1.3.
-  Use a release of OathID with the core API version 1.4, or a release of the module for the core API version 1.3.
+  The module must have the core API version 1.5. OathID v1.4.0 has the core API versions 1.0, 1.1, 1.2, 1.3, 1.4.
+  Use a release of OathID with the core API version 1.5, or a release of the module for the core API version 1.4.
 ```
 
 The `go.mod` file of a module gives the oldest OathID release for the module. If that

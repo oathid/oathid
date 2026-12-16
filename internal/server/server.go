@@ -146,11 +146,15 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	a.Tenants = tenant.NewResolver(s, fallback)
 	a.Sessions = session.New(s)
 	a.Risk = risk.New(s)
+	conns := connectors.NewSet(connectors.Config{Dev: cfg.Dev, Core: km.ModuleCore()})
 	a.Hooks = hooks.New(km.MasterKey())
 	a.Hooks.SetDev(cfg.Dev)
+	// A migrate_credential hook with the module directory uses the directory module
+	// of the tenant (record 0032, item 71).
+	a.Hooks.SetDirectories(conns)
 	a.Flows = flow.New(flow.Deps{
 		Store: s, Tenants: a.Tenants, Sessions: a.Sessions, Keys: km, Risk: a.Risk, Hooks: a.Hooks, Breached: a.Intel,
-		Connectors: connectors.NewSet(connectors.Config{Dev: cfg.Dev, Core: km.ModuleCore()}),
+		Connectors: conns,
 		// Only the dev role accepts http URLs of a connection (record 0032, item 70).
 		Upstream: upstream.NewClient(upstream.Config{AllowedNetworks: allowed, AllowHTTP: cfg.Dev}),
 		Dev:      cfg.Dev,
@@ -167,7 +171,7 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	a.Admin = admin.New(admin.Deps{
 		Store: s, Keys: km, Tenants: a.Tenants, Sessions: a.Sessions, Risk: a.Risk,
 		RateLimit: httpx.NewRateLimiter(PolicyAdmin, rl.Admin, rl.Window),
-		Dev:       cfg.Dev, Intel: a.Intel,
+		Dev:       cfg.Dev, Intel: a.Intel, Directories: conns,
 	})
 	a.Worker = events.NewWorker(events.WorkerConfig{
 		Store: s, MasterKey: km.MasterKey(), SMTPURL: cfg.SMTPURL, Console: consoleEmail(cfg), Dev: cfg.Dev,
