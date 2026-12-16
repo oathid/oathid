@@ -3,6 +3,11 @@
 // fields. It enforces each declaration, and it writes each read of a secret or a PII
 // field to the audit log of the tenant. Record 0011 gives the extension system.
 //
+// The host of a member with "x-oathid-host": true of the configuration of a module
+// is an outbound host of the module. The module can call it only for the tenant of
+// the configuration (record 0032, item 72). The client and the dialer for these
+// hosts use the rules of package upstream (record 0032, items 19 and 70).
+//
 // Core implements module.Core. The core sets it in the module.Context of each
 // module that it makes.
 package modaccess
@@ -13,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -23,6 +29,7 @@ import (
 	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/modconfig"
 	"github.com/oathid/oathid/internal/store"
+	"github.com/oathid/oathid/internal/upstream"
 	"github.com/oathid/oathid/module"
 )
 
@@ -42,11 +49,38 @@ const ClientTimeout = 10 * time.Second
 type Core struct {
 	store *store.Store
 	mk    *keys.MasterKey
+	// upstream is the configuration of the client and the dialer of the hosts of
+	// the tenants.
+	upstream upstream.Config
+	// transport is the transport of the clients of TenantHTTPClient. All modules
+	// and tenants use it, thus the connections stay open for the next call. The
+	// guard of a client examines each request before the transport gets it.
+	transport http.RoundTripper
 }
+
+// An Option changes a value of the Core of New.
+type Option func(*Core)
+
+// Upstream sets the configuration of the client and the dialer of
+// Context.TenantHTTPClient and Context.Dial: the allowed networks
+// (OATHID_UPSTREAM_ALLOWED_NETWORKS) and, in the dev role only, http. The timeout of
+// the configuration is the timeout of one request. Without Upstream, the client
+// uses https only and refuses each private network.
+func Upstream(cfg upstream.Config) Option { return func(c *Core) { c.upstream = cfg } }
 
 // New makes the core part for the accesses of the modules. mk decrypts the tenant
 // secrets.
-func New(s *store.Store, mk *keys.MasterKey) *Core { return &Core{store: s, mk: mk} }
+func New(s *store.Store, mk *keys.MasterKey, opts ...Option) *Core {
+	c := &Core{store: s, mk: mk}
+	for _, o := range opts {
+		o(c)
+	}
+	if c.upstream.Timeout <= 0 {
+		c.upstream.Timeout = ClientTimeout
+	}
+	c.transport = upstream.NewClient(c.upstream).Transport
+	return c
+}
 
 // Access returns the access of the module of the entry.
 func (c *Core) Access(e module.Entry) module.Access {
@@ -67,6 +101,65 @@ type access struct {
 func (a *access) HTTPClient() *http.Client {
 	c := *a.client
 	return &c
+}
+
+// TenantHTTPClient returns a client for the declared hosts of the module and the
+// hosts of its configuration for the tenant. The client uses the rules of package
+// upstream, and it does not follow redirects.
+func (a *access) TenantHTTPClient(ctx context.Context, tenantID string) (*http.Client, error) {
+	hosts, err := a.tenantHosts(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Client{
+		Timeout:   a.core.upstream.Timeout,
+		Transport: hostGuard{module: a.e.ID, tenant: tenantID, hosts: hosts, next: a.core.transport},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}, nil
+}
+
+// Dial connects to the address for the tenant. The host must be a declared host of
+// the module or a host of its configuration for the tenant. The dialer of package
+// upstream examines the address of the connection.
+func (a *access) Dial(ctx context.Context, tenantID, network, address string) (net.Conn, error) {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, fmt.Errorf("modaccess: the address is not a host and a port: %w", err)
+	}
+	hosts, err := a.tenantHosts(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if !module.MatchHost(hosts, host) {
+		if len(host) > maxLoggedHost {
+			host = host[:maxLoggedHost]
+		}
+		slog.WarnContext(ctx, "an outbound connection of a module was refused", "module", a.e.ID, "host", host, "tenant", tenantID)
+		return nil, fmt.Errorf("%w: the module %s cannot connect to the host %q for the tenant", module.ErrNotPermitted, a.e.ID, host)
+	}
+	return a.core.upstream.DialContext(ctx, network, address)
+}
+
+// tenantHosts returns the declared hosts of the module and the hosts of its
+// configuration for the tenant: the members with "x-oathid-host": true. The core
+// reads the configuration from the store: the module cannot add a host.
+func (a *access) tenantHosts(ctx context.Context, tenantID string) ([]string, error) {
+	hosts := slices.Clone(a.e.Hosts)
+	t, err := a.core.store.Q().GetTenant(ctx, tenantID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, a.refuse(ctx, "host", tenantID, "", "the tenant does not exist")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("modaccess: read the tenant: %w", err)
+	}
+	for _, r := range modconfig.HostRefs(t.Settings.Modules, t.Settings.ModuleConfig) {
+		if r.Module == a.e.ID && !slices.Contains(hosts, r.Host) {
+			hosts = append(hosts, r.Host)
+		}
+	}
+	return hosts, nil
 }
 
 // Secret returns the value of the tenant secret with the name. The configuration of
@@ -238,6 +331,8 @@ func GuardHosts(moduleID string, hosts []string, next http.RoundTripper) http.Ro
 
 type hostGuard struct {
 	module string
+	// tenant is the tenant of a client of TenantHTTPClient, or empty.
+	tenant string
 	hosts  []string
 	next   http.RoundTripper
 }
@@ -254,6 +349,11 @@ func (g hostGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 		host = host[:maxLoggedHost]
 	}
 	// The log has the host, not the path or the query: they can contain a secret.
+	if g.tenant != "" {
+		slog.WarnContext(req.Context(), "an outbound call of a module was refused", "module", g.module, "host", host, "tenant", g.tenant)
+		return nil, fmt.Errorf("%w: the host %q is not a declared host of the module %s or a host of its configuration for the tenant",
+			module.ErrNotPermitted, host, g.module)
+	}
 	slog.WarnContext(req.Context(), "an outbound call of a module was refused", "module", g.module, "host", host)
 	return nil, fmt.Errorf("%w: the module %s did not declare the host %q", module.ErrNotPermitted, g.module, host)
 }

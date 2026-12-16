@@ -42,7 +42,7 @@ import (
 // version is necessary for a module, an older core does not have its variable. Then
 // the Go compiler stops the build of the binary with this message:
 //
-//	undefined: module.CoreAPIv1_3
+//	undefined: module.CoreAPIv1_4
 //
 // In a new major version of the core API, the core removes the variables of the
 // previous major version. Then the build of a module for the previous major version
@@ -66,10 +66,14 @@ var (
 	// a configuration schema, and the methods Secret, HTTPClient and PII of
 	// Context.
 	CoreAPIv1_2 = APIVersion{major: 1, minor: 2}
+	// CoreAPIv1_3 is the core API version 1.3: the hosts of the configuration of a
+	// tenant. These are the member "x-oathid-host" of a configuration schema, and
+	// the methods TenantHTTPClient and Dial of Context.
+	CoreAPIv1_3 = APIVersion{major: 1, minor: 3}
 )
 
 // CoreAPI returns the newest core API version of this core.
-func CoreAPI() APIVersion { return CoreAPIv1_2 }
+func CoreAPI() APIVersion { return CoreAPIv1_3 }
 
 // Major returns the major version.
 func (v APIVersion) Major() int { return v.major }
@@ -137,6 +141,14 @@ type Info[T any] struct {
 	// configuration is the name of a secret, never a secret value. The module reads
 	// the secret with Context.Secret. Core API 1.2 or newer is necessary for such
 	// a member.
+	//
+	// A member of the "properties" of the root schema with "x-oathid-host": true
+	// gives an endpoint of the module for the tenant. An example is the URL of an
+	// SMS gateway. Its type must be "string". The value is an absolute URL with a
+	// host (for example "https://sms.example.com/send"), or a host with an optional
+	// port (for example "smsc.example.com:2775"). Context.TenantHTTPClient and
+	// Context.Dial let the module connect to the host of the value for the tenant.
+	// Core API 1.3 or newer is necessary for such a member.
 	ConfigSchema json.RawMessage
 	// Name is the display name of the module, for example "Twilio". The Admin API
 	// gives it. If Name is empty, the Admin API gives the module ID. Its maximum
@@ -181,6 +193,11 @@ type Entry struct {
 	// true, in sequence. The value of such a member in the configuration of a
 	// tenant is the name of a tenant secret that the module can read.
 	Secrets []string
+	// HostMembers are the members of the configuration schema with
+	// "x-oathid-host": true, in sequence. The host of the value of such a member in
+	// the configuration of a tenant is an outbound host of the module for that
+	// tenant.
+	HostMembers []string
 	// Hosts are the outbound hosts that the module can call.
 	Hosts []string
 	// PII are the fields of personal data that the module can read.
@@ -226,7 +243,7 @@ func Register[T any](iface *Interface[T], m Info[T]) {
 			m.ID, iface.info.ID, iface.info.Since, m.CoreAPI))
 	}
 	var schema json.RawMessage
-	var secrets []string
+	var secrets, hostMembers []string
 	if len(m.ConfigSchema) > 0 {
 		if m.CoreAPI.Less(CoreAPIv1_1) {
 			panic(fmt.Sprintf("module: Register: the module %s has a configuration schema, which needs core API 1.1 or newer: the module gives %s",
@@ -237,7 +254,7 @@ func Register[T any](iface *Interface[T], m Info[T]) {
 		}
 		schema = bytes.Clone(m.ConfigSchema)
 		var err error
-		if secrets, err = secretMembers(schema); err != nil {
+		if secrets, hostMembers, err = markedMembers(schema); err != nil {
 			panic(fmt.Sprintf("module: Register: the configuration schema of the module %s: %v", m.ID, err))
 		}
 	}
@@ -248,10 +265,14 @@ func Register[T any](iface *Interface[T], m Info[T]) {
 		panic(fmt.Sprintf("module: Register: the module %s declares a name, hosts, PII fields or secrets, which need core API 1.2 or newer: the module gives %s",
 			m.ID, m.CoreAPI))
 	}
+	if len(hostMembers) > 0 && m.CoreAPI.Less(CoreAPIv1_3) {
+		panic(fmt.Sprintf("module: Register: the module %s has members with %s, which need core API 1.3 or newer: the module gives %s",
+			m.ID, hostKeyword, m.CoreAPI))
+	}
 	newT := m.New
 	r := &registered{
 		Entry: Entry{ID: m.ID, Interface: iface.info.ID, CoreAPI: m.CoreAPI, ConfigSchema: schema,
-			Name: m.Name, Secrets: secrets, Hosts: slices.Clone(m.Hosts), PII: slices.Clone(m.PII)},
+			Name: m.Name, Secrets: secrets, HostMembers: hostMembers, Hosts: slices.Clone(m.Hosts), PII: slices.Clone(m.PII)},
 		newAny: func(c Context) (any, error) { return newT(c) },
 	}
 	mu.Lock()
@@ -285,6 +306,7 @@ func (r *registered) entry() Entry {
 	e := r.Entry
 	e.ConfigSchema = bytes.Clone(e.ConfigSchema)
 	e.Secrets = slices.Clone(e.Secrets)
+	e.HostMembers = slices.Clone(e.HostMembers)
 	e.Hosts = slices.Clone(e.Hosts)
 	e.PII = slices.Clone(e.PII)
 	return e

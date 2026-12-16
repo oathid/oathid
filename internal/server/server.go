@@ -133,7 +133,7 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	}
 	// Each module gets the accesses that it declared (issue #30).
 	if km.ModuleCore() == nil {
-		km.SetModuleCore(modaccess.New(s, km.MasterKey()))
+		km.SetModuleCore(modaccess.New(s, km.MasterKey(), modaccess.Upstream(moduleUpstream(cfg, allowed))))
 	}
 	a := &App{Cfg: cfg, Store: s, Keys: km, Build: BuildInfo{Version: "dev", Commit: "none", Date: "unknown"}, trusted: trusted,
 		Intel: &intel.Set{}}
@@ -363,11 +363,23 @@ func open(ctx context.Context, cfg config.Config) (*store.Store, *keys.Manager, 
 		s.Close()
 		return nil, nil, err
 	}
+	allowed, err := upstream.ParseNetworks(cfg.UpstreamAllowedNetworks)
+	if err != nil {
+		s.Close()
+		return nil, nil, fmt.Errorf("OATHID_UPSTREAM_ALLOWED_NETWORKS: %w", err)
+	}
 	km := keys.NewManager(s, mk)
 	// The dev seed can make the key driver of a tenant before New: set the core
 	// part of the modules first.
-	km.SetModuleCore(modaccess.New(s, mk))
+	km.SetModuleCore(modaccess.New(s, mk, modaccess.Upstream(moduleUpstream(cfg, allowed))))
 	return s, km, nil
+}
+
+// moduleUpstream returns the configuration of the client and the dialer for the
+// hosts of the module configurations of the tenants (record 0032, item 72). It uses
+// the rules of the upstream connections: only the dev role accepts http (item 70).
+func moduleUpstream(cfg config.Config, allowed []netip.Prefix) upstream.Config {
+	return upstream.Config{AllowedNetworks: allowed, AllowHTTP: cfg.Dev, Timeout: modaccess.ClientTimeout}
 }
 
 // MigrateUp applies the migrations.

@@ -30,6 +30,14 @@ func init() {
 			"required": ["region"], "additionalProperties": false}`)})
 	module.Register(module.SMSSenderV1, module.Info[sms.Sender]{ID: "sms.test", CoreAPI: module.CoreAPIv1_1,
 		New: func(module.Context) (sms.Sender, error) { return nopSMS{}, nil }})
+	// sms.test_host has three members with "x-oathid-host": true. The schema
+	// examines the path of the member api.
+	module.Register(module.SMSSenderV1, module.Info[sms.Sender]{ID: "sms.test_host", CoreAPI: module.CoreAPIv1_3,
+		New: func(module.Context) (sms.Sender, error) { return nopSMS{}, nil },
+		ConfigSchema: json.RawMessage(`{"type": "object", "properties": {
+			"url": {"type": "string", "x-oathid-host": true},
+			"api": {"type": "string", "x-oathid-host": true, "pattern": "/send$"},
+			"relay": {"type": "string", "x-oathid-host": true}}, "additionalProperties": false}`)})
 }
 
 func settingsMember(t *testing.T, r resp, name string) map[string]any {
@@ -201,4 +209,48 @@ func TestModuleConfigOfModuleNotInBinary(t *testing.T) {
 		"/settings/module_config/email.sender", "not_found")
 	// The removal of the configuration needs no check.
 	h.expect(patchSettings(h, tid, map[string]any{"module_config": nil}), 200, "")
+}
+
+// A member with "x-oathid-host": true must have a valid host, and a URL without user
+// information. Outside the dev role, an http URL gets an error: only the dev role
+// accepts http (record 0032, items 70 and 72). A URL of a different scheme is a
+// rule of the schema of the module.
+func TestHostMemberValidation(t *testing.T) {
+	h := newHarness(t)
+	dev := newHarnessWith(t, func(d *admin.Deps) { d.Dev = true })
+	withHost := func(cfg map[string]any) map[string]any {
+		return map[string]any{"modules": map[string]any{"sms.provider": "sms.test_host"}, "module_config": map[string]any{"sms.provider": cfg}}
+	}
+	const p = "/settings/module_config/sms.provider"
+	for _, c := range []struct {
+		name    string
+		cfg     map[string]any
+		pointer string
+	}{
+		{"http URL outside the dev role", map[string]any{"url": "http://sms.example.com/send"}, p + "/url"},
+		{"http URL in uppercase", map[string]any{"url": "HTTP://sms.example.com/send"}, p + "/url"},
+		{"URL with user information", map[string]any{"url": "https://user:pw@sms.example.com/send"}, p + "/url"},
+		{"URL without a host", map[string]any{"url": "https:///send"}, p + "/url"},
+		{"host that is not a host", map[string]any{"relay": "smsc example:2775"}, p + "/relay"},
+		{"wildcard", map[string]any{"relay": "*.example.com"}, p + "/relay"},
+		// One error for a member with an error of the schema and an http URL.
+		{"http URL with an error of the schema", map[string]any{"api": "http://sms.example.com/x"}, p + "/api"},
+		{"DNS name in brackets", map[string]any{"relay": "[smsc.example.com]:2775"}, p + "/relay"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			expectFieldError(t, h, createTenant(h, "bad", withHost(c.cfg)), c.pointer, "invalid")
+		})
+	}
+	for i, cfg := range []map[string]any{
+		{"url": "https://sms.example.com/send", "relay": "smsc.example.com:2775"},
+		{"url": "ldaps://dir.example.com", "relay": "[2001:db8::5]:2775"},
+		{"relay": "10.20.0.5"},
+	} {
+		h.expect(createTenant(h, "good-"+strconv.Itoa(i), withHost(cfg)), 201, "")
+		h.expect(patchSettings(h, h.tenant("patch-"+strconv.Itoa(i)), withHost(cfg)), 200, "")
+	}
+	// A change with an http URL also gets the error.
+	expectFieldError(t, h, patchSettings(h, h.tenant("patch-http"), withHost(map[string]any{"url": "http://sms.example.com"})), p+"/url", "invalid")
+	// The dev role accepts an http URL.
+	dev.expect(createTenant(dev, "dev", withHost(map[string]any{"url": "http://gateway:8080/send"})), 201, "")
 }

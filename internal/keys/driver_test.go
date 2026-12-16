@@ -10,6 +10,7 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -347,6 +348,12 @@ type testAccess string
 func (a testAccess) Secret(context.Context, string, string) (string, error) { return string(a), nil }
 func (a testAccess) HTTPClient() *http.Client                               { return &http.Client{} }
 func (a testAccess) PII(context.Context, string, string, string) (json.RawMessage, error) {
+	return nil, errors.New("not used")
+}
+func (a testAccess) TenantHTTPClient(context.Context, string) (*http.Client, error) {
+	return nil, errors.New("not used")
+}
+func (a testAccess) Dial(context.Context, string, string, string) (net.Conn, error) {
 	return nil, errors.New("not used")
 }
 

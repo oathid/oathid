@@ -3638,6 +3638,13 @@ components:
             `null` if the module has no configuration. A member that names a tenant
             secret has `"x-oathid-secret": true`. Its value is the name of a secret of
             `/tenants/{tenant_id}/secrets`, never a secret value.
+
+            A member that gives an endpoint of the module has `"x-oathid-host": true`.
+            It is a member of the root `properties` with the type `string`. Its value
+            is an absolute URL with a host, or a host with an optional port. The host
+            of the value is the only host that the module can call for that tenant,
+            in addition to the declared hosts of the module. Outside the `dev` role, a
+            URL with the scheme `http` gets `400 validation_failed`.
           example:
             type: object
             properties:
