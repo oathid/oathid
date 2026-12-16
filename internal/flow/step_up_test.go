@@ -467,3 +467,157 @@ func TestStepUpLevelOutOfReach(t *testing.T) {
 		t.Fatalf("session: %s", ses.raw)
 	}
 }
+
+// toStepUpStep makes a flow of the type typ (`settings` or `step_up`) of the browser
+// b that shows the step_up step. A flow of the type `settings` gets there with a
+// stale session and the action add_totp. It returns the flow ID and the nodes of the step.
+func toStepUpStep(t *testing.T, h *harness, b *browser, typ string) (string, []any) {
+	t.Helper()
+	var flowID string
+	var res result
+	if typ == typeSettings {
+		flowID, _ = startSettings(t, b)
+		makeStale(t, h, b)
+		res = b.submit(flowID, stepSettings, map[string]any{"action": "add_totp"})
+		expectStatus(t, res, http.StatusOK, "")
+	} else {
+		res = b.start(map[string]any{"type": typeStepUp, "client_id": "cli_app"})
+		expectStatus(t, res, http.StatusCreated, "")
+		flowID = res.body["id"].(string)
+	}
+	name, nodes := stepOf(t, res)
+	if name != stepStepUp {
+		t.Fatalf("no step_up step: %s", res.raw)
+	}
+	return flowID, nodes
+}
+
+// TestStepUpEmailCodeToOwnedAddress makes sure that the email code of the step_up
+// step goes to the owned email address of the identity (emailOf). The flow reads it
+// at the time of the send. The flows of the current session (the types `settings`
+// and `step_up`) do not use the identifier that the flow copied at its start. The email address changes after the
+// step_up step shows the email code:
+//   - A new address from an operator is owned: the code goes to it.
+//   - An unverified address from a hook is not owned: the identity gets no code.
+func TestStepUpEmailCodeToOwnedAddress(t *testing.T) {
+	for _, typ := range []string{typeSettings, typeStepUp} {
+		t.Run(typ+", a new owned address", func(t *testing.T) {
+			h := newHarness(t)
+			ident := h.createIdentity("ada@example.com")
+			b := h.browser()
+			signInEmail(t, h, b, "ada@example.com")
+			flowID, nodes := toStepUpStep(t, h, b, typ)
+			if buttonWith(nodes, "method", "email_code") == nil {
+				t.Fatalf("no email code: %v", nodes)
+			}
+			h.setTraits(ident.ID, map[string]any{"email": "new@example.com"}, store.IdentifierSourceAdmin)
+			expectStatus(t, b.submit(flowID, stepStepUp, map[string]any{"method": "email_code"}), http.StatusOK, "")
+			if to := h.newestEmail().To; to != "new@example.com" {
+				t.Fatalf("the code went to %s", to)
+			}
+			res := b.submit(flowID, stepCode, map[string]any{"code": h.lastCode()})
+			expectStatus(t, res, http.StatusOK, "")
+			// A flow of the type `step_up` completes. A flow of the type `settings`
+			// continues with the change.
+			if st, _ := res.body["step"].(map[string]any); st != nil && (st["name"] == stepStepUp || st["name"] == stepCode) {
+				t.Fatalf("after the code: %s", res.raw)
+			}
+		})
+		t.Run(typ+", no owned address", func(t *testing.T) {
+			h := newHarness(t)
+			ident := h.createIdentity("ada@example.com")
+			b := h.browser()
+			signInEmail(t, h, b, "ada@example.com")
+			flowID, _ := toStepUpStep(t, h, b, typ)
+			sent := h.emailCount()
+			h.setTraits(ident.ID, map[string]any{"email": addressEmail}, store.IdentifierSourceHook)
+			expectStatus(t, b.submit(flowID, stepStepUp, map[string]any{"method": "email_code"}), http.StatusBadRequest, "validation_failed")
+			if n := h.emailCount(); n != sent {
+				t.Fatalf("emails: %d, want %d", n, sent)
+			}
+		})
+	}
+}
+
+// TestSettingsStepUpEmailAfterPhone makes sure that in the flow type `settings`, the
+// step_up step offers the email code for a new owned email address. The address
+// comes after the start of the flow. The identifier of the flow is the phone number of the identity.
+func TestSettingsStepUpEmailAfterPhone(t *testing.T) {
+	h := newHarness(t)
+	h.enableSMS([]string{"GB"}, false, methodPasskey, methodEmailCode, methodSMSCode)
+	ident := h.createPhoneIdentity(map[string]any{"mobile": phoneGB}, true)
+	b := h.browser()
+	_, res := smsSignIn(t, h, b)
+	expectCompleted(t, res)
+	flowID, _ := startSettings(t, b)
+	h.setTraits(ident.ID, map[string]any{"mobile": phoneGB, "email": "new@example.com"}, store.IdentifierSourceAdmin)
+	makeStale(t, h, b)
+	res = b.submit(flowID, stepSettings, map[string]any{"action": "add_totp"})
+	expectStatus(t, res, http.StatusOK, "")
+	if name, nodes := stepOf(t, res); name != stepStepUp || buttonWith(nodes, "method", "email_code") == nil {
+		t.Fatalf("the step_up step: %s", res.raw)
+	}
+	expectStatus(t, b.submit(flowID, stepStepUp, map[string]any{"method": "email_code"}), http.StatusOK, "")
+	if to := h.newestEmail().To; to != "new@example.com" {
+		t.Fatalf("the code went to %s", to)
+	}
+}
+
+// TestSessionFlowsNeedActiveSession makes sure that a flow of the current session
+// (the types `settings` and `step_up`) stops when its session is revoked. Each request of the flow
+// gets the problem unauthenticated, as a request without a session.
+func TestSessionFlowsNeedActiveSession(t *testing.T) {
+	for _, typ := range []string{typeSettings, typeStepUp} {
+		t.Run(typ, func(t *testing.T) {
+			h := newHarness(t)
+			h.createIdentity("ada@example.com")
+			b := h.browser()
+			signInEmail(t, h, b, "ada@example.com")
+			flowID, _ := toStepUpStep(t, h, b, typ)
+			ses := b.do("GET", "/v1/session", nil, nil)
+			expectStatus(t, ses, http.StatusOK, "")
+			if _, err := h.s.Q().RevokeSession(context.Background(), h.ten.ID, ses.body["id"].(string), session.CauseAdmin, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			sent := h.emailCount()
+			expectStatus(t, b.submit(flowID, stepStepUp, map[string]any{"method": "email_code"}), http.StatusUnauthorized, "unauthenticated")
+			expectStatus(t, b.do("GET", "/v1/flows/"+flowID, nil, nil), http.StatusUnauthorized, "unauthenticated")
+			if n := h.emailCount(); n != sent {
+				t.Fatalf("emails: %d, want %d", n, sent)
+			}
+		})
+	}
+}
+
+// TestStepUpResendToOwnedAddress makes sure that a new code of the code step goes to
+// the owned email address of the identity. The flow reads it at the time of the
+// send. The email address changes after the first code of the step_up step.
+func TestStepUpResendToOwnedAddress(t *testing.T) {
+	for _, typ := range []string{typeSettings, typeStepUp} {
+		t.Run(typ, func(t *testing.T) {
+			h := newHarness(t)
+			ident := h.createIdentity("ada@example.com")
+			b := h.browser()
+			signInEmail(t, h, b, "ada@example.com")
+			flowID, _ := toStepUpStep(t, h, b, typ)
+			expectStatus(t, b.submit(flowID, stepStepUp, map[string]any{"method": "email_code"}), http.StatusOK, "")
+			if to := h.newestEmail().To; to != "ada@example.com" {
+				t.Fatalf("the first code went to %s", to)
+			}
+			h.setTraits(ident.ID, map[string]any{"email": "new@example.com"}, store.IdentifierSourceAdmin)
+			h.ageCode(flowID, resendInterval)
+			expectStatus(t, b.submit(flowID, stepCode, map[string]any{"action": "resend"}), http.StatusOK, "")
+			if to := h.newestEmail().To; to != "new@example.com" {
+				t.Fatalf("the new code went to %s", to)
+			}
+			// Without an owned email address, the code step sends no code.
+			h.setTraits(ident.ID, map[string]any{"email": addressEmail}, store.IdentifierSourceHook)
+			h.ageCode(flowID, resendInterval)
+			sent := h.emailCount()
+			expectStatus(t, b.submit(flowID, stepCode, map[string]any{"action": "resend"}), http.StatusBadRequest, "validation_failed")
+			if n := h.emailCount(); n != sent {
+				t.Fatalf("emails: %d, want %d", n, sent)
+			}
+		})
+	}
+}

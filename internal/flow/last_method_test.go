@@ -73,6 +73,27 @@ func lastMethodSession(t *testing.T, h *harness, identifier string) (*browser, s
 	return nil, ""
 }
 
+// setTraits sets the traits of the identity, as an update through the Admin API or
+// a hook. A new identifier gets the source.
+func (h *harness) setTraits(identityID string, traits map[string]any, source string) {
+	h.t.Helper()
+	raw, err := json.Marshal(traits)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := h.s.Tx(ctx, func(q *store.Q) error {
+		ident, err := q.GetIdentityForUpdate(ctx, h.ten.ID, identityID)
+		if err != nil {
+			return err
+		}
+		ident.Traits = raw
+		return identity.Update(ctx, q, ident, ident.Version, source)
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
 // expectRemoval submits the removal of the credential in the flow flowID of the
 // type `settings`. If refused is true, the flow must refuse the removal of the last sign-in
 // method. Else the flow must remove the credential.
@@ -140,25 +161,6 @@ func TestPasswordNeedsOwnedIdentifier(t *testing.T) {
 // and the SMS code is not a sign-in method. The identifiers change after the start
 // of the flow.
 func TestEmailSignInAtRemoval(t *testing.T) {
-	// updateTraits sets the traits of the identity. A new identifier gets the source.
-	updateTraits := func(t *testing.T, h *harness, identityID string, traits map[string]any, source string) {
-		t.Helper()
-		raw, err := json.Marshal(traits)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ctx := context.Background()
-		if err := h.s.Tx(ctx, func(q *store.Q) error {
-			ident, err := q.GetIdentityForUpdate(ctx, h.ten.ID, identityID)
-			if err != nil {
-				return err
-			}
-			ident.Traits = raw
-			return identity.Update(ctx, q, ident, ident.Version, source)
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	t.Run("the email address of the flow goes", func(t *testing.T) {
 		h := newHarness(t)
 		h.enableSMS([]string{"GB"}, false, methodPasskey, methodEmailCode, methodSMSCode)
@@ -167,7 +169,7 @@ func TestEmailSignInAtRemoval(t *testing.T) {
 		flowID, _ := startSettings(t, b)
 		// A hook replaces the email address with an address that can be the address
 		// of a different person.
-		updateTraits(t, h, ident.ID, map[string]any{"email": addressEmail}, store.IdentifierSourceHook)
+		h.setTraits(ident.ID, map[string]any{"email": addressEmail}, store.IdentifierSourceHook)
 		expectRemoval(t, b, flowID, passkeyID, true)
 		if err := h.s.Q().SetIdentifierVerified(context.Background(), h.ten.ID, ident.ID, "email", addressEmail, time.Now()); err != nil {
 			t.Fatal(err)
@@ -184,7 +186,7 @@ func TestEmailSignInAtRemoval(t *testing.T) {
 		h.ten.Settings.SMSCountries = []string{"FR"}
 		expectRemoval(t, b, flowID, passkeyID, true)
 		// An unverified email address from an operator is owned.
-		updateTraits(t, h, ident.ID, map[string]any{"mobile": phoneGB, "email": addressEmail}, store.IdentifierSourceAdmin)
+		h.setTraits(ident.ID, map[string]any{"mobile": phoneGB, "email": addressEmail}, store.IdentifierSourceAdmin)
 		expectRemoval(t, b, flowID, passkeyID, false)
 	})
 }

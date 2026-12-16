@@ -165,16 +165,15 @@ func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error)
 	var offer []string
 	// The flow definition limits the passkeys and the email codes. The settings
 	// flow uses the email code only if the sign_in flow has it. The method
-	// magic_link also sends email codes.
+	// magic_link also sends email codes. m.email tells that the identity has an
+	// owned email address at this time (emailOf).
 	emailOK := o.d.has(methodEmailCode) || o.d.has(methodMagicLink)
 	if o.f.Type == typeSettings {
 		methods, err := signInMethods(o.ctx, o.q, o.t.ID)
 		if err != nil {
 			return nil, nil, err
 		}
-		// m.email tells that the identity has an email address. The code goes to the
-		// identifier of the flow (emailFactor).
-		emailOK = slices.ContainsFunc(methods, isEmail) && o.d.Identifier != "" && !o.d.phone()
+		emailOK = slices.ContainsFunc(methods, isEmail)
 	}
 	// A security key is a second factor: the choice offers it as TOTP. A passkey
 	// needs the passkey method of the flow definition.
@@ -356,21 +355,22 @@ func totpAttributes() map[string]string {
 
 // emailFactor sends an email code to the email address of the identity and goes to
 // the code step. After a sign-in with a phone number, the email address of the
-// identity becomes the identifier of the flow.
+// identity becomes the identifier of the flow. A flow of the current session (the
+// types `settings` and `step_up`) reads the owned email address of the identity at
+// the time of the send (useOwnedEmail). Without an owned email address, the
+// identity gets no email code.
 func (o *op) emailFactor() error {
-	if o.d.phone() {
-		ident, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID)
-		if err != nil {
-			return err
-		}
-		email := emailOf(ident)
-		if email == "" {
+	if phone := o.d.phone(); phone || flowKinds[o.f.Type].session {
+		if ok, err := o.useOwnedEmail(); err != nil || !ok {
+			if err != nil {
+				return err
+			}
 			return invalidValue("method")
 		}
-		// The SMS of the first factor does not count as an email of the flow.
-		o.d.setIdentifier(identity.TypeEmail, email)
-		o.d.CodeSentAt, o.d.Resends = nil, 0
-		o.dirty = true
+		if phone {
+			// The SMS of the first factor does not count as an email of the flow.
+			o.d.CodeSentAt, o.d.Resends = nil, 0
+		}
 	}
 	// A source with a block after incorrect codes gets no new code.
 	if until, err := o.e.d.Risk.SourceBlocked(o.ctx, o.q, o.t, o.riskInput()); err != nil || until != nil {
@@ -407,6 +407,23 @@ func (o *op) emailFactor() error {
 	o.f.Step = &next
 	o.dirty = true
 	return nil
+}
+
+// useOwnedEmail sets the identifier of the flow to the owned email address of the
+// identity at this time (emailOf). It does not use the identifier that the flow
+// copied at its start. It returns false if the identity has no owned email address.
+func (o *op) useOwnedEmail() (bool, error) {
+	ident, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID)
+	if err != nil {
+		return false, err
+	}
+	email := emailOf(ident)
+	if email == "" {
+		return false, nil
+	}
+	o.d.setIdentifier(identity.TypeEmail, email)
+	o.dirty = true
+	return true, nil
 }
 
 // totpFactor does a check of a TOTP code of the identity. Incorrect codes count for
