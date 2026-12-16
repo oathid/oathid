@@ -9,6 +9,15 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.37.2] - 2026-12-16
+
+### Fixed
+
+- The Admin API error `taken` for a domain or an issuer gives the ID of the tenant
+  that holds the host. Only a key with the role `owner` gets the ID. The quickstart
+  tells how to add a second tenant on the dev stack with its own host, for example
+  `acme.localhost`.
+
 ## [0.37.1] - 2026-12-16
 
 ### Fixed
@@ -1461,7 +1470,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.37.1...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.37.2...HEAD
+[0.37.2]: https://github.com/oathid/oathid/compare/v0.37.1...v0.37.2
 [0.37.1]: https://github.com/oathid/oathid/compare/v0.37.0...v0.37.1
 [0.37.0]: https://github.com/oathid/oathid/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/oathid/oathid/compare/v0.35.0...v0.36.0
