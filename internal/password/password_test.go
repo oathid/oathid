@@ -2,12 +2,17 @@ package password
 
 import (
 	"context"
+	"crypto/pbkdf2"
 	"errors"
+	"fmt"
+	"hash"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"golang.org/x/crypto/argon2"
+	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/crypto/scrypt"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -175,22 +180,76 @@ func TestNoList(t *testing.T) {
 
 // TestMalformedTakesTheTime makes sure that a hash that is not valid takes the time of
 // a verification. Thus the response time does not show an account with such a hash.
+// The time of a verification is the time of its hash calculations. Thus the test
+// compares the calculations and their parameters with the calculations of an
+// incorrect password for a valid hash. It does not measure the time.
 func TestMalformedTakesTheTime(t *testing.T) {
 	ctx := context.Background()
-	Dummy()
-	fastest := func(h string) time.Duration {
-		best := time.Hour
-		for i := 0; i < 3; i++ {
-			start := time.Now()
-			_, _ = Verify(ctx, "a password", h)
-			best = min(best, time.Since(start))
-		}
-		return best
+	valid, err := Hash(ctx, "the password of an account")
+	if err != nil {
+		t.Fatal(err)
 	}
-	valid := fastest(Dummy())
-	for _, h := range []string{"$argon2id$v=19$m=1,t=1,p=1$c2FsdA$a2V5", "$2b$12$abcdefghijklmnopqrstuu", ""} {
-		if got := fastest(h); got < valid/3 {
-			t.Errorf("Verify(%q) took %v, a valid hash %v", h, got, valid)
+	calculations := recordCalculations(t)
+	// The second password has a typed form and a different NFKC form, thus each
+	// verification does two checks.
+	for _, c := range []struct {
+		pw string
+		n  int
+	}{{"a password", 1}, {"ﬁne password", 2}} {
+		_, _ = Verify(ctx, c.pw, valid)
+		want := calculations()
+		if !slices.Equal(want, slices.Repeat([]calculation{presentCalculation}, c.n)) {
+			t.Fatalf("Verify(%q) of a valid hash: calculations %v", c.pw, want)
 		}
+		for _, h := range []string{"$argon2id$v=19$m=1,t=1,p=1$c2FsdA$a2V5", "$2b$12$abcdefghijklmnopqrstuu", ""} {
+			_, _ = Verify(ctx, c.pw, h)
+			if got := calculations(); !slices.Equal(got, want) {
+				t.Errorf("Verify(%q, %q): calculations %v, a valid hash %v", c.pw, h, got, want)
+			}
+		}
+	}
+}
+
+// calculation is one hash calculation of a verification: the algorithm and its cost
+// parameters.
+type calculation struct {
+	alg, cost string
+}
+
+// presentCalculation is the calculation of an Argon2id hash with the present
+// parameters, for example the dummy hash.
+var presentCalculation = calculation{argon2idID, fmt.Sprintf("m=%d,t=%d,p=%d,l=%d", ArgonMemory, ArgonTime, ArgonThreads, ArgonKeyLen)}
+
+// recordCalculations replaces the hash calculations of the verification until the
+// end of the test. Each replacement records the calculation and returns a key of
+// zero bytes. It does not calculate the hash. The function that recordCalculations
+// returns gives the calculations since its last call. A test that calls
+// recordCalculations must not run in parallel with other tests.
+func recordCalculations(t *testing.T) func() []calculation {
+	t.Helper()
+	var got []calculation
+	argon2Key = func(_, _ []byte, passes, memory uint32, threads uint8, keyLen uint32) []byte {
+		got = append(got, calculation{argon2idID, fmt.Sprintf("m=%d,t=%d,p=%d,l=%d", memory, passes, threads, keyLen)})
+		return make([]byte, keyLen)
+	}
+	pbkdf2Key = func(_ func() hash.Hash, _ string, _ []byte, iterations, keyLen int) ([]byte, error) {
+		got = append(got, calculation{pbkdf2ID, fmt.Sprintf("i=%d,l=%d", iterations, keyLen)})
+		return make([]byte, keyLen), nil
+	}
+	scryptKey = func(_, _ []byte, n, r, p, keyLen int) ([]byte, error) {
+		got = append(got, calculation{scryptID, fmt.Sprintf("n=%d,r=%d,p=%d,l=%d", n, r, p, keyLen)})
+		return make([]byte, keyLen), nil
+	}
+	bcryptCompare = func(encoded, _ []byte) error {
+		got = append(got, calculation{"bcrypt", string(encoded[:min(len(encoded), 7)])})
+		return bcrypt.ErrMismatchedHashAndPassword
+	}
+	t.Cleanup(func() {
+		argon2Key, pbkdf2Key, scryptKey, bcryptCompare = argon2.IDKey, pbkdf2.Key[hash.Hash], scrypt.Key, bcrypt.CompareHashAndPassword
+	})
+	return func() []calculation {
+		c := got
+		got = nil
+		return c
 	}
 }
