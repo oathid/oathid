@@ -1,7 +1,8 @@
 #!/bin/sh
 # Keeps CHANGELOG.md in the format of Keep a Changelog 1.1.0 (records 0022 and
 # 0026). Each change for the users has a fragment: a file in changelog.d/. The
-# release moves the fragments into CHANGELOG.md.
+# release moves the fragments into CHANGELOG.md. "## [Unreleased]" of
+# CHANGELOG.md stays empty: an entry there stops the check and the release.
 #
 # A fragment has the name <section>-<slug>.md. The section is added, changed,
 # deprecated, removed, fixed or security. The slug has lowercase letters,
@@ -17,30 +18,25 @@
 #       - A file in changelog.d/ at <head> is not README.md and is not a
 #         correct fragment.
 #       - The range changes a released section of CHANGELOG.md.
-#       - "## [Unreleased]" is missing, or it has a line that is not a
-#         subsection heading of Keep a Changelog or a list item.
+#       - "## [Unreleased]" is missing, or it has a line that is not empty.
+#         An entry or a subsection heading there is an error: put the entry
+#         in a fragment.
 #       The check compares <base> with the result of the merge of <head> into
 #       <base>, thus with the state that main gets from the merge. The commits
 #       of the range are the commits of <head> that <base> does not have. If
 #       the range has a release commit, the check starts at the newest release
-#       commit: that commit moved the fragments and the entries of the commits
-#       before it to a released section. A release commit has the subject
+#       commit: that commit moved the fragments of the commits before it to a
+#       released section. A release commit has the subject
 #       "docs(changelog): release x.y.z" and the author of the release
 #       workflow (RELEASE_AUTHOR). A commit of a person with that subject is
 #       not a release commit.
 #   changelog.sh release <x.y.z> <yyyy-mm-dd>
-#       Moves the entries of "## [Unreleased]" and all fragments to
-#       "## [x.y.z] - yyyy-mm-dd", in the order of Keep a Changelog. Deletes
-#       the fragments and updates the compare links. Fails if there is no
-#       entry and no fragment.
+#       Moves all fragments to "## [x.y.z] - yyyy-mm-dd", in the order of Keep
+#       a Changelog. Deletes the fragments and updates the compare links.
+#       Stops with an error if there is no fragment, or if "## [Unreleased]"
+#       has a line that is not empty.
 #   changelog.sh notes <x.y.z>
 #       Writes the entries of version x.y.z to stdout, for the release text.
-#
-# TRANSITION (record 0026): until 2026-12-31, an entry under "## [Unreleased]"
-# of CHANGELOG.md also passes the check, in place of a fragment. Thus the pull
-# requests that were open before the change to fragments can merge. The
-# release moves these entries too. After 2026-12-31, remove this form (search
-# for TRANSITION).
 #
 # The variable CHANGELOG gives the path of the file (default CHANGELOG.md).
 # The variable RELEASE_AUTHOR gives the email of the author of the release
@@ -62,15 +58,6 @@ die() {
   exit 1
 }
 
-# The lines between "## [Unreleased]" and the next version heading or link line.
-unreleased_entries() {
-  awk '
-    $0 == "## [Unreleased]" { on = 1; next }
-    on && (/^## \[/ || /^\[[^]]+\]: /) { exit }
-    on { print }
-  '
-}
-
 # The released part of a changelog: all lines from the first version heading
 # to the end, but not the link "[Unreleased]: ...".
 released_part() {
@@ -80,20 +67,18 @@ released_part() {
   '
 }
 
-# Fails if "## [Unreleased]" is missing, or if it has a line that is not a
-# subsection heading of Keep a Changelog, a list item or the next line of a
-# list item. Empty lines are permitted.
-valid_unreleased() {
-  awk '
+# Stops with an error if "## [Unreleased]" is missing, or if it has a line
+# that is not empty. An entry, a subsection heading and each other text there
+# are errors, because each entry is a fragment. Empty lines are permitted.
+empty_unreleased() {
+  awk -v file="$file" -v dir="$dir" '
     $0 == "## [Unreleased]" { found = 1; on = 1; next }
     on && (/^## \[/ || /^\[[^]]+\]: /) { on = 0 }
     !on { next }
     /^[[:space:]]*$/ { next }
-    /^### (Added|Changed|Deprecated|Removed|Fixed|Security)$/ { heading = 1; item = 0; next }
-    heading && /^- [^[:space:]]/ { item = 1; next }
-    item && /^  / { next }
-    { print "changelog: incorrect line under \"## [Unreleased]\": " $0 > "/dev/stderr"; bad = 1 }
+    { print "changelog: a line in \"## [Unreleased]\" of " file ": " $0 > "/dev/stderr"; bad = 1 }
     END {
+      if (bad) print "changelog: \"## [Unreleased]\" must be empty. Add a fragment in " dir "/ in place of each entry. Read " dir "/README.md." > "/dev/stderr"
       if (!found) print "changelog: the heading \"## [Unreleased]\" is missing" > "/dev/stderr"
       exit (bad || !found)
     }
@@ -151,8 +136,8 @@ check() {
   # line of <head> in a section that a release commit on <base> released.
   # The check finds that line in "after". "before" is <base>.
   # A release commit in <head> that <base> does not have moved the fragments
-  # and the entries of the commits before it to a released section. Thus
-  # "before" is the newest such release commit, if there is one.
+  # of the commits before it to a released section. Thus "before" is the
+  # newest such release commit, if there is one.
   newest_release=$(git log --topo-order --format='%H %ae %s' "$merge_base..$head" |
     awk -v author="$release_author" '
       $2 == author && $3 == "docs(changelog):" && $4 == "release" && $5 ~ /^[0-9]+\.[0-9]+\.[0-9]+/ && NF == 5 { print $1; exit }
@@ -194,8 +179,8 @@ EOF
     errors=$((errors + 1))
   fi
 
-  # 3. "## [Unreleased]" exists and has only entries.
-  if git cat-file -e "$after:$file" 2>/dev/null && ! changelog_at "$after" | valid_unreleased; then
+  # 3. "## [Unreleased]" exists and is empty: each entry is a fragment.
+  if git cat-file -e "$after:$file" 2>/dev/null && ! changelog_at "$after" | empty_unreleased; then
     errors=$((errors + 1))
   fi
 
@@ -211,16 +196,8 @@ EOF
     done <<EOF
 $(git diff --no-renames --diff-filter=A --name-only "$before" "$after" -- "$dir/")
 EOF
-    # TRANSITION (record 0026): until 2026-12-31, an entry under
-    # "## [Unreleased]" of CHANGELOG.md also passes.
-    entries=0
-    if [ "$(changelog_at "$before" | unreleased_entries)" != "$(changelog_at "$after" | unreleased_entries)" ]; then
-      entries=$(changelog_at "$after" | unreleased_entries | grep -c '^- ' || true)
-    fi
     if [ "$added" -gt 0 ]; then
       echo "changelog: the range adds $added fragments in $dir/."
-    elif [ "$entries" -gt 0 ]; then
-      echo "changelog: warning: the range has entries under \"## [Unreleased]\" of $file. This form is accepted until 2026-12-31. Use a fragment in $dir/." >&2
     else
       echo "changelog: these commits must have a fragment in $dir/:" >&2
       printf '%s\n' "$relevant" | sed 's/^/  - /' >&2
@@ -242,7 +219,9 @@ release() {
   ! grep -Fq "## [$version]" "$file" || die "$file already has version $version"
   url=$(sed -n 's|^\[Unreleased\]: \(.*\)/compare/.*$|\1|p' "$file" | head -n 1)
   [ -n "$url" ] || die "$file has no line \"[Unreleased]: <repository URL>/compare/...\""
-  valid_unreleased <"$file" || die "correct \"## [Unreleased]\" of $file before the release"
+  # A second guard: the check stops an entry in "## [Unreleased]". The
+  # release does not move such an entry, thus it stops before it changes a file.
+  empty_unreleased <"$file" || die "correct \"## [Unreleased]\" of $file before the release"
   # The fragments, in the order of their names. Each other file stops the
   # release, but not README.md.
   fragments=""
@@ -265,7 +244,8 @@ EOF
   fi
   tmp=$(mktemp)
   # The changelog is the first file, the fragments follow. Each subsection
-  # has the entries of "## [Unreleased]" first, then the fragments.
+  # has the fragments in the order of their names. "## [Unreleased]" has
+  # only empty lines (see the guard above).
   # shellcheck disable=SC2086 # The names of the fragments have no spaces.
   if ! awk -v version="$version" -v date="$date" -v url="$url" -v link="$link" \
     -v sections="$sections" -v changelog="$file" '
@@ -281,14 +261,7 @@ EOF
       if (!u) { print "changelog: no section \"## [Unreleased]\"" > "/dev/stderr"; exit 2 }
       n = nr + 1
       for (i = u + 1; i <= nr; i++) if (line[i] ~ /^## \[/ || line[i] ~ /^\[[^]]+\]: /) { n = i; break }
-      # The entries of "## [Unreleased]" (TRANSITION, record 0026).
-      for (i = u + 1; i < n; i++) {
-        if (line[i] ~ /^### /) { key = tolower(substr(line[i], 5)); continue }
-        if (line[i] ~ /^[[:space:]]*$/) continue
-        old[key] = old[key] line[i] "\n"
-        found = 1
-      }
-      if (!found) { print "changelog: no entry and no fragment to release" > "/dev/stderr"; exit 3 }
+      if (!found) { print "changelog: no fragment to release" > "/dev/stderr"; exit 3 }
       for (i = 1; i < u; i++) print line[i]
       print "## [Unreleased]"
       print ""
@@ -297,10 +270,10 @@ EOF
       count = split(sections, order, " ")
       for (k = 1; k <= count; k++) {
         key = order[k]
-        if (old[key] text[key] == "") continue
+        if (text[key] == "") continue
         print "### " toupper(substr(key, 1, 1)) substr(key, 2)
         print ""
-        printf "%s", old[key] text[key]
+        printf "%s", text[key]
         print ""
       }
       for (i = n; i <= nr; i++) {
