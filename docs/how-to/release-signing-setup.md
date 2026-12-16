@@ -2,7 +2,9 @@
 
 This guide is for the owner of `oathid/oathid`. It makes the cosign key pair and gives
 it to the release workflow. After it, each release has signatures that a site can
-examine offline, as [Examine the signatures of a release](verify-signatures.md) tells.
+examine with the public key, as
+[Examine the signatures of a release](verify-signatures.md) tells. Cosign also writes
+each signature to Rekor, the public transparency log of Sigstore.
 
 The owner did this procedure on 2026-12-14: the two secrets exist, and the repository
 has `deploy/cosign.pub`. Do the procedure again only to replace the key pair.
@@ -86,13 +88,17 @@ With the two secrets, the workflow does these steps:
 
 1. Before the tag, it makes sure that the password opens the private key. If the file
    `deploy/cosign.pub` exists, it makes sure that this file is the public key of the
-   private key. If one of these checks is not correct, the workflow stops before the
+   private key. It also makes sure that Rekor and the Sigstore TUF repository are
+   available. If one of these checks is not correct, the workflow stops before the
    tag.
-2. Cosign signs the image (by its digest), each archive and `checksums.txt`.
-3. The workflow attaches `deploy/cosign.pub` to the release as `cosign.pub`.
+2. Cosign signs the image (by its digest), each archive and `checksums.txt`. It writes
+   each signature to Rekor. For each archive and for `checksums.txt`, it also writes a
+   `.bundle` file with the proof of the log entry.
+3. GoReleaser attaches the `.sig` files and the `.bundle` files. The workflow attaches
+   `deploy/cosign.pub` to the release as `cosign.pub`.
 4. The workflow downloads the published files of the release. It examines their
    signatures and the signature of the published image with the published
-   `cosign.pub`, without the transparency log (`scripts/release/verify-signatures.sh`).
+   `cosign.pub` and with their log entries (`scripts/release/verify-signatures.sh`).
 
 Without `deploy/cosign.pub`, the release has no public key. Then the workflow shows a
 warning, and step 4 uses the public key of the private key.
@@ -102,9 +108,10 @@ workflow makes the release a draft again. Thus a release that does not pass all 
 steps is not public. Find the cause in the log of the job:
 
 - If GoReleaser stopped the job, the draft can lack files or signatures. Do not
-  publish it. The tag exists, thus a new run does not make the release again. The
-  workflow has no automatic recovery for this case. The maintainers must build and
-  sign the release of the tag, or remove the tag and the release.
+  publish it. A Rekor outage after the check of step 1 also stops GoReleaser. The tag
+  exists, thus a new run does not make the release again. The workflow has no
+  automatic recovery for this case. The maintainers must build and sign the release of
+  the tag, or remove the tag and the release.
 - Step 3, step 4 or the prerelease step can stop the job for a cause outside the
   release files, for example a network error. Then examine the draft files with the
   procedure in [Examine the signatures of a release](verify-signatures.md). If they
@@ -120,8 +127,9 @@ steps is not public. Find the cause in the log of the job:
   gh release edit v0.Y.Z --prerelease --repo oathid/oathid
   ```
 
-The signatures do not go into the public transparency log of Sigstore
-(`--tlog-upload=false`). A key signature has no certificate.
+Cosign writes each signature to Rekor (record 0034). A log entry shows the public key,
+the SHA-256 digest of the signed item and the signature. It shows no repository name.
+A key signature has no certificate.
 
 ## Prerequisites
 
@@ -229,12 +237,12 @@ secret exists, the release workflow stops.
 After the next release, make sure that:
 
 - These steps of the job "Tag, build and publish" passed: "Examine the signing key",
-  "Attach the public key to the release" and "Examine the signatures of the published
-  release".
-- The release has `checksums.txt.sig`, a `.sig` file for each archive, and
-  `cosign.pub`.
-- The release notes end with the text "Cosign signed the image, each archive and
-  `checksums.txt`."
+  "Rekor is available", "Attach the public key to the release" and "Examine the
+  signatures of the published release".
+- The release has `checksums.txt.sig`, `checksums.txt.bundle`, a `.sig` file and a
+  `.bundle` file for each archive, and `cosign.pub`.
+- The release notes contain the text "Cosign signed the image, each archive and
+  `checksums.txt`, and wrote each signature to the public transparency log Rekor."
 - The procedure in [Examine the signatures of a release](verify-signatures.md) passes.
 
 ## Deploy key of the release push
