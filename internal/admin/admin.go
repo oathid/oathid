@@ -84,7 +84,8 @@ func (a *API) Routes(r chi.Router) {
 		r.Use(a.authenticate, a.d.RateLimit.Middleware(apiKeyRateKey, nil))
 
 		// All roles read the tenants. A key with assigned tenants gets only these
-		// tenants: listTenants and loadTenant apply the tenants of the key.
+		// tenants: listTenants and loadTenant apply the tenants of the key. The role
+		// support_agent reads only a summary of each tenant (readsFullTenant).
 		r.With(all).Get("/tenants", a.listTenants)
 		r.With(owner, a.idempotent).Post("/tenants", a.createTenant)
 		r.Route("/tenants/{tenant_id}", func(r chi.Router) {

@@ -19,10 +19,12 @@ go run github.com/oasdiff/oasdiff@v1.43.0 breaking --format singleline <base> <n
   sed -E 's/^error at [^,]*, in API //; s/ \[[a-z-]+\]\..*$//; s/^/- /'
 ```
 
-## Preview 3: a maximum of 100 email domains for each connection (record 0032, item 81)
+## Preview 3: the role support_agent reads only a summary of a tenant
 
-The server refused more than 100 domains from the first release that accepts the
-member `domains`. Thus no client of a release can send more.
+An owner ruling decreases the data that the role `support_agent` reads. For this
+role, the list of tenants gives a `TenantSummary` for each tenant. The other roles get
+a `Tenant` as before. A `TenantSummary` has no member outside its properties. A
+`Tenant` has members in `required` that a `TenantSummary` does not have. Thus each
+item agrees with exactly one member of `oneOf`.
 
-- PATCH /tenants/{tenant_id}/connections/{connection_id} the `domains` request property's maxItems was set to `100` (media type: application/json)
-- PATCH /tenants/{tenant_id}/connections/{connection_id} the `domains` request property's maxItems was set to `100` (media type: application/merge-patch+json)
+- GET /tenants added `#/components/schemas/Tenant, #/components/schemas/TenantSummary` to the `data/items` response property `oneOf` list for the response status `200`

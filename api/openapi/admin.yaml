@@ -17,7 +17,8 @@ info:
     - `tenant_admin`: all operations on the resources of the assigned tenants.
     - `support_agent`: read identities, credentials, sessions and audit events.
       Export the data of an identity, unlock identities, revoke sessions and remove
-      second factors. Read the tenants that the API key can use.
+      second factors. Read a summary of the tenants that the API key can use: only
+      `id`, `slug`, `name`, `issuer` and `ui_url` (`TenantSummary`).
     - `auditor`: read only.
 
     Each operation has the extension `x-oathid-roles`: the list of the roles that can
@@ -80,6 +81,10 @@ paths:
       description: |
         The roles `tenant_admin`, `support_agent` and `auditor` get only the assigned
         tenants of their API key. A key without assigned tenants gets all tenants.
+
+        The roles `owner`, `tenant_admin` and `auditor` get each tenant as a
+        `Tenant`. The role `support_agent` gets each tenant as a `TenantSummary`:
+        only `id`, `slug`, `name`, `issuer` and `ui_url`.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
@@ -146,20 +151,32 @@ paths:
         tenants of their API key. A key without assigned tenants reads all tenants. For
         a different tenant, the response is `404 not_found`, as for a tenant that does
         not exist.
+
+        The roles `owner`, `tenant_admin` and `auditor` get a `Tenant`, with the
+        `ETag` header. The role `support_agent` gets a `TenantSummary`: only `id`,
+        `slug`, `name`, `issuer` and `ui_url`. That response has no `ETag` header,
+        because the version of the tenant changes also when a field outside the
+        summary changes.
       responses:
         '200':
-          description: The tenant.
+          description: The tenant, or its summary for the role `support_agent`.
           headers:
             RateLimit:
               $ref: '#/components/headers/RateLimit'
             RateLimit-Policy:
               $ref: '#/components/headers/RateLimit-Policy'
             ETag:
-              $ref: '#/components/headers/ETag'
+              description: |
+                The version of the tenant. Send it in `If-Match` with an update. A
+                `TenantSummary` (role `support_agent`) has no `ETag` header.
+              schema:
+                type: string
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Tenant'
+                oneOf:
+                  - $ref: '#/components/schemas/Tenant'
+                  - $ref: '#/components/schemas/TenantSummary'
         '4XX':
           $ref: '#/components/responses/Problem'
         default:
@@ -2423,6 +2440,31 @@ components:
         updated_at:
           type: string
           format: date-time
+    TenantSummary:
+      type: object
+      description: |
+        The summary of a tenant, for the role `support_agent`. It has only these
+        members: no `settings`, no `warnings`, no `domain` and no times. A subsequent
+        release does not add a member without a change of the roles.
+      required: [id, slug, name, issuer, ui_url]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          example: ten_01JF6P
+        slug:
+          type: string
+          example: dev
+        name:
+          type: string
+        issuer:
+          type: string
+          format: uri
+          example: http://localhost:8000
+        ui_url:
+          type: string
+          format: uri
+          example: http://localhost:8000
     TenantCreate:
       type: object
       required: [slug, name]
@@ -2468,8 +2510,11 @@ components:
       properties:
         data:
           type: array
+          description: The tenants. The role `support_agent` gets a `TenantSummary` for each tenant.
           items:
-            $ref: '#/components/schemas/Tenant'
+            oneOf:
+              - $ref: '#/components/schemas/Tenant'
+              - $ref: '#/components/schemas/TenantSummary'
         next_cursor:
           $ref: '#/components/schemas/NextCursor'
     ClientFields:

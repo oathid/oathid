@@ -637,6 +637,32 @@ func tenantView(t *store.Tenant) tenantOut {
 	}
 }
 
+// tenantSummary is the read form of a tenant for the roles without the full read
+// (schema TenantSummary). It has only the fields of the owner ruling: an allowlist.
+// tenantSummaryView fills each field one at a time. Thus a new field of the tenant
+// does not go into the summary.
+type tenantSummary struct {
+	ID     string `json:"id"`
+	Slug   string `json:"slug"`
+	Name   string `json:"name"`
+	Issuer string `json:"issuer"`
+	UIURL  string `json:"ui_url"`
+}
+
+func tenantSummaryView(t *store.Tenant) tenantSummary {
+	return tenantSummary{ID: t.ID, Slug: t.Slug, Name: t.Name, Issuer: t.Issuer, UIURL: t.UIURL}
+}
+
+// fullTenantRoles are the roles that read the full tenant: the members settings,
+// warnings and all other members. Each other role, for example support_agent, reads
+// only the summary. Thus a new role does not get the full tenant.
+var fullTenantRoles = map[string]bool{RoleOwner: true, RoleTenantAdmin: true, RoleAuditor: true}
+
+// readsFullTenant tells if the API key reads the full tenant.
+func readsFullTenant(k *store.APIKey) bool {
+	return k != nil && fullTenantRoles[k.Role]
+}
+
 // ---- Handlers
 
 func (a *API) listTenants(w http.ResponseWriter, r *http.Request) {
@@ -655,6 +681,14 @@ func (a *API) listTenants(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		fail(w, r, err)
+		return
+	}
+	if !readsFullTenant(k) {
+		out := make([]tenantSummary, 0, len(ts))
+		for _, t := range ts {
+			out = append(out, tenantSummaryView(t))
+		}
+		httpx.WriteJSON(w, http.StatusOK, listOf(out, next))
 		return
 	}
 	out := make([]tenantOut, 0, len(ts))
@@ -706,6 +740,14 @@ type tenantRead struct {
 
 func (a *API) getTenant(w http.ResponseWriter, r *http.Request) {
 	t := tenantFrom(r.Context())
+	if !readsFullTenant(apiKeyFrom(r.Context())) {
+		// The summary has no ETag. The version of the tenant changes with each
+		// change, also of a field that is not in the summary, for example the member
+		// settings. Thus the ETag can show such a change. The role cannot update a
+		// tenant, thus it does not use the ETag.
+		httpx.WriteJSON(w, http.StatusOK, tenantSummaryView(t))
+		return
+	}
 	warnings, err := a.tenantWarnings(r.Context(), t)
 	if err != nil {
 		fail(w, r, err)
