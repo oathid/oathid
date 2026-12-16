@@ -332,8 +332,10 @@ func TestDiscoveryAndJWKS(t *testing.T) {
 		if got, _ := json.Marshal(d["grant_types_supported"]); string(got) != `["authorization_code","refresh_token","client_credentials"]` {
 			t.Errorf("grant_types_supported = %s", got)
 		}
-		if got, _ := json.Marshal(d["token_endpoint_auth_methods_supported"]); string(got) != `["none","client_secret_basic","private_key_jwt"]` {
-			t.Errorf("token_endpoint_auth_methods_supported = %s", got)
+		for _, member := range []string{"token_endpoint_auth_methods_supported", "revocation_endpoint_auth_methods_supported"} {
+			if got, _ := json.Marshal(d[member]); string(got) != `["none","client_secret_basic","client_secret_post","private_key_jwt"]` {
+				t.Errorf("%s = %s", member, got)
+			}
 		}
 		if _, ok := d["introspection_endpoint"]; ok {
 			t.Error("introspection_endpoint is in the document")

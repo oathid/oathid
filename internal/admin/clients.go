@@ -42,8 +42,10 @@ const (
 )
 
 var (
-	authMethods = map[string]bool{"none": true, "client_secret_basic": true, "private_key_jwt": true}
-	grantTypes  = map[string]bool{"authorization_code": true, "refresh_token": true, "client_credentials": true}
+	authMethods = map[string]bool{"none": true, "client_secret_basic": true, "client_secret_post": true, "private_key_jwt": true}
+	// secretMethods are the authentication methods of a client with a secret.
+	secretMethods = map[string]bool{"client_secret_basic": true, "client_secret_post": true}
+	grantTypes    = map[string]bool{"authorization_code": true, "refresh_token": true, "client_credentials": true}
 )
 
 // clientDoc is the write form of a client.
@@ -168,7 +170,7 @@ func (d *clientDoc) validate(ctx context.Context, q *store.Q, tenantID string, c
 	case d.TokenEndpointAuthMethod == "":
 		e.add("/token_endpoint_auth_method", "required", "")
 	case !authMethods[d.TokenEndpointAuthMethod]:
-		e.add("/token_endpoint_auth_method", "invalid_enum", "the value must be none, client_secret_basic or private_key_jwt")
+		e.add("/token_endpoint_auth_method", "invalid_enum", "the value must be none, client_secret_basic, client_secret_post or private_key_jwt")
 	}
 	public := d.TokenEndpointAuthMethod == "none"
 	for i, u := range d.RedirectURIs {
@@ -257,7 +259,7 @@ func (d *clientDoc) apply(c *store.Client) {
 	c.TokenEndpointAuthMethod, c.JWKS, c.IDTokenAlg, c.ThemeID = d.TokenEndpointAuthMethod, d.JWKS, d.IDTokenAlg, d.ThemeID
 	c.ConsentPolicyVersion = d.ConsentPolicyVersion
 	c.IOSAppIDs, c.AndroidApps = nz(d.IOSAppIDs), nzApps(d.AndroidApps)
-	if c.TokenEndpointAuthMethod != "client_secret_basic" {
+	if !secretMethods[c.TokenEndpointAuthMethod] {
 		// A secret stops when the client does not use it.
 		c.SecretHash = nil
 	}
@@ -360,7 +362,7 @@ func (a *API) createClient(w http.ResponseWriter, r *http.Request) {
 			c.ID = id.New(id.Client)
 		}
 		d.apply(c)
-		if c.TokenEndpointAuthMethod == "client_secret_basic" {
+		if secretMethods[c.TokenEndpointAuthMethod] {
 			var hash string
 			secret, hash = newClientSecret()
 			c.SecretHash = &hash
@@ -478,8 +480,8 @@ func (a *API) rotateClientSecret(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		if cur.TokenEndpointAuthMethod != "client_secret_basic" {
-			return httpx.E(httpx.ErrConflict, "only a client with client_secret_basic has a secret")
+		if !secretMethods[cur.TokenEndpointAuthMethod] {
+			return httpx.E(httpx.ErrConflict, "only a client with client_secret_basic or client_secret_post has a secret")
 		}
 		var hash string
 		secret, hash = newClientSecret()

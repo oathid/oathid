@@ -41,17 +41,30 @@ func invalidClient(detail string) *oidc.Error {
 
 // authenticateClient finds and authenticates the client of a token request or of
 // a revocation request. The form must be parsed. The methods are none (a public
-// client sends client_id), client_secret_basic and private_key_jwt (RFC 7523).
+// client sends client_id), client_secret_basic, client_secret_post (client_id and
+// client_secret in the form body) and private_key_jwt (RFC 7523). A client must
+// use the method of its registration. A request with more than one method gets
+// invalid_request (RFC 6749, sections 2.3 and 5.2). An empty client_secret is not
+// a method: some libraries send it for a public client.
 func (p *Provider) authenticateClient(ctx context.Context, r *http.Request, t *store.Tenant) (*store.Client, error) {
+	// RFC 6749, section 2.3.1: the client secret must not be in the request URI.
+	if r.URL.Query().Has("client_secret") {
+		return nil, oidc.ErrInvalidRequest().WithDescription("send client_secret in the form body, not in the URL")
+	}
 	form := r.PostForm
 	clientID := form.Get("client_id")
 	secret := ""
 	assertion := form.Get("client_assertion")
-	if form.Get("client_secret") != "" {
-		return nil, invalidClient("client_secret_post is not supported")
-	}
+	postSecret := form.Get("client_secret")
 	basicID, basicSecret, hasBasic := r.BasicAuth()
-	if hasBasic && assertion != "" {
+	hasPost := postSecret != ""
+	methods := 0
+	for _, used := range []bool{hasBasic, hasPost, assertion != ""} {
+		if used {
+			methods++
+		}
+	}
+	if methods > 1 {
 		return nil, oidc.ErrInvalidRequest().WithDescription("use only one client authentication method")
 	}
 	if hasBasic {
@@ -64,6 +77,9 @@ func (p *Provider) authenticateClient(ctx context.Context, r *http.Request, t *s
 			return nil, invalidClient("client_id does not match the basic authorization header")
 		}
 		clientID, secret = bid, bsec
+	}
+	if hasPost {
+		secret = postSecret
 	}
 	if assertion != "" {
 		if form.Get("client_assertion_type") != oidc.ClientAssertionTypeJWTAssertion {
@@ -94,7 +110,11 @@ func (p *Provider) authenticateClient(ctx context.Context, r *http.Request, t *s
 			return nil, invalidClient("the client is a public client")
 		}
 	case string(oidc.AuthMethodBasic):
-		if !hasBasic || c.SecretHash == nil || !id.Equal(id.HashString(secret), *c.SecretHash) {
+		if !hasBasic || !secretMatches(c, secret) {
+			return nil, invalidClient("the client is not known or the authentication failed")
+		}
+	case string(oidc.AuthMethodPost):
+		if !hasPost || !secretMatches(c, secret) {
 			return nil, invalidClient("the client is not known or the authentication failed")
 		}
 	case string(oidc.AuthMethodPrivateKeyJWT):
@@ -105,6 +125,12 @@ func (p *Provider) authenticateClient(ctx context.Context, r *http.Request, t *s
 		return nil, invalidClient("the client authentication method is not supported")
 	}
 	return c, nil
+}
+
+// secretMatches reports if secret is the secret of the client. It compares the
+// hashes in constant time.
+func secretMatches(c *store.Client, secret string) bool {
+	return c.SecretHash != nil && id.Equal(id.HashString(secret), *c.SecretHash)
 }
 
 // verifyAssertion verifies a private_key_jwt client assertion with the JWK Set of

@@ -15,7 +15,7 @@ var supportedScopes = []string{oidc.ScopeOpenID, oidc.ScopeProfile, oidc.ScopeEm
 
 // authMethods are the client authentication methods of the token endpoint and of
 // the revocation endpoint.
-var authMethods = []oidc.AuthMethod{oidc.AuthMethodNone, oidc.AuthMethodBasic, oidc.AuthMethodPrivateKeyJWT}
+var authMethods = []oidc.AuthMethod{oidc.AuthMethodNone, oidc.AuthMethodBasic, oidc.AuthMethodPost, oidc.AuthMethodPrivateKeyJWT}
 
 // discovery writes the OIDC Discovery document. The RFC 8414 metadata endpoint
 // gives the same document.

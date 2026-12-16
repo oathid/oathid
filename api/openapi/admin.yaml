@@ -266,7 +266,7 @@ paths:
       operationId: createClient
       x-oathid-roles: [owner, tenant_admin]
       summary: Create a client
-      description: For a confidential client with `client_secret_basic`, the response contains the `client_secret` one time only.
+      description: For a confidential client with `client_secret_basic` or `client_secret_post`, the response contains the `client_secret` one time only.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -380,7 +380,7 @@ paths:
       operationId: rotateClientSecret
       x-oathid-roles: [owner, tenant_admin]
       summary: Rotate the secret of a confidential client
-      description: The response contains the new `client_secret` one time only. The previous secret stops at once.
+      description: The response contains the new `client_secret` one time only. The previous secret stops at once. Only a client with `client_secret_basic` or `client_secret_post` has a secret. For a different client, the response is `409`.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
@@ -2557,8 +2557,12 @@ components:
           default: [openid, profile, email, offline_access]
         token_endpoint_auth_method:
           type: string
-          enum: [none, client_secret_basic, private_key_jwt]
-          description: '`none` is for public clients with PKCE.'
+          enum: [none, client_secret_basic, client_secret_post, private_key_jwt]
+          description: |
+            `none` is for public clients with PKCE. `client_secret_basic` sends the
+            client secret in the HTTP Basic authorization header. `client_secret_post`
+            sends `client_id` and `client_secret` in the form body. A client must use
+            the method of its registration.
         jwks:
           type: [object, 'null']
           description: The public keys of the client for `private_key_jwt`, as a JWK Set.
