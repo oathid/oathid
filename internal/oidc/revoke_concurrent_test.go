@@ -1186,3 +1186,20 @@ func TestNativeCodeWaitsForClientChange(t *testing.T) {
 		t.Fatalf("the native code has the scopes %v, want [openid]", got)
 	}
 }
+
+// TestNoDecisionAfterSignOut: a used refresh token that comes back after a sign-out
+// records no risk decision, at the token endpoint and at the revocation endpoint.
+func TestNoDecisionAfterSignOut(t *testing.T) {
+	e := newEnv(t)
+	_, sess, cookie := e.signIn("conc26@example.com", "Conc")
+	rt1 := e.codeTokens(cookie, "openid offline_access")["refresh_token"].(string)
+	mustOK(t, "refresh", e.spaRefresh(rt1))
+	mustOK(t, "sign-out", e.revokeSession(sess.ID))
+	if r := e.spaRefresh(rt1); r.status != http.StatusBadRequest {
+		t.Fatalf("refresh with the used token: %d %v", r.status, r.body)
+	}
+	mustOK(t, "revoke with the used token", e.spaRevoke(rt1))
+	if n := e.riskDecisions(t); n != 0 {
+		t.Fatalf("a used token after a sign-out gave %d risk decisions", n)
+	}
+}

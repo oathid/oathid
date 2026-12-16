@@ -563,8 +563,12 @@ func grantClient(ctx context.Context, q *store.Q, t *store.Tenant, c *store.Clie
 //  1. The session row (FOR NO KEY UPDATE).
 //  2. The shared advisory lock of the tokens of the client (LockClientTokensShared).
 //
-// A refresh token row comes after them. Each revocation of
-// the refresh tokens of a session writes the session row first. Each change of a
+// A refresh token row comes after them. The session row comes before the client
+// lock, because a flow can hold the session row when it takes the client lock. For
+// example, the step_up flow locks the session row and then issues a native code
+// (issueCode). With the reverse order, a refresh, a waiting change of the client and
+// such a flow can wait for each other. Each revocation of the refresh tokens of a session writes the
+// session row first. Each change of a
 // client, and each other revocation of its refresh tokens, takes the exclusive
 // advisory lock first. Thus an issue and a revocation occur one after the other, and
 // the revocation sees each refresh token of the issue. The locks stay only for the
@@ -616,24 +620,22 @@ func runTestHook(stage string) {
 
 // refreshReuse handles a refresh token that comes back after its rotation. It
 // revokes the session with all its refresh tokens and records the risk decision,
-// one time for each reuse incident, as codeReuse does. Call it in a transaction.
+// one time for each reuse incident. Call it in a transaction.
 func (p *Provider) refreshReuse(ctx context.Context, q *store.Q, t *store.Tenant, rt *store.RefreshToken, sess *store.Session, ip string, now time.Time) error {
 	if sess == nil {
 		// A refresh token without a session gives no refresh. The refresh tokens of
 		// the identity for the client stop, and no decision is recorded.
 		return q.RevokeClientRefreshTokens(ctx, t.ID, rt.IdentityID, rt.ClientID, now)
 	}
-	switch {
-	case sess.RevokedAt == nil:
-		if err := p.d.Sessions.Revoke(ctx, q, t.ID, sess, session.CauseRefreshReuse, []string{risk.CauseRefreshReuse}); err != nil {
-			return err
-		}
-	case sess.RevokeCause != nil && *sess.RevokeCause == session.CauseRefreshReuse:
-		// One decision for each reuse incident.
+	if sess.RevokedAt != nil {
+		// A session that is revoked, for each cause, gets no revocation and no
+		// decision. Thus a used refresh token after a sign-out records nothing. One
+		// reuse incident gives one decision.
 		return nil
 	}
-	// A session that a sign-out or an administrator revoked gets no revocation, but
-	// the decision records the reuse.
+	if err := p.d.Sessions.Revoke(ctx, q, t.ID, sess, session.CauseRefreshReuse, []string{risk.CauseRefreshReuse}); err != nil {
+		return err
+	}
 	if p.d.Risk == nil {
 		return nil
 	}

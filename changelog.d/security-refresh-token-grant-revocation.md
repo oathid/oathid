@@ -4,7 +4,8 @@
   stayed valid. A refresh token that was used for a refresh can come back to the
   revocation endpoint. Then the response is the response of a refresh with that
   token: OathID revokes the session and records the cause code
-  `refresh_token_reuse`. The status is `200`, as before.
+  `refresh_token_reuse`. The status is `200`, as before. A used refresh token of a
+  revoked session, for example after a sign-out, records nothing.
 - An issue of a refresh token and a revocation of refresh tokens occur one after the
   other. Thus a revocation also revokes a refresh token that a refresh or an exchange
   of an authorization code issues at the same time. This applies to these
