@@ -16,7 +16,8 @@
 #   3. Each archive (*.tar.gz) with its .sig file. The folder must have no
 #      archive that is not in checksums.txt.
 #   4. Each image in artifacts.json (type "Docker Image"), by its digest.
-#      The registry must be available, with the credentials of docker login.
+#      The registry must be available. The images of OathID are public. If a
+#      registry must have credentials, run docker login first.
 # Each item must have a valid signature. If one item has no valid
 # signature, the script stops with an error.
 set -eu
