@@ -627,8 +627,9 @@ paths:
         Two calls:
 
         - `{"token": "..."}` alone: a preview. It does not use the token. The
-          response is `200` with `address` (the masked email address of the flow) and
-          `flow_type`. The page shows the address in `info.link_confirm`.
+          response is `200` with `address` (the masked email address of the flow),
+          `flow_type`, and `client_id` and `return_to` of the flow. The page shows the
+          address in `info.link_confirm`.
         - `{"token": "...", "confirm": true}`: the button `button.link_continue`
           sends it. It uses the token. The response is `200` with `flow_id` and
           `flow_type`, and it sets a new flow cookie.
@@ -674,8 +675,9 @@ paths:
       responses:
         '200':
           description: |
-            The preview of the token (`address` and `flow_type`), or after `confirm` =
-            `true` the flow of the token (`flow_id` and `flow_type`).
+            The preview of the token (`address`, `flow_type`, `client_id` and
+            `return_to`), or after `confirm` = `true` the flow of the token (`flow_id`
+            and `flow_type`).
           headers:
             RateLimit:
               $ref: '#/components/headers/RateLimit'
@@ -2115,6 +2117,18 @@ components:
           example: a...@example.com
         flow_type:
           $ref: '#/components/schemas/FlowType'
+        client_id:
+          type: [string, 'null']
+          description: |
+            The client of the flow of the token, or `null` if the flow has none. With
+            `client_id` and `return_to`, the link page can start a new sign-in, for
+            example after a reload.
+          example: cli_sample
+        return_to:
+          type: [string, 'null']
+          description: |
+            The `return_to` of the flow of the token, or `null` if the flow has none.
+          example: http://localhost:3001/home
     LinkResult:
       type: object
       description: |

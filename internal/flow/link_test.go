@@ -214,9 +214,10 @@ func TestMagicLinkSteps(t *testing.T) {
 
 // TestMagicLinkOtherDevice is the primary path: the first browser requests the link,
 // a second browser opens it. The GET does not use the token. The preview shows the
-// masked address and does not use the token. The confirm gives the flow to the
-// second browser, which gets the session. The first browser loses the flow. The
-// link works one time only, and the code after the link fails.
+// masked address, and client_id and return_to of the flow. It does not use the token.
+// The confirm gives the flow to the second browser, which gets the session. The first
+// browser loses the flow. The link works one time only, and the code after the link
+// fails.
 func TestMagicLinkOtherDevice(t *testing.T) {
 	h := newHarness(t)
 	h.enableLinks(false)
@@ -238,7 +239,8 @@ func TestMagicLinkOtherDevice(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		res := second.preview(token)
 		expectStatus(t, res, http.StatusOK, "")
-		if res.body["address"] != "ad•••e@example.com" || res.body["flow_type"] != "sign_in" || len(res.body) != 2 {
+		if res.body["address"] != "ad•••e@example.com" || res.body["flow_type"] != "sign_in" ||
+			res.body["client_id"] != "cli_app" || res.body["return_to"] != "http://localhost:3001/home" || len(res.body) != 4 {
 			t.Fatalf("preview: %s", res.raw)
 		}
 		if res.header.Get("Set-Cookie") != "" {
@@ -306,6 +308,25 @@ func TestMagicLinkSameBrowser(t *testing.T) {
 		t.Fatalf("flow: %s", got.raw)
 	}
 	expectStatus(t, b.submit(flowID, "code", map[string]any{"code": code}), http.StatusConflict, "flow_not_active")
+}
+
+// TestMagicLinkPreviewWithoutReturnTo: the preview of a flow without return_to has
+// return_to = null, as the problem flow_expired (record 0032, item 77).
+func TestMagicLinkPreviewWithoutReturnTo(t *testing.T) {
+	h := newHarness(t)
+	h.enableLinks(false)
+	h.createIdentity("ada@example.com")
+	b := h.browser()
+	res := b.start(map[string]any{"type": "sign_in", "client_id": "cli_app"})
+	expectStatus(t, res, http.StatusCreated, "")
+	expectStatus(t, b.submit(res.body["id"].(string), "identifier", map[string]any{"identifier": "ada@example.com", "method": "magic_link"}),
+		http.StatusOK, "")
+	token, _ := h.lastLink()
+	res = b.preview(token)
+	returnTo, has := res.body["return_to"]
+	if res.status != http.StatusOK || res.body["client_id"] != "cli_app" || !has || returnTo != nil || len(res.body) != 4 {
+		t.Fatalf("preview: %s", res.raw)
+	}
 }
 
 // TestMagicLinkAfterCode: the code of the email stops the link. A resend makes a new
