@@ -9,6 +9,29 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.33.3] - 2026-12-16
+
+### Changed
+
+- A change of `token_endpoint_auth_method` to `none` makes a public client. This
+  change revokes the refresh tokens of the client and removes its codes, in the same
+  transaction.
+- The audit event `client.updated` records each revoke of the tokens of a client.
+  `revoke_causes` gives the causes, and `tokens_revoked` gives the count of the
+  revoked refresh tokens. The causes are `public_client`, `first_party_removed` and
+  `refresh_token_grant_removed`.
+- Only the removal of the `refresh_token` grant revokes the tokens. A change of a
+  client that did not have this grant keeps its codes.
+
+### Fixed
+
+- A client on `client_secret_basic` or `client_secret_post` can have no stored
+  secret. For such a client, a `PATCH` that sends `token_endpoint_auth_method` with
+  one of these methods makes a new secret, also with the current method. The
+  response contains `client_secret` one time only, and the audit event records
+  `secret`: `created`. A `PATCH` without `token_endpoint_auth_method` changes
+  nothing about the secret. The secret rotation also gives such a client a secret.
+
 ## [0.33.2] - 2026-12-16
 
 ### Fixed
@@ -1110,7 +1133,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.2...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.3...HEAD
+[0.33.3]: https://github.com/oathid/oathid/compare/v0.33.2...v0.33.3
 [0.33.2]: https://github.com/oathid/oathid/compare/v0.33.1...v0.33.2
 [0.33.1]: https://github.com/oathid/oathid/compare/v0.33.0...v0.33.1
 [0.33.0]: https://github.com/oathid/oathid/compare/v0.32.1...v0.33.0
