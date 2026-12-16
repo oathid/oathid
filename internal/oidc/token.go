@@ -209,6 +209,17 @@ func (p *Provider) codeIssue(ctx context.Context, t *store.Tenant, c *store.Clie
 	if err != nil {
 		return nil, err
 	}
+	// A change of the client scopes removes scopes from the stored code (applyScopeChange
+	// of the Admin API), also during the exchange. Thus each try reads the scopes of the
+	// code again.
+	cur, err := q.GetAuthRequest(ctx, t.ID, ar.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, invalidGrant("the code is not valid")
+	}
+	if err != nil {
+		return nil, err
+	}
+	codeScopes := cur.Scopes
 	if sid != "" {
 		if _, err := p.d.Sessions.Active(ctx, t, sid); errors.Is(err, session.ErrNoSession) {
 			return nil, invalidGrant("the session is not active")
@@ -228,7 +239,7 @@ func (p *Provider) codeIssue(ctx context.Context, t *store.Tenant, c *store.Clie
 	// An administrator can remove scopes from the client after the issue of the
 	// code. The tokens get only the scopes that the client has at this time. A new
 	// authorization request gets the same scopes.
-	scopes := clientScopes(pc, ar.Scopes)
+	scopes := clientScopes(pc, codeScopes)
 	if len(scopes) == 0 {
 		return nil, invalidGrant("the client does not have the scopes of the code")
 	}

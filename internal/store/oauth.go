@@ -109,13 +109,14 @@ func (q *Q) RemoveRefreshTokenScopes(ctx context.Context, tenantID, clientID str
 	return tag.RowsAffected(), nil
 }
 
-// RemoveCodeScopes removes the scopes drop from the pending codes of the client. A
-// pending code is not exchanged (done). The used codes give no tokens and stay: the
-// token endpoint must find a used code that comes back. The function also changes
-// expired codes. It returns the count of the changed codes.
+// RemoveCodeScopes removes the scopes drop from the codes of the client: the pending
+// codes, and the used codes. An exchange of a used code can be in progress: it reads
+// the scopes of the code again before its issue (codeIssue). A used code that comes
+// back gives no tokens, thus its scopes have no other effect. The function also
+// changes expired codes. It returns the count of the changed codes.
 func (q *Q) RemoveCodeScopes(ctx context.Context, tenantID, clientID string, drop []string) (int64, error) {
 	tag, err := q.db.Exec(ctx, `UPDATE auth_requests SET scopes = `+dropScopesSQL+` WHERE tenant_id = $1
-		AND client_id = $2 AND done AND scopes && $3::text[]`, tenantID, clientID, nz(drop))
+		AND client_id = $2 AND scopes && $3::text[]`, tenantID, clientID, nz(drop))
 	if err != nil {
 		return 0, err
 	}

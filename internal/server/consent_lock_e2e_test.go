@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -73,5 +74,14 @@ func TestConsentAcceptWaitsForClientChange(t *testing.T) {
 	}
 	if r := <-done; r.st != http.StatusOK {
 		t.Fatalf("accept: %d %v", r.st, r.f)
+	}
+	// The consent has only the scopes of the changed client (Client.KeepScopes).
+	var scopes []string
+	if err := e.s.Pool().QueryRow(t.Context(), `SELECT scopes FROM consents WHERE tenant_id = $1 AND client_id = $2`,
+		e.tn.ID, partnerClient).Scan(&scopes); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(scopes, "email") || !slices.Contains(scopes, "openid") {
+		t.Fatalf("the consent has the scopes %v, want no email", scopes)
 	}
 }

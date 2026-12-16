@@ -409,7 +409,9 @@ func TestCodeExchangeAfterChange(t *testing.T) {
 			}
 			return e.tx(e.addWebClient)
 		}, http.StatusUnauthorized, "invalid_client"},
-		{"removal of the refresh grant", func(e *env, _ string) result { return e.changeClient(withoutRefreshGrant) }, http.StatusOK, ""},
+		// The removal of the grant removes the codes of the client (RevokeClientTokens),
+		// also the code of the exchange in progress.
+		{"removal of the refresh grant", func(e *env, _ string) result { return e.changeClient(withoutRefreshGrant) }, http.StatusBadRequest, "invalid_grant"},
 		{"removal of the redirect URI", func(e *env, _ string) result {
 			// The calls of the Admin API: the lock, the update and the removal of the
 			// codes.
@@ -1201,5 +1203,132 @@ func TestNoDecisionAfterSignOut(t *testing.T) {
 	mustOK(t, "revoke with the used token", e.spaRevoke(rt1))
 	if n := e.riskDecisions(t); n != 0 {
 		t.Fatalf("a used token after a sign-out gave %d risk decisions", n)
+	}
+}
+
+// changeScopes changes the scopes of the SPA client with the calls of the Admin API
+// (updateClient and applyScopeChange). These are the calls:
+//   - The exclusive lock and the update of the client.
+//   - The removal of each scope that the client lost or got from its refresh
+//     tokens, its codes and its consents.
+func (e *env) changeScopes(scopes ...string) result {
+	return e.tx(func(q *store.Q) error {
+		if err := q.LockClientTokens(e.ctx, e.ten.ID, spaClient); err != nil {
+			return err
+		}
+		c, err := q.GetClient(e.ctx, e.ten.ID, spaClient)
+		if err != nil {
+			return err
+		}
+		from := c.KeepScopes(c.Scopes)
+		c.Scopes = scopes
+		if err := q.UpdateClient(e.ctx, c, c.Version); err != nil {
+			return err
+		}
+		to := c.KeepScopes(c.Scopes)
+		var drop []string
+		for _, s := range from {
+			if !slices.Contains(to, s) {
+				drop = append(drop, s)
+			}
+		}
+		for _, s := range to {
+			if !slices.Contains(from, s) {
+				drop = append(drop, s)
+			}
+		}
+		if _, err := q.RemoveRefreshTokenScopes(e.ctx, e.ten.ID, spaClient, drop); err != nil {
+			return err
+		}
+		if _, err := q.RemoveCodeScopes(e.ctx, e.ten.ID, spaClient, drop); err != nil {
+			return err
+		}
+		_, _, err = q.RemoveConsentScopes(e.ctx, e.ten.ID, spaClient, drop)
+		return err
+	})
+}
+
+// tokenScopes gives the scopes of the stored refresh token.
+func (e *env) tokenScopes(t *testing.T, rt string) []string {
+	t.Helper()
+	var scopes []string
+	if err := e.s.Pool().QueryRow(e.ctx, `SELECT scopes FROM refresh_tokens WHERE tenant_id = $1 AND token_hash = $2`,
+		e.ten.ID, id.Hash(rt)).Scan(&scopes); err != nil {
+		t.Fatal(err)
+	}
+	return scopes
+}
+
+var withoutEmail = []string{"openid", "profile", "offline_access"}
+
+// TestRefreshAndScopeRemoval: an administrator removes a scope from the client during
+// a refresh. The new refresh token does not keep the removed scope.
+func TestRefreshAndScopeRemoval(t *testing.T) {
+	e := newEnv(t)
+	_, _, cookie := e.signIn("conc27@example.com", "Conc")
+	rt1 := e.codeTokens(cookie, "openid email offline_access")["refresh_token"].(string)
+	ri, rr := concurrent(t, e, "refresh.locked", func() result { return e.spaRefresh(rt1) },
+		func() result { return e.changeScopes(withoutEmail...) })
+	mustOK(t, "refresh", ri)
+	mustOK(t, "removal of the scope email", rr)
+	rt2 := ri.body["refresh_token"].(string)
+	if got := e.tokenScopes(t, rt2); slices.Contains(got, "email") {
+		t.Fatalf("the new refresh token keeps the removed scope: %v", got)
+	}
+	r := e.spaRefresh(rt2)
+	mustOK(t, "refresh with the new token", r)
+	if r.body["scope"] != "openid offline_access" {
+		t.Fatalf("scope %v, want openid offline_access", r.body["scope"])
+	}
+}
+
+// TestCodeExchangeAndScopeRemoval: an administrator removes a scope from the client
+// while an exchange of a code issues a refresh token.
+func TestCodeExchangeAndScopeRemoval(t *testing.T) {
+	e := newEnv(t)
+	_, _, cookie := e.signIn("conc28@example.com", "Conc")
+	verifier, challenge := pkce()
+	code := e.authorize(cookie, "openid email offline_access", challenge)
+	ri, rr := concurrent(t, e, "code.locked", func() result {
+		return e.send("/oauth2/token", url.Values{"grant_type": {"authorization_code"}, "code": {code},
+			"redirect_uri": {spaRedirect}, "client_id": {spaClient}, "code_verifier": {verifier}}, "", "")
+	}, func() result { return e.changeScopes(withoutEmail...) })
+	mustOK(t, "exchange", ri)
+	mustOK(t, "removal of the scope email", rr)
+	if got := e.tokenScopes(t, ri.body["refresh_token"].(string)); slices.Contains(got, "email") {
+		t.Fatalf("the refresh token of the exchange keeps the removed scope: %v", got)
+	}
+}
+
+// TestCodeExchangeScopeRemovalAndReturn: during the before_token hook of an exchange,
+// an administrator removes a scope from the client and then gives it again. The
+// removal removes the scope from the code. The exchange reads the code again and
+// does not issue the scope.
+func TestCodeExchangeScopeRemovalAndReturn(t *testing.T) {
+	e := newEnv(t)
+	_, _, cookie := e.signIn("conc29@example.com", "Conc")
+	verifier, challenge := pkce()
+	code := e.authorize(cookie, "openid email offline_access", challenge)
+	var removed, returned result
+	var once sync.Once
+	restore := oidc.SetTestHook(func(s string) {
+		if s == "code.signed" {
+			once.Do(func() {
+				removed = e.changeScopes(withoutEmail...)
+				returned = e.changeScopes("openid", "profile", "email", "offline_access")
+			})
+		}
+	})
+	r := e.send("/oauth2/token", url.Values{"grant_type": {"authorization_code"}, "code": {code},
+		"redirect_uri": {spaRedirect}, "client_id": {spaClient}, "code_verifier": {verifier}}, "", "")
+	restore()
+	mustOK(t, "removal of the scope email", removed)
+	mustOK(t, "return of the scope email", returned)
+	mustOK(t, "exchange", r)
+	if r.body["scope"] != "openid offline_access" {
+		t.Fatalf("exchange scope %v, want openid offline_access", r.body["scope"])
+	}
+	if got := e.tokenScopes(t, r.body["refresh_token"].(string)); slices.Contains(got, "email") {
+		t.Fatalf("the refresh token keeps the removed scope: %v", got)
 	}
 }
