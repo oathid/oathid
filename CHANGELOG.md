@@ -9,6 +9,18 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.37.1] - 2026-12-16
+
+### Fixed
+
+- OathID refuses a domain in Unicode when the IDNA rules refuse its ASCII form. The
+  Admin API gives a field error. Before, the request could cause an internal error.
+- OathID accepts a valid host name in Unicode that has more than 253 bytes in UTF-8
+  and 253 bytes or less in ASCII. This applies to the Admin API and to the host rules.
+- OathID refuses a host of more than 1024 bytes before the IDNA conversion.
+- OathID refuses a host with two dots at the end in all forms. The Admin API gives
+  the same case mapping for a domain in Unicode as a browser.
+
 ## [0.37.0] - 2026-12-16
 
 ### Changed
@@ -1449,7 +1461,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.37.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.37.1...HEAD
+[0.37.1]: https://github.com/oathid/oathid/compare/v0.37.0...v0.37.1
 [0.37.0]: https://github.com/oathid/oathid/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/oathid/oathid/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/oathid/oathid/compare/v0.34.1...v0.35.0
