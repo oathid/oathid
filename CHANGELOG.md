@@ -9,6 +9,16 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.33.8] - 2026-12-16
+
+### Fixed
+
+- OathID writes the copy of an event `api_key.created` or `api_key.revoked` in a
+  tenant without the IP address and the trace ID. The audit record of the install
+  keeps these values. The copies from before this release keep the values in the
+  database. The audit lists of a tenant do not show them. The audit lists show the
+  same events as before.
+
 ## [0.33.7] - 2026-12-16
 
 ### Fixed
@@ -1188,7 +1198,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.7...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.8...HEAD
+[0.33.8]: https://github.com/oathid/oathid/compare/v0.33.7...v0.33.8
 [0.33.7]: https://github.com/oathid/oathid/compare/v0.33.6...v0.33.7
 [0.33.6]: https://github.com/oathid/oathid/compare/v0.33.5...v0.33.6
 [0.33.5]: https://github.com/oathid/oathid/compare/v0.33.4...v0.33.5
