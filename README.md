@@ -53,4 +53,6 @@ a DCO sign-off. The git hooks start after `go tool lefthook install`.
 OathID is open core. This repository uses the [Apache License 2.0](LICENSE) and obeys the
 rules of the Cloud Native Computing Foundation (CNCF).
 
-Status: release 1 (0.1.0 developer preview). The repositories are private.
+Status: developer preview (0.x). Do not use a 0.x release in production. The
+repositories and the images of OathID are public. The
+[releases](https://github.com/oathid/oathid/releases) give the current version.

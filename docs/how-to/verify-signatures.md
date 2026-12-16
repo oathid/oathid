@@ -41,8 +41,8 @@ the text "This release has no cosign signatures." at the end of its release note
   go install github.com/sigstore/cosign/v2/cmd/cosign@v2.6.6
   ```
 
-- On the connected computer: the GitHub CLI `gh`, with access to `oathid/oathid` and
-  to the image `ghcr.io/oathid/oathid`
+- On the connected computer: the GitHub CLI `gh`, signed in with `gh auth login`. The
+  repository `oathid/oathid` and the image `ghcr.io/oathid/oathid` are public.
 - At the site: `sha256sum` (Linux) or `shasum` (macOS)
 - At the site, for procedure B of step 5: a private OCI registry
 
@@ -105,15 +105,10 @@ pair.
 
 ## 2. Copy the image and its signatures
 
-Do this step on the connected computer.
+Do this step on the connected computer. The image is public, thus a login to the
+registry is not necessary.
 
-1. If the image is private, log in to the registry first:
-
-   ```bash
-   docker login ghcr.io
-   ```
-
-2. Write the image and its signatures to a folder:
+1. Write the image and its signatures to a folder:
 
    ```bash
    cosign save "ghcr.io/oathid/oathid:$VERSION" --dir "oathid-$VERSION/image"
@@ -121,7 +116,7 @@ Do this step on the connected computer.
 
    The folder has the OCI layout of the image for all platforms, and its signature.
 
-3. Move the folder `oathid-$VERSION` to the site with your approved procedure.
+2. Move the folder `oathid-$VERSION` to the site with your approved procedure.
 
 ## 3. Examine checksums.txt
 

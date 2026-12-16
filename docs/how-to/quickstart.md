@@ -9,7 +9,8 @@ The stack is for development only. It uses public secrets and plain HTTP on
 
 ## Prerequisites
 
-- Git, with access to the repositories `oathid/oathid` and `oathid/sdk-node`
+- Git. The repositories `oathid/oathid` and `oathid/sdk-node` are public, thus a GitHub
+  account is not necessary.
 - Docker Engine 24 or a newer version, with Docker Compose 2.24 or a newer version.
   Docker Desktop also has these tools.
 - A browser with passkey support: a recent version of Chrome, Edge, Firefox or Safari
