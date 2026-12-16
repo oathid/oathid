@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -221,8 +222,9 @@ func init() {
 		New: func(module.Context) (extkeys.Driver, error) { return nilSigner{keystest.New()}, nil }})
 	module.Register(module.KeyDriverV1, module.Info[extkeys.Driver]{ID: "keys.test_slow", CoreAPI: module.CoreAPIv1_0,
 		New: func(module.Context) (extkeys.Driver, error) {
-			close(slowEntered)
-			<-slowStart
+			c := slow.Load()
+			close(c.entered)
+			<-c.start
 			return keystest.New(), nil
 		}})
 }
@@ -234,9 +236,14 @@ func (nilSigner) Signer(context.Context, extkeys.Key, []byte) (crypto.Signer, er
 	return (*rsa.PrivateKey)(nil), nil
 }
 
-// slowEntered tells that the start of the driver keys.test_slow began. slowStart
-// stops the start until a test closes it.
-var slowEntered, slowStart = make(chan struct{}), make(chan struct{})
+// slowControl holds the channels of the driver keys.test_slow for one test:
+//
+//   - entered tells that the start began.
+//   - start: the start ends after the test closes it.
+type slowControl struct{ entered, start chan struct{} }
+
+// slow is the slowControl of the test that runs.
+var slow atomic.Pointer[slowControl]
 
 func TestDriverWithIncorrectKey(t *testing.T) {
 	e := newDriverEnv(t, nil)
@@ -287,20 +294,22 @@ func TestEnsureAllContinuesAfterDriverFailure(t *testing.T) {
 // The slow start of one key driver does not stop the tenants of the other drivers.
 func TestSlowDriverStartDoesNotBlockOtherDrivers(t *testing.T) {
 	e := newDriverEnv(t, nil)
+	c := &slowControl{entered: make(chan struct{}), start: make(chan struct{})}
+	slow.Store(c)
 	done := make(chan error, 1)
 	go func() {
 		_, err := e.newTenant("slow", map[string]string{module.SlotKeyDriver: "keys.test_slow"})
 		done <- err
 	}()
 	defer func() {
-		close(slowStart)
+		close(c.start)
 		if err := <-done; err != nil {
 			t.Error(err)
 		}
 	}()
 	// Make sure that the other goroutine waits in the start of the slow driver.
 	select {
-	case <-slowEntered:
+	case <-c.entered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the start of keys.test_slow did not begin")
 	}

@@ -65,6 +65,39 @@ func (q *Q) GetTenantModules(ctx context.Context, id string) (map[string]string,
 	return mods, nil
 }
 
+// ListSelectedModules returns each module ID that a tenant selects for the slot, one
+// time each. The value "" stands for the tenants that select no module: they use the
+// built-in module of the slot. It reads each tenant. The key manager calls it at the
+// start, and after that at most one time in 5 minutes. After a failed start of a
+// driver that no tenant selects, or after a read that gave an error, it calls it at
+// most one time in a minute.
+func (q *Q) ListSelectedModules(ctx context.Context, slot string) ([]string, error) {
+	rows, err := q.db.Query(ctx, `SELECT DISTINCT coalesce(settings->'modules'->>$1, '') FROM tenants ORDER BY 1`, slot)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// GetMasterKeyCanary returns the sealed canary of the master key. It returns
+// ErrNotFound if the database has no canary.
+func (q *Q) GetMasterKeyCanary(ctx context.Context) ([]byte, error) {
+	var sealed []byte
+	err := q.db.QueryRow(ctx, `SELECT sealed FROM master_key_canary WHERE id`).Scan(&sealed)
+	return sealed, mapErr(err)
+}
+
+// InsertMasterKeyCanary stores the sealed canary of the master key only on a new
+// database: no canary, no tenant and no idempotent response. The data of each
+// tenant and the idempotent responses have values that the master key seals. The
+// canary of a concurrent start stays.
+func (q *Q) InsertMasterKeyCanary(ctx context.Context, sealed []byte) error {
+	_, err := q.db.Exec(ctx, `INSERT INTO master_key_canary (sealed)
+		SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM tenants) AND NOT EXISTS (SELECT 1 FROM idempotency_keys)
+		ON CONFLICT (id) DO NOTHING`, sealed)
+	return err
+}
+
 // ModuleSettings are the members modules and module_config of the settings of a
 // tenant.
 type ModuleSettings struct {

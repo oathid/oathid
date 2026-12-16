@@ -286,6 +286,25 @@ func verifyApplied(ctx context.Context, conn *pgxpool.Conn, sums map[string]stri
 	return fmt.Errorf("%w: %s. %s", ErrMigrationsChanged, strings.Join(causes, "; "), action)
 }
 
+// LatestMigration returns the version of the last migration file of this release:
+// the file name without ".sql".
+func LatestMigration() string {
+	names, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil || len(names) == 0 {
+		return ""
+	}
+	sort.Strings(names)
+	return strings.TrimSuffix(names[len(names)-1], ".sql")
+}
+
+// MigrationApplied tells if schema_migrations has the version. It runs one query on
+// the primary key of a small table, thus its cost does not depend on the data.
+func (q *Q) MigrationApplied(ctx context.Context, version string) (bool, error) {
+	var ok bool
+	err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)`, version).Scan(&ok)
+	return ok, err
+}
+
 // migrationNumber returns the number of a migration file: "0002" for
 // "0002_client_assertions.sql".
 func migrationNumber(name string) string {

@@ -187,6 +187,7 @@ Connect endpoints. It does not use an OathID SDK.
 | `port is already allocated` | A different program uses a port of the stack. Stop that program, or change the published port in `deploy/compose.yaml`. |
 | The sign-in screen shows an error about the passkey | The browser must use `localhost`, not `127.0.0.1`. The relying party ID of the dev tenant is `localhost`. |
 | No message in Mailpit | Examine the log of `oathid`: `docker compose -f deploy/compose.yaml logs oathid`. |
+| `oathid` stops with the error `the master key does not open the master key canary of the database` | The master key is not the key that made the database. For example, the volume of the master key is new, but the database volume is from an earlier stack. Remove the two volumes (see the caution in step 6). |
 | `migrate` stops with an error | Examine its log. The database volume can be from an incompatible earlier build: then the error tells that the database does not agree with the migration files. Remove the volumes (see the caution in step 6). The [migration guide](database-migrations.md) gives the causes. |
 | A sign-in stops with HTTP 429 | The risk engine stopped many requests from your IP address. Wait some minutes, or restart the `oathid` service. |
 

@@ -93,6 +93,8 @@ type App struct {
 	forwardedIgnored atomic.Bool
 	// intelKeys are the public keys of OATHID_INTEL_PUBLIC_KEYS.
 	intelKeys []ed25519.PublicKey
+	// ready keeps the result of the readiness endpoint of the two listeners.
+	ready *readiness
 }
 
 // ignoredForwarded returns the callback of httpx.ClientAddress for a listener: it
@@ -149,6 +151,11 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	rl := cfg.RateLimits
 	a.FlowLimit = httpx.NewRateLimiter(PolicyFlow, rl.Flow, rl.Window)
 	a.metrics = telemetry.NewRegistry(s, func() telemetry.BuildInfo { return a.Build })
+	ready, err := newReadiness(s, km)
+	if err != nil {
+		return nil, err
+	}
+	a.ready = ready
 	a.Tenants = tenant.NewResolver(s, fallback)
 	a.Sessions = session.New(s)
 	a.Risk = risk.New(s)
@@ -371,30 +378,12 @@ func (a *App) healthRoutes(r chi.Router) {
 	r.Get("/health/live", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 	})
+	// The readiness endpoint has no authentication, on the two listeners. Its cost
+	// does not depend on the number of requests or on the data (readiness).
 	r.Get("/health/ready", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		checks := map[string]string{"database": "ok", "keys": "ok"}
-		status := http.StatusOK
-		if err := a.Store.Ping(ctx); err != nil {
-			checks["database"] = "unavailable"
-			status = http.StatusServiceUnavailable
-		} else if ids, err := a.Store.Q().ListTenantIDs(ctx); err != nil {
-			checks["keys"] = "unavailable"
-			status = http.StatusServiceUnavailable
-		} else {
-			for _, tid := range ids {
-				// Only the default algorithm: a tenant from release 0.1 has no ES256
-				// keys until the worker makes them. This must not stop the
-				// rolling upgrade.
-				if _, err := a.Keys.Current(ctx, tid, keys.DefaultAlg); err != nil {
-					checks["keys"] = "unavailable"
-					status = http.StatusServiceUnavailable
-					break
-				}
-			}
-		}
-		body := map[string]any{"status": "ok", "checks": checks}
+		res := a.ready.result(r.Context())
+		status := res.status
+		body := map[string]any{"status": "ok", "checks": res.checks}
 		if status != http.StatusOK {
 			body["status"] = "unavailable"
 		}
@@ -515,6 +504,49 @@ func (a *App) apiListeners() []namedServer {
 	}
 }
 
+// retryDrivers starts the key drivers that did not start again, until ctx ends. Run
+// starts it. Tests change it.
+var retryDrivers = (*keys.Manager).RetryDrivers
+
+// prepareKeys prepares the keys before the process gets requests, in this sequence:
+//
+//  1. The master key must open the canary of the database (CheckMasterKey). Else
+//     the start stops. This step is before the dev seed, because only a new
+//     database without tenants gets a canary.
+//  2. The dev seed, if the configuration has it.
+//  3. Each key driver that the tenants select starts (StartDrivers). If a driver
+//     does not start, the process is unavailable until a new start passes.
+//  4. Each tenant gets the keys of each algorithm (EnsureAll). EnsureAll skips a
+//     tenant whose driver did not start, or whose start runs.
+func prepareKeys(ctx context.Context, cfg config.Config, s *store.Store, km *keys.Manager) error {
+	if err := km.CheckMasterKey(ctx); err != nil {
+		if errors.Is(err, keys.ErrMasterKey) {
+			source := "the key of OATHID_MASTER_KEY_FILE"
+			if cfg.MasterKeyFile == "" {
+				source = "the dev master key (OATHID_MASTER_KEY_FILE is not set)"
+			}
+			return fmt.Errorf("%w: %s is not the key that made the database", err, source)
+		}
+		return err
+	}
+	if cfg.SeedDev || cfg.Dev {
+		if err := tenant.SeedDev(ctx, s, km, cfg.DevAdminKey); err != nil {
+			return err
+		}
+		slog.InfoContext(ctx, "dev seed ready", "tenant", tenant.DevSlug, "issuer", tenant.DevIssuer, "client_id", tenant.DevClientID)
+	}
+	if err := km.StartDrivers(ctx); err != nil {
+		return err
+	}
+	// A tenant from an earlier release can lack the keys of an algorithm.
+	if n, err := km.EnsureAll(ctx); err != nil {
+		return err
+	} else if n > 0 {
+		slog.InfoContext(ctx, "signing keys made", "tenants", n)
+	}
+	return nil
+}
+
 // Run runs the process until ctx ends.
 func Run(ctx context.Context, cfg config.Config, build BuildInfo) error {
 	s, km, err := open(ctx, cfg)
@@ -529,22 +561,17 @@ func Run(ctx context.Context, cfg config.Config, build BuildInfo) error {
 	for _, v := range applied {
 		slog.InfoContext(ctx, "migration applied", "version", v)
 	}
-	if cfg.SeedDev || cfg.Dev {
-		if err := tenant.SeedDev(ctx, s, km, cfg.DevAdminKey); err != nil {
-			return err
-		}
-		slog.InfoContext(ctx, "dev seed ready", "tenant", tenant.DevSlug, "issuer", tenant.DevIssuer, "client_id", tenant.DevClientID)
-	}
-	// A tenant from an earlier release can lack the keys of an algorithm.
-	if n, err := km.EnsureAll(ctx); err != nil {
+	if err := prepareKeys(ctx, cfg, s, km); err != nil {
 		return err
-	} else if n > 0 {
-		slog.InfoContext(ctx, "signing keys made", "tenants", n)
 	}
 	app, err := New(cfg, s, km)
 	if err != nil {
 		return err
 	}
+	// The retries of the key drivers stop when Run returns.
+	retryCtx, stopRetries := context.WithCancel(ctx)
+	defer stopRetries()
+	go retryDrivers(km, retryCtx)
 	app.Build = build
 	slog.InfoContext(ctx, "OathID starting", "version", build.Version, "commit", build.Commit, "role", cfg.Role)
 	// A module of a deprecated interface works for one more minor release only.
