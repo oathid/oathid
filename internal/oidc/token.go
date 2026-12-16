@@ -156,6 +156,9 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 		}
 		if refusal != nil {
 			// The code is valid one time only, also after a check that did not pass.
+			// Thus a client cannot try a second code verifier or redirect URI with the
+			// same code. A refused exchange needs the code, thus the deletion stops only
+			// a person who has the code but not the verifier.
 			if err := q.DeleteAuthRequest(ctx, t.ID, a.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 				return err
 			}
