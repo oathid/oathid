@@ -5,7 +5,8 @@
 # The job uses the environment "release": only the branch main can use it,
 # and it holds the deploy key and the cosign secrets. The workflow:
 #   1. Gives the next version from the Conventional Commits since the last tag
-#      (scripts/release/next-version.sh). No releasable commit: no release.
+#      (scripts/release/next-version.sh). A "Release-As" footer with the next
+#      minor version also gives a release. No releasable commit: no release.
 #   2. Moves the fragments of changelog.d/ to the new version in CHANGELOG.md
 #      and deletes them (record 0026). Commits
 #      "docs(changelog): release x.y.z", tags that commit and pushes the commit
@@ -20,7 +21,9 @@
 #   3. Runs GoReleaser: the binaries for Linux and macOS (amd64 and arm64),
 #      the image ghcr.io/oathid/oathid, the checksums, the SBOM files (Syft)
 #      and the GitHub release, with the section of the version in
-#      CHANGELOG.md as its text.
+#      CHANGELOG.md as its text. If docs/releases/v<version>.md exists, its
+#      heading is the title of the release, and its text comes before that
+#      section (scripts/release/summary.sh).
 #   4. Signs the image (by digest), each archive and the checksums with
 #      Cosign, only if the secrets COSIGN_PRIVATE_KEY and COSIGN_PASSWORD
 #      exist. Cosign also writes each signature to the public transparency
@@ -156,7 +159,7 @@ jobs:
         run: |
           version=$(scripts/release/next-version.sh)
           if [ -z "$version" ]; then
-            echo "::notice::No feat, fix, perf or breaking change since the last tag. No release."
+            echo "::notice::No feat, fix, perf, breaking change or Release-As footer since the last tag. No release."
           else
             echo "Next version: $version"
           fi
@@ -307,6 +310,11 @@ jobs:
           number=${VERSION#v}
           scripts/release/changelog.sh release "$number" "$(date -u +%F)"
           scripts/release/changelog.sh notes "$number" > "$RUNNER_TEMP/release-notes.md"
+          # The summary of the release (docs/releases/v<version>.md), if it
+          # exists: its text goes before the notes, and its heading is the title
+          # of the release (output "title"). An incorrect file stops the run
+          # before the tag.
+          scripts/release/summary.sh "$number" "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_OUTPUT"
           # The release deletes the fragments in changelog.d/ (record 0026).
           git add -A CHANGELOG.md changelog.d
           git commit -s -m "docs(changelog): release $number"
@@ -410,6 +418,9 @@ jobs:
           OATHID_RELEASE_SIGNED: ${{ steps.sign.outputs.signed }}
           # The release footer names the copy on Docker Hub (job "docker-hub").
           OATHID_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+          # The title of the release from the summary of the version, or empty
+          # (.goreleaser.yaml then gives "OathID x.y.z").
+          OATHID_RELEASE_TITLE: ${{ steps.tag.outputs.title }}
       # Directly after GoReleaser: if a subsequent step stops the job, a 0.x
       # release must stay a prerelease.
       - name: Mark a 0.x release as a prerelease

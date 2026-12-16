@@ -18,8 +18,10 @@
 #   2. A push without such a file gives "docs_only=false" only if a commit
 #      since the last release tag (an ancestor of the head) makes a release.
 #      scripts/release/next-version.sh gives this result. Thus the rule is
-#      the rule of the release: feat, fix, perf or a breaking change ("!" or
-#      a "BREAKING CHANGE" footer). Merge commits do not count. Else the
+#      the rule of the release: feat, fix, perf, a breaking change ("!" or
+#      a "BREAKING CHANGE" footer) or a "Release-As" footer with the next
+#      minor version. A "Release-As" footer with a different version stops
+#      the script with an error. Merge commits do not count. Else the
 #      result is "docs_only=true": a ci, test, refactor or chore commit had
 #      all jobs in the CI of its pull request.
 # Thus the run that can release code runs all jobs. The release commit has
