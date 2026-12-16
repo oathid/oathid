@@ -46,9 +46,9 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // mapErrFor does mapErr. For a host error with the code taken, the detail names the
-// tenant that holds the host, but only if the key of the request has the role owner:
-// only the owner can change a domain or an issuer, and the owner can list all
-// tenants. For each other role, the detail does not name a tenant.
+// tenant that holds the host, but only to a key with the role owner. Only the owner
+// can change a domain or an issuer. Each other key gets no tenant ID, also a
+// tenant_admin key that can use all tenants.
 func mapErrFor(ctx context.Context, err error) error {
 	var he *store.HostError
 	if errors.As(err, &he) && he.Holder != "" {

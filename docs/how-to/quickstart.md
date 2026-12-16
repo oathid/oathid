@@ -126,7 +126,7 @@ docker compose -f deploy/compose.yaml down --volumes
 
 The dev tenant has the domain `localhost:8000`. Thus it holds the host `localhost`,
 and a host of a tenant with a domain serves only that tenant, on each port. A second
-tenant on `localhost` gets the field error `taken`. The error gives the ID of the
+tenant on `localhost` gets the field error `taken`. The error gives the ID of a
 tenant that holds the host. Browsers do not separate cookies by port, thus each
 tenant must have its own host.
 
@@ -150,15 +150,22 @@ curl -X POST http://localhost:8001/admin/v1/tenants \
        "ui_url": "http://acme.localhost:8000"}'
 ```
 
-Then open <http://acme.localhost:8000>. To use the address `127.0.0.1`, replace the
-three values with `127.0.0.1:8000`. For the sign-in with a passkey, set
-`settings.webauthn.rp_id` of the new tenant to its host name, for example
-`acme.localhost`. Also add its origin to `settings.webauthn.origins`.
+Then open <http://acme.localhost:8000>. To use the address `127.0.0.1`, replace
+`acme.localhost` with `127.0.0.1` in the three values.
+
+The sign-in with a passkey is possible on `acme.localhost` with no `webauthn` value.
+The host of the issuer is the relying party ID. The issuer and the UI URL are the
+origins. A relying party ID cannot be an IP address, thus a passkey is not possible
+on `127.0.0.1`. If you set `settings.webauthn.origins`, the list replaces the defaults.
+Put each origin in it.
 
 A tenant without a domain can also use a host that no tenant with a domain holds.
-Its issuer ends with `/t/` and the slug, for example
-`http://127.0.0.1:8080/t/acme`. Tenants without a domain can share that host. Each
-of them has its slug in its cookie names.
+Its issuer ends with `/t/` and the slug. Tenants without a domain can share that
+host, and each of them has its slug in its cookie names. The dev stack does not
+publish the public listener of `oathid`, which is necessary for this form. Publish
+it with a local Compose override, for development only. For example, add
+`127.0.0.1:8080:8080` to `ports` of the service `oathid`, and use the issuer
+`http://127.0.0.1:8080/t/acme`.
 
 ## How the sample app signs in
 
