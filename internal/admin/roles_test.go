@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -294,4 +295,122 @@ func TestPrincipal(t *testing.T) {
 	h.expect(h.do("GET", "/me", raw, nil), 200, "")
 	h.expect(h.do("DELETE", "/api-keys/"+kid, h.owner, nil), 204, "")
 	h.expect(h.do("GET", "/me", raw, nil), 401, "unauthenticated")
+}
+
+// TestSupportAgentTenants examines the tenant reads of the role support_agent. A key
+// with assigned tenants lists and reads only these tenants. For a different tenant,
+// the response is the same as for the role tenant_admin: 404 not_found. The role
+// cannot make, change or delete a tenant.
+func TestSupportAgentTenants(t *testing.T) {
+	h := newHarness(t)
+	t1 := h.tenant("acme")
+	t2 := h.tenant("globex")
+	t3 := h.tenant("initech")
+	sa, _ := h.key(admin.RoleSupportAgent, []string{t3, t1})
+	ta, _ := h.key(admin.RoleTenantAdmin, []string{t3, t1})
+
+	type tenantPage struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+		NextCursor *string `json:"next_cursor"`
+	}
+	// list reads all pages of GET /tenants with the given page size and gives the
+	// IDs of the tenants.
+	list := func(key string, limit int) []string {
+		t.Helper()
+		var ids []string
+		cursor := ""
+		for range 10 {
+			path := "/tenants?limit=" + strconv.Itoa(limit)
+			if cursor != "" {
+				path += "&cursor=" + cursor
+			}
+			r := h.do("GET", path, key, nil)
+			h.expect(r, 200, "")
+			var p tenantPage
+			r.decode(t, &p)
+			for _, d := range p.Data {
+				ids = append(ids, d.ID)
+			}
+			if p.NextCursor == nil {
+				return ids
+			}
+			cursor = *p.NextCursor
+		}
+		t.Fatalf("GET /tenants: more than 10 pages")
+		return nil
+	}
+
+	// The list has only the assigned tenants, on one page and on pages of one tenant.
+	want := []string{t1, t3}
+	sort.Strings(want)
+	for _, limit := range []int{50, 1} {
+		if got := list(sa, limit); !slices.Equal(got, want) {
+			t.Fatalf("support agent list, limit %d: %v, want %v (not %s)", limit, got, want, t2)
+		}
+	}
+	// A key without assigned tenants lists all tenants.
+	all, _ := h.key(admin.RoleSupportAgent, nil)
+	wantAll := []string{t1, t2, t3}
+	sort.Strings(wantAll)
+	if got := list(all, 50); !slices.Equal(got, wantAll) {
+		t.Fatalf("support agent list without assigned tenants: %v, want %v", got, wantAll)
+	}
+
+	// The read of an assigned tenant gives the same tenant as the read of the owner.
+	for _, tid := range []string{t1, t3} {
+		r := h.do("GET", "/tenants/"+tid, sa, nil)
+		h.expect(r, 200, "")
+		o := h.do("GET", "/tenants/"+tid, h.owner, nil)
+		h.expect(o, 200, "")
+		if string(r.body) != string(o.body) || r.header.Get("ETag") != o.header.Get("ETag") {
+			t.Fatalf("support agent read of %s: %s %s, owner read: %s %s", tid,
+				r.header.Get("ETag"), r.body, o.header.Get("ETag"), o.body)
+		}
+	}
+
+	// A tenant that is not assigned, and a tenant that does not exist, get the same
+	// response as for the role tenant_admin.
+	problem := func(r resp) httpx.Problem {
+		t.Helper()
+		var p httpx.Problem
+		r.decode(t, &p)
+		p.TraceID = ""
+		return p
+	}
+	for _, tid := range []string{t2, "ten_nothere"} {
+		r := h.do("GET", "/tenants/"+tid, sa, nil)
+		h.expect(r, 404, "not_found")
+		a := h.do("GET", "/tenants/"+tid, ta, nil)
+		h.expect(a, 404, "not_found")
+		if got, want := problem(r), problem(a); !reflect.DeepEqual(got, want) {
+			t.Fatalf("support agent read of %s: %+v, tenant admin read: %+v", tid, got, want)
+		}
+	}
+
+	// No write operation on the tenants.
+	h.expect(h.do("POST", "/tenants", sa, map[string]any{"slug": "nope", "name": "X", "domain": "nope.example.com"}), 403, "forbidden")
+	h.expect(h.do("PATCH", "/tenants/"+t1, sa, map[string]any{"name": "Changed"}, "If-Match", `"v1"`), 403, "forbidden")
+	h.expect(h.do("DELETE", "/tenants/"+t1, sa, nil), 403, "forbidden")
+	// The Admin API has no PUT operation on a tenant.
+	h.expect(h.do("PUT", "/tenants/"+t1, sa, map[string]any{"name": "Changed"}), 405, "")
+	// A tenant that is not assigned gets 404 not_found before the role check, as for
+	// the read.
+	h.expect(h.do("PATCH", "/tenants/"+t2, sa, map[string]any{"name": "Changed"}, "If-Match", `"v1"`), 404, "not_found")
+	h.expect(h.do("DELETE", "/tenants/"+t2, sa, nil), 404, "not_found")
+	if got := list(h.owner, 50); !slices.Equal(got, wantAll) {
+		t.Fatalf("tenants after the refused writes: %v, want %v", got, wantAll)
+	}
+	for _, tid := range []string{t1, t2, t3} {
+		var tn struct {
+			Name string `json:"name"`
+		}
+		r := h.do("GET", "/tenants/"+tid, h.owner, nil)
+		h.expect(r, 200, "")
+		r.decode(t, &tn)
+		if tn.Name == "Changed" || r.header.Get("ETag") != `"v1"` {
+			t.Fatalf("the tenant %s changed: %s %s", tid, r.header.Get("ETag"), r.body)
+		}
+	}
 }

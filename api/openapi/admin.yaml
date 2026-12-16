@@ -15,8 +15,9 @@ info:
 
     - `owner`: all operations, also on API keys and tenants.
     - `tenant_admin`: all operations on the resources of the assigned tenants.
-    - `support_agent`: read identities, sessions and audit events. Unlock identities
-      and revoke sessions.
+    - `support_agent`: read identities, credentials, sessions and audit events.
+      Export the data of an identity, unlock identities, revoke sessions and remove
+      second factors. Read the tenants that the API key can use.
     - `auditor`: read only.
 
     Each operation has the extension `x-oathid-roles`: the list of the roles that can
@@ -74,8 +75,11 @@ paths:
     get:
       tags: [tenants]
       operationId: listTenants
-      x-oathid-roles: [owner, tenant_admin, auditor]
+      x-oathid-roles: [owner, tenant_admin, support_agent, auditor]
       summary: List tenants
+      description: |
+        The roles `tenant_admin`, `support_agent` and `auditor` get only the assigned
+        tenants of their API key. A key without assigned tenants gets all tenants.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
@@ -135,8 +139,13 @@ paths:
     get:
       tags: [tenants]
       operationId: getTenant
-      x-oathid-roles: [owner, tenant_admin, auditor]
+      x-oathid-roles: [owner, tenant_admin, support_agent, auditor]
       summary: Read a tenant
+      description: |
+        The roles `tenant_admin`, `support_agent` and `auditor` read only the assigned
+        tenants of their API key. A key without assigned tenants reads all tenants. For
+        a different tenant, the response is `404 not_found`, as for a tenant that does
+        not exist.
       responses:
         '200':
           description: The tenant.

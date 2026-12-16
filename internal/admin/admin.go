@@ -83,11 +83,13 @@ func (a *API) Routes(r chi.Router) {
 		// API key does not use the quota of a key.
 		r.Use(a.authenticate, a.d.RateLimit.Middleware(apiKeyRateKey, nil))
 
-		r.With(read).Get("/tenants", a.listTenants)
+		// All roles read the tenants. A key with assigned tenants gets only these
+		// tenants: listTenants and loadTenant apply the tenants of the key.
+		r.With(all).Get("/tenants", a.listTenants)
 		r.With(owner, a.idempotent).Post("/tenants", a.createTenant)
 		r.Route("/tenants/{tenant_id}", func(r chi.Router) {
 			r.Use(a.loadTenant)
-			r.With(read).Get("/", a.getTenant)
+			r.With(all).Get("/", a.getTenant)
 			r.With(write).Patch("/", a.updateTenant)
 			r.With(owner).Delete("/", a.deleteTenant)
 
