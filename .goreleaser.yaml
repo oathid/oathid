@@ -72,16 +72,17 @@ dockers_v2:
 # signatures with the public key deploy/cosign.pub (the release asset
 # cosign.pub) only.
 # Each blob signature (<file>.sig) has a bundle (<file>.bundle) with the proof
-# of its log entry. The release workflow attaches the bundles to the release
-# (GoReleaser attaches only the .sig files). With access to the internet:
+# of its log entry. GoReleaser attaches the .sig files, and release.extra_files
+# attaches the bundles. With access to the internet:
 #   cosign verify-blob --key cosign.pub --bundle checksums.txt.bundle checksums.txt
 # At an air-gapped site:
 #   cosign verify-blob --key cosign.pub --insecure-ignore-tlog=true \
 #     --signature checksums.txt.sig checksums.txt
 # A key signature has no certificate. The release workflow skips signing
 # (--skip=sign) when the key is not set. Before the tag, it makes sure that
-# Rekor is available. After this run, it examines all signatures and their
-# log entries (scripts/release/verify-signatures.sh).
+# Rekor and the Sigstore TUF repository are available. After this run, it
+# examines all signatures and their log entries
+# (scripts/release/verify-signatures.sh).
 signs:
   - id: checksums
     cmd: cosign
@@ -148,6 +149,11 @@ release:
     name: oathid
   # The workflow marks each 0.x release as a prerelease (record 0018).
   prerelease: auto
+  # The Rekor bundles of the blob signatures (signs above). GoReleaser uploads
+  # them with the other files, before it publishes the release. An unsigned
+  # release has no bundles: the empty glob adds no file.
+  extra_files:
+    - glob: '{{ if eq (envOrDefault "OATHID_RELEASE_SIGNED" "false") "true" }}./dist/*.bundle{{ end }}'
   name_template: "OathID {{ .Version }}"
   # The release workflow sets OATHID_RELEASE_SIGNED to "true" when it signs,
   # and OATHID_DOCKERHUB to "true" when its job "docker-hub" copies the image

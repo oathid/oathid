@@ -32,13 +32,28 @@
 # have no log entries.
 set -eu
 
+usage="usage: verify-signatures.sh [--offline] <public key> [<folder>]"
 tlog=true
-if [ "${1:-}" = --offline ]; then
-  tlog=false
-  shift
-fi
-key=${1:?usage: verify-signatures.sh [--offline] <public key> [<folder>]}
-dist=${2:-dist}
+key=
+dist=
+for arg in "$@"; do
+  case "$arg" in
+    --offline) tlog=false ;;
+    -*) echo "verify-signatures: unknown flag $arg. $usage" >&2; exit 2 ;;
+    *)
+      if [ -z "$key" ]; then
+        key=$arg
+      elif [ -z "$dist" ]; then
+        dist=$arg
+      else
+        echo "verify-signatures: too many arguments. $usage" >&2
+        exit 2
+      fi
+      ;;
+  esac
+done
+[ -n "$key" ] || { echo "verify-signatures: $usage" >&2; exit 2; }
+dist=${dist:-dist}
 
 die() {
   echo "verify-signatures: $*" >&2
