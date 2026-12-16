@@ -285,17 +285,29 @@ func (o *op) passkeyLogin(raw json.RawMessage) error {
 	return o.factorDone()
 }
 
-// emailOf returns the email identifier of the identity, or an empty string. A
-// verified identifier comes first: an unverified identifier can be an address that a
-// hook added and that the identity never proved.
+// emailOf returns the email address of the identity for its codes and its
+// notices, or an empty string (addressOf).
 func emailOf(i *store.Identity) string {
-	if v := verifiedEmailOf(i); v != "" {
-		return v
-	}
+	return addressOf(i, identity.TypeEmail)
+}
+
+// addressOf returns the identifier of the type that is an address of the identity,
+// or an empty string. A verified identifier comes first. An unverified identifier
+// counts only if it is owned (store.Identifier.Owned). An unverified identifier from
+// a hook, a connection or the profile step can be the address of a different person.
+// Thus it gets no code and no notice of the identity.
+func addressOf(i *store.Identity, typ string) string {
+	owned := ""
 	for _, idf := range i.Identifiers {
-		if idf.Type == "email" {
+		if idf.Type != typ || !idf.Owned() {
+			continue
+		}
+		if idf.Verified {
 			return idf.Value
 		}
+		if owned == "" {
+			owned = idf.Value
+		}
 	}
-	return ""
+	return owned
 }

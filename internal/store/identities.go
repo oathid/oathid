@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -69,12 +71,12 @@ func (q *Q) GetIdentityForUpdate(ctx context.Context, tenantID, id string) (*Ide
 	return i, err
 }
 
-// FindIdentifier reads an identifier by its normalized value.
+// FindIdentifier reads an identifier by its normalized value, with its source.
 func (q *Q) FindIdentifier(ctx context.Context, tenantID, typ, value string) (*Identifier, error) {
 	var id Identifier
-	err := q.db.QueryRow(ctx, `SELECT tenant_id, type, value, identity_id, verified, verified_at, created_at
-		FROM identifiers WHERE tenant_id = $1 AND type = $2 AND value = $3`, tenantID, typ, value).
-		Scan(&id.TenantID, &id.Type, &id.Value, &id.IdentityID, &id.Verified, &id.VerifiedAt, &id.CreatedAt)
+	err := q.db.QueryRow(ctx, `SELECT tenant_id, type, value, identity_id, verified, verified_at, created_at,
+		COALESCE(source, '') FROM identifiers WHERE tenant_id = $1 AND type = $2 AND value = $3`, tenantID, typ, value).
+		Scan(&id.TenantID, &id.Type, &id.Value, &id.IdentityID, &id.Verified, &id.VerifiedAt, &id.CreatedAt, &id.Source)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -84,16 +86,30 @@ func (q *Q) FindIdentifier(ctx context.Context, tenantID, typ, value string) (*I
 // unprovedSources are the sources of an unverified identifier that can be the
 // address of a different person. The sources are a hook, a connection, and a person
 // in a flow without a code: the profile step (record 0032, items 12 and 28). Such an
-// identifier gives no sign-in, and a proof of the address takes it away.
-const unprovedSources = "('hook', 'connection', 'person')"
+// identifier gives no sign-in, and a proof of the address takes it away. This list
+// is the only source of the rule: Identifier.Owned and the SQL conditions use it.
+var unprovedSources = []string{IdentifierSourceHook, IdentifierSourceConnection, IdentifierSourcePerson}
 
-// ownedIdentifier returns the SQL condition of an identifier that is an address of
-// its identity: a verified identifier, or an unverified identifier that is not from
-// one of the unprovedSources. An unverified identifier of unknown source (a row from
-// before migration 0009), from an operator or from an import counts, as before.
-// alias is the table alias with its dot, or an empty string.
+// unprovedSourcesSQL is the SQL list of the unprovedSources, for example
+// ('hook', 'connection', 'person'). The values are constants without quotes.
+var unprovedSourcesSQL = "('" + strings.Join(unprovedSources, "', '") + "')"
+
+// Owned tells if the identifier is an address of its identity. An owned identifier
+// has the verified state, or it is unverified and not from one of the
+// unprovedSources. It is the rule of ownedIdentifier. An unverified identifier of
+// unknown source (an empty Source), from an operator or from an import is owned.
+// Only an owned identifier signs in to its identity, or gets the codes and the
+// notices of its identity.
+func (i Identifier) Owned() bool {
+	return i.Verified || !slices.Contains(unprovedSources, i.Source)
+}
+
+// ownedIdentifier returns the SQL condition of Identifier.Owned. An unverified
+// identifier of unknown source (a row from before migration 0009) counts, as before.
+// An unverified identifier from an operator or from an import also counts. alias is
+// the table alias with its dot, or an empty string.
 func ownedIdentifier(alias string) string {
-	return "(" + alias + "verified OR " + alias + "source IS NULL OR " + alias + "source NOT IN " + unprovedSources + ")"
+	return "(" + alias + "verified OR " + alias + "source IS NULL OR " + alias + "source NOT IN " + unprovedSourcesSQL + ")"
 }
 
 // ListIdentityAddresses returns the values of the identifiers that are addresses of
@@ -126,21 +142,22 @@ func (q *Q) FindSignInIdentifier(ctx context.Context, tenantID, typ, value strin
 	return &id, nil
 }
 
-// DeleteUnprovedIdentifier removes the identifier of the identity if it is
-// unverified and from one of the unprovedSources. It returns the source of the
+// DeleteUnprovedIdentifier removes the identifier of the identity if it is not
+// owned: unverified and from one of the unprovedSources. It returns the source of the
 // removed identifier, or ErrNotFound if the identity has no such identifier.
 func (q *Q) DeleteUnprovedIdentifier(ctx context.Context, tenantID, identityID, typ, value string) (string, error) {
 	var source string
 	err := q.db.QueryRow(ctx, `DELETE FROM identifiers WHERE tenant_id = $1 AND identity_id = $2 AND type = $3
-		AND value = $4 AND NOT verified AND source IN `+unprovedSources+` RETURNING source`,
+		AND value = $4 AND NOT `+ownedIdentifier("")+` RETURNING source`,
 		tenantID, identityID, typ, value).Scan(&source)
 	return source, mapErr(err)
 }
 
-// ListIdentifiers lists the identifiers of an identity.
+// ListIdentifiers lists the identifiers of an identity, with their sources.
 func (q *Q) ListIdentifiers(ctx context.Context, tenantID, identityID string) ([]Identifier, error) {
-	rows, err := q.db.Query(ctx, `SELECT tenant_id, type, value, identity_id, verified, verified_at, created_at
-		FROM identifiers WHERE tenant_id = $1 AND identity_id = $2 ORDER BY type COLLATE "C", value COLLATE "C"`, tenantID, identityID)
+	rows, err := q.db.Query(ctx, `SELECT tenant_id, type, value, identity_id, verified, verified_at, created_at,
+		COALESCE(source, '') FROM identifiers WHERE tenant_id = $1 AND identity_id = $2
+		ORDER BY type COLLATE "C", value COLLATE "C"`, tenantID, identityID)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +165,8 @@ func (q *Q) ListIdentifiers(ctx context.Context, tenantID, identityID string) ([
 	out := []Identifier{}
 	for rows.Next() {
 		var id Identifier
-		if err := rows.Scan(&id.TenantID, &id.Type, &id.Value, &id.IdentityID, &id.Verified, &id.VerifiedAt, &id.CreatedAt); err != nil {
+		if err := rows.Scan(&id.TenantID, &id.Type, &id.Value, &id.IdentityID, &id.Verified, &id.VerifiedAt, &id.CreatedAt,
+			&id.Source); err != nil {
 			return nil, err
 		}
 		out = append(out, id)

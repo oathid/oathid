@@ -60,7 +60,7 @@ func TestIdentifierSource(t *testing.T) {
 	q := s.Q()
 	tid := sourceTenant(t, s)
 	now := time.Now().UTC()
-	for _, c := range []struct {
+	cases := []struct {
 		value    string
 		source   string
 		verified bool
@@ -74,7 +74,8 @@ func TestIdentifierSource(t *testing.T) {
 		{"admin@example.com", store.IdentifierSourceAdmin, false, true},
 		{"import@example.com", store.IdentifierSourceImport, false, true},
 		{"unknown@example.com", "", false, true},
-	} {
+	}
+	for _, c := range cases {
 		idf := &store.Identifier{TenantID: tid, Type: "email", Value: c.value, IdentityID: "idn_a", Verified: c.verified, Source: c.source}
 		if c.verified {
 			idf.VerifiedAt = &now
@@ -99,9 +100,33 @@ func TestIdentifierSource(t *testing.T) {
 		if err == nil && (got.IdentityID != "idn_a" || got.Source != c.source) {
 			t.Errorf("%s: %+v", c.value, got)
 		}
-		// FindIdentifier finds each identifier, as before.
-		if _, err := q.FindIdentifier(ctx, tid, "email", c.value); err != nil {
-			t.Errorf("%s: FindIdentifier: %v", c.value, err)
+		// FindIdentifier finds each identifier, as before, with its source.
+		if got, err := q.FindIdentifier(ctx, tid, "email", c.value); err != nil || got.Source != c.source || got.Owned() != c.signIn {
+			t.Errorf("%s: FindIdentifier: %+v %v", c.value, got, err)
+		}
+	}
+
+	// ListIdentifiers gives the source of each identifier. Identifier.Owned is the
+	// rule of FindSignInIdentifier and ListIdentityAddresses: one rule in Go and in
+	// SQL.
+	idfs, err := q.ListIdentifiers(ctx, tid, "idn_a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addrs, err := q.ListIdentityAddresses(ctx, tid, "idn_a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		i := slices.IndexFunc(idfs, func(idf store.Identifier) bool { return idf.Value == c.value })
+		if i < 0 {
+			t.Fatalf("%s: not in ListIdentifiers", c.value)
+		}
+		if idfs[i].Source != c.source || idfs[i].Owned() != c.signIn {
+			t.Errorf("%s: source %q, Owned %v, want %q and %v", c.value, idfs[i].Source, idfs[i].Owned(), c.source, c.signIn)
+		}
+		if slices.Contains(addrs, c.value) != c.signIn {
+			t.Errorf("%s: in ListIdentityAddresses %v, want %v", c.value, !c.signIn, c.signIn)
 		}
 	}
 

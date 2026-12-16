@@ -55,15 +55,13 @@ func (d *flowData) identifierType() string {
 }
 
 // identifierOf returns the identifier of an identity for a flow of its session: the
-// email address, else the phone number.
+// email address, else the phone number (addressOf).
 func identifierOf(i *store.Identity) (typ, value string) {
 	if v := emailOf(i); v != "" {
 		return identity.TypeEmail, v
 	}
-	for _, idf := range i.Identifiers {
-		if idf.Type == identity.TypePhone {
-			return identity.TypePhone, idf.Value
-		}
+	if v := addressOf(i, identity.TypePhone); v != "" {
+		return identity.TypePhone, v
 	}
 	return identity.TypeEmail, ""
 }

@@ -408,9 +408,10 @@ type Identifier struct {
 	CreatedAt  time.Time
 	// Source is the origin of the identifier: one of the IdentifierSource values.
 	// An empty Source is unknown: a row from before migration 0009. AddIdentifier
-	// writes it. Only FindSignInIdentifier fills it in: ListIdentifiers and
-	// FindIdentifier leave it empty. Use FindSignInIdentifier and
-	// ListIdentityAddresses for a decision that depends on the source.
+	// writes it. Each read of an identifier from the store (FindIdentifier,
+	// FindSignInIdentifier, ListIdentifiers, thus GetIdentity) reads it. Use Owned,
+	// FindSignInIdentifier and ListIdentityAddresses for a decision that depends on
+	// the source.
 	Source string
 }
 
