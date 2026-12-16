@@ -9,6 +9,20 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.33.6] - 2026-12-16
+
+### Fixed
+
+- Each step of a flow that adds, replaces or removes a credential requires that the
+  flow authenticated the identity. One of these conditions must be true:
+  - The person completed a factor of that identity in the flow.
+  - The flow belongs to a session of the identity (the `settings` flow).
+  - The flow made the identity (a registration or a sign-up through a connection).
+- Without this, the step gives its error and writes no credential.
+- Each factor of a flow records its identity. A factor of an earlier release has no
+  identity. Thus a flow that started before the upgrade must authenticate again
+  before it adds a credential.
+
 ## [0.33.5] - 2026-12-16
 
 ### Fixed
@@ -1156,7 +1170,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.5...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.6...HEAD
+[0.33.6]: https://github.com/oathid/oathid/compare/v0.33.5...v0.33.6
 [0.33.5]: https://github.com/oathid/oathid/compare/v0.33.4...v0.33.5
 [0.33.4]: https://github.com/oathid/oathid/compare/v0.33.3...v0.33.4
 [0.33.3]: https://github.com/oathid/oathid/compare/v0.33.2...v0.33.3
