@@ -9,6 +9,12 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-16
+
+### Added
+
+- The preview of a sign-in link (`POST /v1/links` without `confirm`) also gives `client_id` and `return_to` of the flow. Thus the link page can start a new sign-in after a reload.
+
 ## [0.23.0] - 2026-12-16
 
 ### Added
@@ -848,7 +854,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/oathid/oathid/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/oathid/oathid/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/oathid/oathid/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/oathid/oathid/compare/v0.20.0...v0.21.0

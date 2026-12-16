@@ -1,1 +1,0 @@
-- The preview of a sign-in link (`POST /v1/links` without `confirm`) also gives `client_id` and `return_to` of the flow. Thus the link page can start a new sign-in after a reload.
