@@ -64,9 +64,11 @@ type flowKind struct {
 	// needs one more factor: second_factor or step_up. The default is
 	// second_factor.
 	choiceStep string
-	// satisfied tells if the factors of the flow are sufficient. It is optional:
-	// the default is the rule of a sign-in (signInSatisfied).
-	satisfied func(o *op, m *identityMethods) bool
+	// satisfied tells if the factors a are sufficient for the identity with the
+	// methods m. It is optional: the default is the rule of a sign-in
+	// (signInSatisfied). The rule reads the factors only from a. op.satisfied gives
+	// it only the factors of the identity of the flow (authState.of).
+	satisfied func(a *authState, m *identityMethods) bool
 	// authenticated continues the flow when the factors are sufficient. It is
 	// optional: the default makes the session and completes the flow.
 	authenticated func(o *op) error

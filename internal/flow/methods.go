@@ -113,14 +113,14 @@ func (o *op) stepUpConnections(identityID string) ([]string, error) {
 // signInSatisfied is the rule of a sign-in: if the identity has a second factor,
 // or if the flow has a target ACR value of AAL2, the factors must give AAL2. Else
 // one factor is sufficient.
-func signInSatisfied(o *op, m *identityMethods) bool {
-	if !o.d.Auth.authenticated() {
+func signInSatisfied(a *authState, m *identityMethods) bool {
+	if !a.authenticated() {
 		return false
 	}
 	if m.mfa() {
-		return o.d.Auth.meets(session.AAL2)
+		return a.meets(session.AAL2)
 	}
-	return o.d.Auth.meets(o.d.Auth.TargetACR)
+	return a.meets(a.TargetACR)
 }
 
 // signInAuthenticated makes the session and completes the flow. The identity must be

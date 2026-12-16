@@ -202,11 +202,11 @@ func (o *op) recoveryCodeFirst(code string) error {
 // sufficient, if the flow has no higher target ACR value. After an email code, the
 // rule of a sign-in applies. If the identity has a second factor, the person must
 // also use it or a recovery code.
-func recoverySatisfied(o *op, m *identityMethods) bool {
-	if o.d.Auth.did(methodRecoveryCode) {
-		return o.d.Auth.meets(o.d.Auth.TargetACR)
+func recoverySatisfied(a *authState, m *identityMethods) bool {
+	if a.did(methodRecoveryCode) {
+		return a.meets(a.TargetACR)
 	}
-	return signInSatisfied(o, m)
+	return signInSatisfied(a, m)
 }
 
 // recoveryAuthenticated makes the session, writes the audit event, sends the notice

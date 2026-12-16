@@ -198,15 +198,6 @@ func (o *op) sessionRefused(operation string) error {
 // flow (authState.of).
 func (o *op) own() authState { return o.d.Auth.of(o.d.IdentityID) }
 
-// withFactorsOf calls fn with only the factors of the identity identityID in the
-// state of the flow (authState.of). After fn, the state has all factors again.
-func (o *op) withFactorsOf(identityID string, fn func() bool) bool {
-	saved := o.d.Auth.Factors
-	defer func() { o.d.Auth.Factors = saved }()
-	o.d.Auth.Factors = o.d.Auth.of(identityID).Factors
-	return fn()
-}
-
 // addFactor records a completed factor of the flow.
 func (o *op) addFactor(method string, amr []string, userVerified bool) {
 	o.d.Auth.add(factor{Method: method, AMR: amr, UserVerified: userVerified, At: o.now, IdentityID: o.d.IdentityID})
@@ -216,9 +207,13 @@ func (o *op) addFactor(method string, amr []string, userVerified bool) {
 }
 
 // authenticate makes the session of the identity identityID from the factors of
-// that identity (authState.of). Without a factor of the identity, it makes no
-// session (sessionRefused).
+// that identity (authState.of). The identity must be the identity of the flow: the
+// rule of the flow (op.satisfied) uses the same factors. Without a factor of the
+// identity, it makes no session (sessionRefused).
 func (o *op) authenticate(identityID string) error {
+	if identityID != o.d.IdentityID {
+		return o.sessionRefused("create")
+	}
 	auth := o.d.Auth.of(identityID)
 	if !auth.authenticated() {
 		return o.sessionRefused("create")
@@ -265,9 +260,9 @@ func defaultResult(o *op) (any, error) {
 				return nil, err
 			}
 		}
-		// The code gives the session to the app. The flow must have a factor of the
-		// identity of the session.
-		if !d.Auth.authenticatedAs(s.IdentityID) {
+		// The code gives the session to the app. The session must belong to the
+		// identity of the flow, and the flow must have a factor of that identity.
+		if s.IdentityID != d.IdentityID || !d.Auth.authenticatedAs(s.IdentityID) {
 			return nil, o.sessionRefused("native code")
 		}
 		c, err := o.q.GetClient(o.ctx, o.t.ID, f.ClientID)

@@ -140,17 +140,23 @@ func TestSessionGuardAuthenticate(t *testing.T) {
 	b := h.browser()
 	flowID := identifierOnly(t, b, "ada@example.com")
 
-	for name, factors := range map[string][]factor{
-		"factor of a different identity": {factorOf(ada.ID)},
-		"factor of an earlier release":   {factorOf("")},
+	for _, c := range []struct {
+		name     string
+		identity string
+		factors  []factor
+	}{
+		{"factor of a different identity", bob.ID, []factor{factorOf(ada.ID)}},
+		{"factor of an earlier release", bob.ID, []factor{factorOf("")}},
+		// The rule of the flow uses the factors of the identity of the flow.
+		{"identity of the flow is different", ada.ID, []factor{factorOf(bob.ID), factorOf(ada.ID)}},
 	} {
 		err := h.runOp(flowID, func(o *op) error {
-			o.d.IdentityID, o.d.Auth.Factors = bob.ID, factors
+			o.d.IdentityID, o.d.Auth.Factors = c.identity, c.factors
 			return o.authenticate(bob.ID)
 		})
-		expectFlowNotActive(t, name, err)
+		expectFlowNotActive(t, c.name, err)
 		if n := h.sessionCount(bob.ID); n != 0 {
-			t.Fatalf("%s: %d sessions of the other identity", name, n)
+			t.Fatalf("%s: %d sessions of the other identity", c.name, n)
 		}
 	}
 
@@ -187,28 +193,34 @@ func TestSessionGuardReauthenticate(t *testing.T) {
 	flowID := identifierOnly(t, b, "ada@example.com")
 	strong := factor{Method: methodPasskey, AMR: []string{"hwk", "user"}, UserVerified: true, At: time.Now().UTC(), IdentityID: ada.ID}
 
-	for name, factors := range map[string][]factor{
-		"factor of a different identity": {strong},
-		"factor of an earlier release":   {{Method: methodPasskey, AMR: []string{"hwk", "user"}, UserVerified: true}},
+	totp := factor{Method: methodTOTP, AMR: []string{"otp"}, At: time.Now().UTC(), IdentityID: bob.ID}
+	for _, c := range []struct {
+		name     string
+		identity string
+		factors  []factor
+	}{
+		{"factor of a different identity", bob.ID, []factor{strong}},
+		{"factor of an earlier release", bob.ID, []factor{{Method: methodPasskey, AMR: []string{"hwk", "user"}, UserVerified: true}}},
+		// The rule of the flow uses the factors of the identity of the flow.
+		{"identity of the flow is different", ada.ID, []factor{totp, strong}},
 	} {
 		for _, keepLevel := range []bool{false, true} {
 			err := h.runOp(flowID, func(o *op) error {
-				o.d.Auth.Factors = factors
+				o.d.IdentityID, o.d.Auth.Factors = c.identity, c.factors
 				return o.reauthenticate(h.sessionOf(bobSession.ID), keepLevel)
 			})
-			expectFlowNotActive(t, name, err)
+			expectFlowNotActive(t, c.name, err)
 			s := h.sessionOf(bobSession.ID)
 			if !s.AuthenticatedAt.Equal(bobSession.AuthenticatedAt) || s.ACR != session.AAL1 ||
 				strings.Join(s.Methods, " ") != methodEmailCode {
-				t.Fatalf("%s: the session changed: acr %s, methods %v", name, s.ACR, s.Methods)
+				t.Fatalf("%s: the session changed: acr %s, methods %v", c.name, s.ACR, s.Methods)
 			}
 		}
 	}
 
 	// A factor of the identity: the passkey of the different identity does not count.
-	totp := factor{Method: methodTOTP, AMR: []string{"otp"}, At: time.Now().UTC(), IdentityID: bob.ID}
 	if err := h.runOp(flowID, func(o *op) error {
-		o.d.Auth.Factors = []factor{strong, totp}
+		o.d.IdentityID, o.d.Auth.Factors = bob.ID, []factor{strong, totp}
 		return o.reauthenticate(h.sessionOf(bobSession.ID), false)
 	}); err != nil {
 		t.Fatal(err)
@@ -352,11 +364,24 @@ func TestSessionGuardNativeCode(t *testing.T) {
 	if name, _ := stepOf(t, res); name != stepPasskeyEnroll {
 		t.Fatalf("no step passkey_enroll: %s", res.raw)
 	}
-	h.editFlow(flowID, func(_ *store.Flow, d *flowData) { d.SessionID, d.IdentityID = bobSession.ID, bob.ID })
-	res = b.submit(flowID, stepPasskeyEnroll, map[string]any{"action": "skip"})
-	expectStatus(t, res, http.StatusConflict, "flow_not_active")
-	if strings.Contains(string(res.raw), bobSession.ID) {
-		t.Fatalf("the response has the session of the other identity: %s", res.raw)
+	_, before := h.readFlow(flowID)
+	for _, c := range []struct {
+		name     string
+		identity string
+		factors  []factor
+	}{
+		{"factors of a different identity", bob.ID, before.Auth.Factors},
+		// The rule of the flow used the factors of the identity of the flow.
+		{"identity of the flow is different", before.IdentityID, append(slices.Clone(before.Auth.Factors), factorOf(bob.ID))},
+	} {
+		h.editFlow(flowID, func(_ *store.Flow, d *flowData) {
+			d.SessionID, d.IdentityID, d.Auth.Factors = bobSession.ID, c.identity, c.factors
+		})
+		res = b.submit(flowID, stepPasskeyEnroll, map[string]any{"action": "skip"})
+		expectStatus(t, res, http.StatusConflict, "flow_not_active")
+		if strings.Contains(string(res.raw), bobSession.ID) {
+			t.Fatalf("%s: the response has the session of the other identity: %s", c.name, res.raw)
+		}
 	}
 }
 
@@ -525,5 +550,79 @@ func TestSessionGuardEventMethods(t *testing.T) {
 	}
 	if !strings.Contains(details, `"methods": ["email_code"]`) {
 		t.Fatalf("the audit record of the recovery: %s", details)
+	}
+}
+
+// TestSessionGuardRuleOfOtherIdentity: the rule of a step_up flow passes only for
+// the identity of the flow. The flow has an email code of the identity of the
+// session. It also has an email code of a different identity: the identity of the
+// flow. The identity of the session has a second factor, thus its email code alone
+// does not pass the rule. The rule passes for the other identity, but the session
+// does not change.
+func TestSessionGuardRuleOfOtherIdentity(t *testing.T) {
+	h := newHarness(t)
+	ada := h.createIdentity("ada@example.com")
+	bob := h.createIdentity("bob@example.com")
+	b := h.browser()
+	signInEmail(t, h, b, "bob@example.com")
+	res := b.start(map[string]any{"type": typeStepUp, "client_id": "cli_app"})
+	expectStatus(t, res, http.StatusCreated, "")
+	flowID := res.body["id"].(string)
+	h.addTOTP(bob.ID)
+	sid := b.do("GET", "/v1/session", nil, nil).body["id"].(string)
+	before := h.sessionOf(sid)
+
+	err := h.runOp(flowID, func(o *op) error {
+		o.d.Auth.Factors = []factor{factorOf(bob.ID), factorOf(ada.ID)}
+		m, err := o.loadMethods()
+		if err != nil {
+			return err
+		}
+		if o.satisfied(m) {
+			t.Error("the email code of the identity of the session passes the rule: the test cannot find a fault")
+		}
+		o.d.IdentityID = ada.ID
+		return o.factorDone()
+	})
+	expectFlowNotActive(t, "rule of a different identity", err)
+	s := h.sessionOf(sid)
+	if !s.AuthenticatedAt.Equal(before.AuthenticatedAt) || strings.Join(s.Methods, " ") != strings.Join(before.Methods, " ") {
+		t.Fatalf("the session changed: %v %v", s.AuthenticatedAt, s.Methods)
+	}
+}
+
+// TestSessionGuardStepUpTarget: the target of a step_up flow is the first requested
+// value that the factors of the identity of the flow can get. A passkey of a
+// different identity does not give AAL2. Only the email code of the identity is
+// possible, thus the target is AAL1.
+func TestSessionGuardStepUpTarget(t *testing.T) {
+	const ada, bob = "idn_ada", "idn_bob"
+	o := &op{f: &store.Flow{Type: typeStepUp, Mode: modeBrowser},
+		d: &flowData{IdentityID: bob, Def: store.FlowDefinitionDoc{Methods: []string{methodEmailCode}}}}
+	o.d.setACRValues([]string{session.AAL2, session.AAL1})
+	o.d.Auth.Factors = []factor{{Method: methodPasskey, AMR: []string{"hwk", "user"}, UserVerified: true, IdentityID: ada}}
+	if err := o.resolveTarget(&identityMethods{ident: &store.Identity{}, email: true}); err != nil {
+		t.Fatal(err)
+	}
+	if o.d.Auth.TargetACR != session.AAL1 {
+		t.Fatalf("target %q, want %q", o.d.Auth.TargetACR, session.AAL1)
+	}
+}
+
+// TestSessionGuardStepUpOffer: the step step_up offers the password and the
+// connections of the identity. A password or a sign-in through a connection of a
+// different identity does not remove them.
+func TestSessionGuardStepUpOffer(t *testing.T) {
+	const ada, bob = "idn_ada", "idn_bob"
+	o := &op{f: &store.Flow{Type: typeStepUp, Mode: modeBrowser},
+		d: &flowData{IdentityID: bob, Def: store.FlowDefinitionDoc{Methods: []string{methodEmailCode, methodPassword}}}}
+	o.d.Auth.Factors = []factor{{Method: methodPassword, AMR: []string{"pwd"}, IdentityID: ada},
+		{Method: methodConnection, IdentityID: ada}}
+	offer, _, err := o.offerFor(&identityMethods{ident: &store.Identity{}, password: true, connections: []string{"con_bob"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(offer, methodPassword) || !slices.Contains(offer, methodConnection) {
+		t.Fatalf("the offer: %v", offer)
 	}
 }

@@ -512,9 +512,9 @@ func TestMagicLinkFactors(t *testing.T) {
 		}
 	}
 	m := &identityMethods{password: true}
-	o := &op{f: &store.Flow{Type: typeSettings}, d: &flowData{Auth: authState{Factors: []factor{{Method: methodMagicLink}, {Method: methodPassword}}}}}
+	a := &authState{Factors: []factor{{Method: methodMagicLink}, {Method: methodPassword}}}
 	m.totp = []*store.Credential{{Type: store.CredentialTOTP}}
-	if settingsSatisfied(o, m) {
+	if settingsSatisfied(a, m) {
 		t.Error("a link and a password satisfy the settings rule for an identity with TOTP")
 	}
 }
