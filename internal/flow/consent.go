@@ -135,21 +135,27 @@ func (o *op) acceptConsent() error {
 	if version == "" {
 		version = c.ConsentPolicyVersion
 	}
-	cs := &store.Consent{
-		TenantID: o.t.ID, IdentityID: o.d.IdentityID, ClientID: c.ID, Purpose: store.ConsentPurposeClientAccess,
-		PolicyVersion: version, Scopes: cr.Scopes,
-	}
-	if err := o.q.GrantConsent(o.ctx, cs); err != nil {
-		return err
-	}
-	if err := audit.Write(o.ctx, o.q, o.t.ID, audit.Entry{
-		Action: "consent.granted", TargetType: "client", TargetID: c.ID, Actor: o.consentActor(),
-		Details: map[string]any{
-			"identity_id": o.d.IdentityID, "scopes": nonNilList(cr.Scopes), "purpose": cs.Purpose,
-			"policy_version": cs.PolicyVersion,
-		},
-	}); err != nil {
-		return err
+	// An administrator can remove scopes from the client while the consent step is
+	// open. The consent gets only the requested scopes that the client has at the
+	// time of the accept. Without such a scope, no consent is stored, and the
+	// authorization request then gives invalid_scope to the client.
+	if scopes := c.KeepScopes(cr.Scopes); len(scopes) > 0 {
+		cs := &store.Consent{
+			TenantID: o.t.ID, IdentityID: o.d.IdentityID, ClientID: c.ID, Purpose: store.ConsentPurposeClientAccess,
+			PolicyVersion: version, Scopes: scopes,
+		}
+		if err := o.q.GrantConsent(o.ctx, cs); err != nil {
+			return err
+		}
+		if err := audit.Write(o.ctx, o.q, o.t.ID, audit.Entry{
+			Action: "consent.granted", TargetType: "client", TargetID: c.ID, Actor: o.consentActor(),
+			Details: map[string]any{
+				"identity_id": o.d.IdentityID, "scopes": scopes, "purpose": cs.Purpose,
+				"policy_version": cs.PolicyVersion,
+			},
+		}); err != nil {
+			return err
+		}
 	}
 	cr.Granted = true
 	o.dirty = true

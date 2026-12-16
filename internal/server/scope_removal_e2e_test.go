@@ -3,12 +3,15 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/oathid/oathid/internal/id"
 )
@@ -156,4 +159,86 @@ func TestScopeRemovalNeedsConsentAgainEndToEnd(t *testing.T) {
 	if run, loc = e.partnerAuthorize("openid", "st-d"); run.flowID != "" {
 		t.Fatalf("consent step for a scope that the consent kept: location %s", loc)
 	}
+}
+
+// TestScopeRemovalDuringConsentStepEndToEnd: an administrator removes a scope from a
+// client without the first-party flag while the consent step is open. The accept
+// then stores only the scopes that the client has. After the client gets the scope
+// again, the next authorization request with that scope shows the consent step. If
+// the client has none of the requested scopes at the accept, no consent is stored,
+// and the client gets invalid_scope.
+func TestScopeRemovalDuringConsentStepEndToEnd(t *testing.T) {
+	e := newE2E(t)
+	e.addPartner()
+	version := 1
+	setScopes := func(scopes ...string) {
+		t.Helper()
+		hdr := map[string]string{"Authorization": "Bearer " + devKey, "If-Match": `"v` + strconv.Itoa(version) + `"`}
+		var patched map[string]any
+		if st := e.jsonDo("PATCH", e.adm.URL+"/admin/v1/tenants/"+e.tn.ID+"/clients/"+partnerClient,
+			map[string]any{"scopes": scopes}, hdr, &patched); st != http.StatusOK {
+			t.Fatalf("PATCH the scopes %v: %d %v", scopes, st, patched)
+		}
+		version++
+	}
+	// consentScopes returns the scopes of the consent for the partner client, or nil
+	// without a consent. The tenant of the test has one person.
+	consentScopes := func() []string {
+		t.Helper()
+		var scopes []string
+		err := e.s.Pool().QueryRow(context.Background(), `SELECT scopes FROM consents WHERE tenant_id = $1 AND client_id = $2`,
+			e.tn.ID, partnerClient).Scan(&scopes)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return scopes
+	}
+
+	// All requested scopes are removed while the consent step is open.
+	run, loc := e.partnerAuthorize("email", "st-a")
+	if run.flowID == "" {
+		t.Fatalf("authorize without a session: location %s", loc)
+	}
+	expectConsentStep(t, run.signIn("ada@example.com"), []string{"email"})
+	setScopes("openid", "profile", "offline_access")
+	st, f := run.submit("consent", map[string]any{"action": "accept"})
+	if st != http.StatusOK {
+		t.Fatalf("accept without a remaining scope: %d %v", st, f)
+	}
+	if got := consentScopes(); got != nil {
+		t.Fatalf("consent after an accept without a remaining scope: %v", got)
+	}
+	resp, body := e.do("GET", e.local(run.redirectOf(f)), nil, nil)
+	cb, err := url.Parse(resp.Header.Get("Location"))
+	if resp.StatusCode != http.StatusFound || err != nil || !strings.HasPrefix(cb.String(), partnerRedirect+"?") ||
+		cb.Query().Get("error") != "invalid_scope" || cb.Query().Get("code") != "" {
+		t.Fatalf("authorize after an accept without a remaining scope: %d %s %s", resp.StatusCode, resp.Header.Get("Location"), body)
+	}
+
+	// One requested scope is removed while the consent step is open.
+	setScopes("openid", "email", "profile", "offline_access")
+	run, loc = e.partnerAuthorize("openid email", "st-b")
+	if run.flowID == "" {
+		t.Fatalf("authorize: location %s", loc)
+	}
+	expectConsentStep(t, run.get(), []string{"openid", "email"})
+	setScopes("openid", "profile", "offline_access")
+	st, f = run.submit("consent", map[string]any{"action": "accept"})
+	if st != http.StatusOK {
+		t.Fatalf("accept after the removal of email: %d %v", st, f)
+	}
+	if got := consentScopes(); !slices.Equal(got, []string{"openid"}) {
+		t.Fatalf("consent after the removal of email: %v", got)
+	}
+	if tok := run.tokens(run.code(f)); tok["scope"] != "openid" {
+		t.Fatalf("tokens after the removal of email: %v", tok)
+	}
+	setScopes("openid", "email", "profile", "offline_access")
+	if run, loc = e.partnerAuthorize("openid email", "st-c"); run.flowID == "" {
+		t.Fatalf("no consent step after a new grant of email: location %s", loc)
+	}
+	expectConsentStep(t, run.get(), []string{"openid", "email"})
 }

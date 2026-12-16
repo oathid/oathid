@@ -7,6 +7,10 @@
   get the scope again when the client gets it again. For a client without the
   first-party flag, the next authorization request with that scope shows the
   consent step.
+- A consent step that is open during the removal stores only the scopes that the
+  client has at the time of the accept.
+- A removal of client scopes from before this release takes effect on a refresh
+  token or a code at the next request with it.
 - A removal of `offline_access` from the scopes of a client revokes its refresh
   tokens and removes its codes. The removal of the `refresh_token` grant has the
   same effect. The audit event `client.updated` records the cause
