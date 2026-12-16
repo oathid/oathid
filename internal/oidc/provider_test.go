@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/oidc"
+	"github.com/oathid/oathid/internal/outbound"
 	"github.com/oathid/oathid/internal/risk"
 	"github.com/oathid/oathid/internal/session"
 	"github.com/oathid/oathid/internal/store"
@@ -112,7 +114,7 @@ func makeEnv(t *testing.T, realFlows bool) *env {
 	res := tenant.NewResolver(s, "")
 	deps := oidc.Deps{
 		Store: s, Tenants: res, Sessions: e.sessions, Keys: e.km, Risk: risk.New(s),
-		Hooks: hooks.New(e.km.MasterKey()), Flows: e.flows,
+		Hooks: hooks.New(e.km.MasterKey(), loopbackPolicy), Flows: e.flows,
 	}
 	var eng *flow.Engine
 	if realFlows {
@@ -851,3 +853,7 @@ func TestPrivateKeyJWTReplay(t *testing.T) {
 		}
 	}
 }
+
+// loopbackPolicy is the outbound rule of the tests: the test servers listen on the
+// loopback addresses.
+var loopbackPolicy = outbound.New([]netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")})

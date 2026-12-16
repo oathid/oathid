@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/keys"
+	"github.com/oathid/oathid/internal/outbound"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/storetest"
 	"github.com/oathid/oathid/internal/telemetry"
@@ -157,7 +159,7 @@ func TestOutboundTraceparent(t *testing.T) {
 	defer srv.Close()
 	ctx, parent := otel.Tracer("test").Start(context.Background(), "parent")
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/hook?secret=x", nil)
-	resp, err := hooks.OutboundClient(0).Do(req)
+	resp, err := hooks.OutboundClient(outbound.New([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}), 0).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

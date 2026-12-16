@@ -361,8 +361,9 @@ calls and personal data.
   request with a scheme that is not `http` or `https`. The error wraps
   `module.ErrNotPermitted`, and the request does not go to the network. The log of the
   core gets a warning with the module ID and the host.
-- The client refuses link-local addresses after the DNS lookup, as the client of the
-  hooks does. It does not follow redirects. Its timeout is 10 seconds.
+- The client applies the outbound rule after the DNS lookup, as the client of the
+  hooks does (read [Permit outbound connections to private networks](../how-to/outbound-networks.md)).
+  It does not follow redirects. Its timeout is 10 seconds.
 - A module without hosts can call no host.
 
 ### Hosts of a tenant
@@ -398,10 +399,12 @@ in `module.Info.Hosts`. Record 0032 (items 19, 70 and 72) gives the rule.
   connection.
 - The client and `Dial` use the rules of the server-side calls of the connections:
   - The client uses `https` only. In the dev role only, it also accepts `http`.
-  - The dialer refuses loopback, link-local, private and other special addresses
-    (IPv4 and IPv6) for each connection, after the DNS lookup. The operator
-    configuration `OATHID_UPSTREAM_ALLOWED_NETWORKS` (a list of CIDR prefixes) lets
-    OathID use a private network, for example for an SMS center in an air gap.
+  - The dialer applies the outbound rule: it refuses loopback, link-local, private
+    and other special addresses (IPv4 and IPv6) for each connection, after the DNS
+    lookup. The operator configuration `OATHID_OUTBOUND_ALLOWED_NETWORKS` (a list of
+    CIDR prefixes) lets OathID use a private network, for example for an SMS center
+    in an air gap. The metadata addresses of the clouds stay blocked. Read
+    [Permit outbound connections to private networks](../how-to/outbound-networks.md).
   - The client does not follow redirects. The timeout of a request is 10 seconds.
 - A refused host writes a warning with the module ID and the host to the log of the
   core. The warning does not have the path or the query of a URL.

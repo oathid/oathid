@@ -17,6 +17,7 @@ import (
 
 	"github.com/oathid/oathid/internal/connectors/samltest"
 	"github.com/oathid/oathid/internal/connectors/socialtest"
+	"github.com/oathid/oathid/internal/outbound"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/upstream"
 )
@@ -414,7 +415,7 @@ func TestSAMLInResponseTo(t *testing.T) {
 func TestSAMLMetadataURL(t *testing.T) {
 	h := newSAMLHarness(t)
 	h.c.Config.SAMLMetadataXML, h.c.Config.SAMLMetadataURL = "", h.idp.MetadataURL()
-	hc := upstream.NewClient(upstream.Config{AllowedNetworks: socialtest.Loopback, RootCAs: h.idp.Pool})
+	hc := upstream.NewClient(upstream.Config{Policy: outbound.New(socialtest.Loopback), RootCAs: h.idp.Pool})
 	if _, err := h.s.ServiceProvider(context.Background(), hc, samlIssuer, h.c, h.key); err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +445,7 @@ func TestSAMLRefresh(t *testing.T) {
 	h := newSAMLHarness(t)
 	ctx := context.Background()
 	h.c.Config.SAMLMetadataXML, h.c.Config.SAMLMetadataURL = "", h.idp.MetadataURL()
-	hc := upstream.NewClient(upstream.Config{AllowedNetworks: socialtest.Loopback, RootCAs: h.idp.Pool})
+	hc := upstream.NewClient(upstream.Config{Policy: outbound.New(socialtest.Loopback), RootCAs: h.idp.Pool})
 	sp, err := h.s.ServiceProvider(ctx, hc, samlIssuer, h.c, h.key)
 	if err != nil {
 		t.Fatal(err)

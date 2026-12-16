@@ -22,6 +22,7 @@ import (
 	"github.com/oathid/oathid/internal/connectors"
 	"github.com/oathid/oathid/internal/hooks"
 	"github.com/oathid/oathid/internal/keys"
+	"github.com/oathid/oathid/internal/outbound"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/telemetry"
 	"github.com/oathid/oathid/module"
@@ -41,8 +42,12 @@ type WorkerConfig struct {
 	Dev bool
 	// Interval is the time between two polls. The default is 250 ms.
 	Interval time.Duration
-	// HTTPClient sends the webhooks. The default has a timeout of 10 s.
+	// HTTPClient sends the webhooks. The default is the outbound client of the
+	// hooks (hooks.OutboundClient) with Outbound, with a timeout of 10 s.
 	HTTPClient *http.Client
+	// Outbound is the outbound rule of the webhooks (package outbound). Nil: the
+	// rule without permitted networks.
+	Outbound *outbound.Policy
 	// Out receives the console emails. The default is stdout.
 	Out io.Writer
 	// ModuleCore gives each connector module the accesses that it declared.
@@ -66,7 +71,7 @@ func NewWorker(cfg WorkerConfig) *Worker {
 		cfg.Interval = 250 * time.Millisecond
 	}
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = hooks.OutboundClient(10 * time.Second)
+		cfg.HTTPClient = hooks.OutboundClient(cfg.Outbound, 10*time.Second)
 	}
 	return &Worker{cfg: cfg, connectors: connectors.NewSet(connectors.Config{
 		SMTPURL: cfg.SMTPURL, ConsoleEmail: cfg.Console, Dev: cfg.Dev, Out: cfg.Out, Core: cfg.ModuleCore,

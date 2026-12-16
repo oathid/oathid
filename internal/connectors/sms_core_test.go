@@ -12,6 +12,7 @@ import (
 	"github.com/oathid/oathid/internal/connectors"
 	"github.com/oathid/oathid/internal/connectors/smpptest"
 	"github.com/oathid/oathid/internal/modaccess"
+	"github.com/oathid/oathid/internal/outbound"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/storetest"
 	"github.com/oathid/oathid/internal/upstream"
@@ -79,12 +80,12 @@ func TestSMSConnectorsRefusePrivateAddresses(t *testing.T) {
 
 	// No allowed network: the dialer refuses 127.0.0.1.
 	err := send(e.sender(connectors.SMSHTTP, upstream.Config{AllowHTTP: true}), "ten_http", httpCfg)
-	if !errors.Is(err, upstream.ErrBlockedAddress) {
+	if !errors.Is(err, outbound.ErrBlockedAddress) {
 		t.Fatalf("sms.http to a loopback address: %v", err)
 	}
 	noPersonalData(t, err, text)
 	err = send(e.sender(connectors.SMSSMPP, upstream.Config{}), "ten_smpp", smppCfg)
-	if !errors.Is(err, upstream.ErrBlockedAddress) {
+	if !errors.Is(err, outbound.ErrBlockedAddress) {
 		t.Fatalf("sms.smpp to a loopback address: %v", err)
 	}
 	noPersonalData(t, err, text)
@@ -93,17 +94,17 @@ func TestSMSConnectorsRefusePrivateAddresses(t *testing.T) {
 	}
 
 	// Outside the dev role, the HTTP connector refuses an http URL.
-	err = send(e.sender(connectors.SMSHTTP, upstream.Config{AllowedNetworks: loopback}), "ten_http", httpCfg)
+	err = send(e.sender(connectors.SMSHTTP, upstream.Config{Policy: outbound.New(loopback)}), "ten_http", httpCfg)
 	if !errors.Is(err, upstream.ErrNotHTTPS) {
 		t.Fatalf("sms.http with http outside the dev role: %v", err)
 	}
 
 	// The operator configuration lets OathID use the network: the connectors send,
 	// with the secret of the tenant.
-	if err := send(e.sender(connectors.SMSHTTP, upstream.Config{AllowedNetworks: loopback, AllowHTTP: true}), "ten_http", httpCfg); err != nil {
+	if err := send(e.sender(connectors.SMSHTTP, upstream.Config{Policy: outbound.New(loopback), AllowHTTP: true}), "ten_http", httpCfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := send(e.sender(connectors.SMSSMPP, upstream.Config{AllowedNetworks: loopback}), "ten_smpp", smppCfg); err != nil {
+	if err := send(e.sender(connectors.SMSSMPP, upstream.Config{Policy: outbound.New(loopback)}), "ten_smpp", smppCfg); err != nil {
 		t.Fatal(err)
 	}
 	if r := g.requests(); len(r) != 1 || r[0].header.Get("X-Api-Key") != testAPIKey {
@@ -124,7 +125,7 @@ func TestSMSConnectorsUseOnlyTheHostOfTheTenant(t *testing.T) {
 	e.tenant("ten_http", connectors.SMSHTTP, config(t, map[string]any{"url": "https://sms.example.com/send", "body": `{"to": "{{to}}"}`}),
 		"gw_key", testAPIKey)
 	e.tenant("ten_smpp", connectors.SMSSMPP, config(t, smppConfig(srv, map[string]any{"host": "smsc.example.com"})), "smsc_pw", testSMSCPW)
-	up := upstream.Config{AllowedNetworks: loopback, AllowHTTP: true}
+	up := upstream.Config{Policy: outbound.New(loopback), AllowHTTP: true}
 	text := "Your code is " + testCode
 
 	err := e.sender(connectors.SMSHTTP, up).Send(context.Background(), sms.Message{TenantID: "ten_http", To: testPhone, Text: text,

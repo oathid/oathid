@@ -928,7 +928,7 @@ func TestMigrateCredentialHTTPOutsideDev(t *testing.T) {
 	h := newHarness(t)
 	h.enablePasswords(false)
 	lh := h.useMigrateHook("fail_closed", map[string]string{"legacy@example.com": legacyPassword})
-	h.eng.d.Hooks = hooks.New(nil)
+	h.eng.d.Hooks = hooks.New(nil, loopbackPolicy)
 	_, res := signInPassword(t, h.browser(), "legacy@example.com", legacyPassword)
 	expectStatus(t, res, http.StatusBadRequest, "")
 	if keys := stepMessageKeys(t, res); !slices.Equal(keys, []string{"error.sign_in_unavailable"}) || lh.calls.Load() != 0 {

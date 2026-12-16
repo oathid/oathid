@@ -33,6 +33,7 @@ import (
 	"github.com/oathid/oathid/internal/modaccess"
 	"github.com/oathid/oathid/internal/modconfig"
 	"github.com/oathid/oathid/internal/oidc"
+	"github.com/oathid/oathid/internal/outbound"
 	"github.com/oathid/oathid/internal/risk"
 	"github.com/oathid/oathid/internal/session"
 	"github.com/oathid/oathid/internal/store"
@@ -123,9 +124,12 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("OATHID_TRUSTED_PROXIES: %w", err)
 	}
-	allowed, err := upstream.ParseNetworks(cfg.UpstreamAllowedNetworks)
+	policy, err := outbound.Parse(cfg.OutboundAllowedNetworks)
 	if err != nil {
-		return nil, fmt.Errorf("OATHID_UPSTREAM_ALLOWED_NETWORKS: %w", err)
+		return nil, fmt.Errorf("OATHID_OUTBOUND_ALLOWED_NETWORKS: %w", err)
+	}
+	for _, w := range policy.Warnings() {
+		slog.Warn(w)
 	}
 	// A binary with an incorrect configuration schema of a module does not start.
 	if err := modconfig.CheckSchemas(); err != nil {
@@ -133,7 +137,7 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	}
 	// Each module gets the accesses that it declared (issue #30).
 	if km.ModuleCore() == nil {
-		km.SetModuleCore(modaccess.New(s, km.MasterKey(), modaccess.Upstream(moduleUpstream(cfg, allowed))))
+		km.SetModuleCore(modaccess.New(s, km.MasterKey(), modaccess.Upstream(moduleUpstream(cfg, policy))))
 	}
 	a := &App{Cfg: cfg, Store: s, Keys: km, Build: BuildInfo{Version: "dev", Commit: "none", Date: "unknown"}, trusted: trusted,
 		Intel: &intel.Set{}}
@@ -147,7 +151,7 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	a.Sessions = session.New(s)
 	a.Risk = risk.New(s)
 	conns := connectors.NewSet(connectors.Config{Dev: cfg.Dev, Core: km.ModuleCore()})
-	a.Hooks = hooks.New(km.MasterKey())
+	a.Hooks = hooks.New(km.MasterKey(), policy)
 	a.Hooks.SetDev(cfg.Dev)
 	// A migrate_credential hook with the module directory uses the directory module
 	// of the tenant (record 0032, item 71).
@@ -156,7 +160,7 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 		Store: s, Tenants: a.Tenants, Sessions: a.Sessions, Keys: km, Risk: a.Risk, Hooks: a.Hooks, Breached: a.Intel,
 		Connectors: conns,
 		// Only the dev role accepts http URLs of a connection (record 0032, item 70).
-		Upstream: upstream.NewClient(upstream.Config{AllowedNetworks: allowed, AllowHTTP: cfg.Dev}),
+		Upstream: upstream.NewClient(upstream.Config{Policy: policy, AllowHTTP: cfg.Dev}),
 		Dev:      cfg.Dev,
 	})
 	p, err := oidc.New(oidc.Deps{
@@ -175,7 +179,7 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	})
 	a.Worker = events.NewWorker(events.WorkerConfig{
 		Store: s, MasterKey: km.MasterKey(), SMTPURL: cfg.SMTPURL, Console: consoleEmail(cfg), Dev: cfg.Dev,
-		ModuleCore: km.ModuleCore(),
+		ModuleCore: km.ModuleCore(), Outbound: policy,
 	})
 	a.Imports = importer.NewWorker(s, 0)
 	return a, nil
@@ -427,23 +431,23 @@ func open(ctx context.Context, cfg config.Config) (*store.Store, *keys.Manager, 
 		s.Close()
 		return nil, nil, err
 	}
-	allowed, err := upstream.ParseNetworks(cfg.UpstreamAllowedNetworks)
+	policy, err := outbound.Parse(cfg.OutboundAllowedNetworks)
 	if err != nil {
 		s.Close()
-		return nil, nil, fmt.Errorf("OATHID_UPSTREAM_ALLOWED_NETWORKS: %w", err)
+		return nil, nil, fmt.Errorf("OATHID_OUTBOUND_ALLOWED_NETWORKS: %w", err)
 	}
 	km := keys.NewManager(s, mk)
 	// The dev seed can make the key driver of a tenant before New: set the core
 	// part of the modules first.
-	km.SetModuleCore(modaccess.New(s, mk, modaccess.Upstream(moduleUpstream(cfg, allowed))))
+	km.SetModuleCore(modaccess.New(s, mk, modaccess.Upstream(moduleUpstream(cfg, policy))))
 	return s, km, nil
 }
 
 // moduleUpstream returns the configuration of the client and the dialer for the
 // hosts of the module configurations of the tenants (record 0032, item 72). It uses
 // the rules of the upstream connections: only the dev role accepts http (item 70).
-func moduleUpstream(cfg config.Config, allowed []netip.Prefix) upstream.Config {
-	return upstream.Config{AllowedNetworks: allowed, AllowHTTP: cfg.Dev, Timeout: modaccess.ClientTimeout}
+func moduleUpstream(cfg config.Config, policy *outbound.Policy) upstream.Config {
+	return upstream.Config{Policy: policy, AllowHTTP: cfg.Dev, Timeout: modaccess.ClientTimeout}
 }
 
 // MigrateUp applies the migrations.

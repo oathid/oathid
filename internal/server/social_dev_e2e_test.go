@@ -134,7 +134,7 @@ func (s *socialE2E) upstreamSignIn(f socialFlow, cid, upID, email string) *http.
 // identity with a verified identifier, and the second sign-in uses the same
 // identity.
 func TestSocialDevRoleUpstreamTenant(t *testing.T) {
-	s, cid, upID := devUpstream(t, config.Config{Role: config.RoleAll, SeedDev: true, Dev: true, UpstreamAllowedNetworks: "127.0.0.1/32"})
+	s, cid, upID := devUpstream(t, config.Config{Role: config.RoleAll, SeedDev: true, Dev: true, OutboundAllowedNetworks: "127.0.0.1/32"})
 	f := s.start("sign_in")
 	resp := s.upstreamSignIn(f, cid, upID, "ada.upstream@example.com")
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != tenant.DevUIURL+"/sign-in?flow="+f.ID {
@@ -176,7 +176,7 @@ func TestSocialDevRoleUpstreamTenant(t *testing.T) {
 }
 
 // In the dev role, the dialer still refuses a private address that is not in
-// OATHID_UPSTREAM_ALLOWED_NETWORKS.
+// OATHID_OUTBOUND_ALLOWED_NETWORKS.
 func TestSocialDevRoleRefusesPrivateNetwork(t *testing.T) {
 	s, cid, _ := devUpstream(t, config.Config{Role: config.RoleAll, SeedDev: true, Dev: true})
 	f := s.start("sign_in")
@@ -192,7 +192,7 @@ func TestSocialDevRoleRefusesPrivateNetwork(t *testing.T) {
 // Outside the dev role, OathID uses https only: the Admin API refuses an http
 // issuer, and the upstream client refuses an http connection that the store has.
 func TestSocialHTTPOnlyInDevRole(t *testing.T) {
-	cfg := config.Config{Role: config.RoleAll, SeedDev: true, UpstreamAllowedNetworks: "127.0.0.1/32"}
+	cfg := config.Config{Role: config.RoleAll, SeedDev: true, OutboundAllowedNetworks: "127.0.0.1/32"}
 	e := newE2EConfig(t, cfg)
 	s := &socialE2E{e2e: e, key: map[string]string{"Authorization": "Bearer " + devKey}}
 	var prob map[string]any

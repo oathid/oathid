@@ -16,6 +16,7 @@ import (
 
 	"github.com/oathid/oathid/internal/connectors/samltest"
 	"github.com/oathid/oathid/internal/connectors/socialtest"
+	"github.com/oathid/oathid/internal/outbound"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/tenant"
 	"github.com/oathid/oathid/internal/upstream"
@@ -42,7 +43,7 @@ func newSAMLE2E(t *testing.T) *samlE2E {
 	e := newE2E(t)
 	idp := samltest.New(t)
 	// The upstream client reads the metadata of the identity provider.
-	e.app.Flows.SetUpstreamClient(upstream.NewClient(upstream.Config{AllowedNetworks: socialtest.Loopback, RootCAs: idp.Pool}))
+	e.app.Flows.SetUpstreamClient(upstream.NewClient(upstream.Config{Policy: outbound.New(socialtest.Loopback), RootCAs: idp.Pool}))
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &samlE2E{
 		socialE2E:  &socialE2E{e2e: e, key: map[string]string{"Authorization": "Bearer " + devKey}},

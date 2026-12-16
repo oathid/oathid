@@ -52,7 +52,7 @@ func migrateRequest() MigrateRequest {
 // devClient returns a hook client of the dev role: it accepts the http URLs of the
 // test servers.
 func devClient() *Client {
-	c := New(nil)
+	c := New(nil, testPolicy)
 	c.SetDev(true)
 	return c
 }
@@ -226,7 +226,7 @@ func TestMigrateCredentialFailures(t *testing.T) {
 // trustingClient returns the outbound client of the hooks, with the certificate of the
 // TLS test server as its root.
 func trustingClient(srv *httptest.Server) *http.Client {
-	cl := OutboundClient(10 * time.Second)
+	cl := OutboundClient(testPolicy, 10*time.Second)
 	pool := x509.NewCertPool()
 	pool.AddCert(srv.Certificate())
 	cl.Transport.(tracingTransport).next.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
@@ -246,7 +246,7 @@ func TestMigrateCredentialHTTPSOnly(t *testing.T) {
 	secure := httptest.NewTLSServer(handler)
 	defer secure.Close()
 
-	c := New(nil)
+	c := New(nil, testPolicy)
 	c.http = trustingClient(secure)
 	for _, policy := range []string{"fail_open", "fail_closed"} {
 		res, err := c.MigrateCredential(context.Background(), migrateTenant("ten_migrate_http_"+policy, plain.URL, policy), migrateRequest())
@@ -324,7 +324,7 @@ func TestMigrateCredentialNoBodyInLogs(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c := New(nil)
+	c := New(nil, testPolicy)
 	c.http = trustingClient(srv)
 	var errs []string
 	for i, m := range []string{

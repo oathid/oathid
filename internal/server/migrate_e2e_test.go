@@ -84,7 +84,8 @@ func TestMigrateCredentialE2E(t *testing.T) {
 	}))
 	defer hook.Close()
 
-	e := newE2EConfig(t, config.Config{Role: config.RoleAll, SeedDev: true, Dev: true})
+	// The hook server listens on the loopback address.
+	e := newE2EConfig(t, config.Config{Role: config.RoleAll, SeedDev: true, Dev: true, OutboundAllowedNetworks: "127.0.0.1/32"})
 	ctx := context.Background()
 	def, err := e.s.Q().GetFlowDefinition(ctx, e.tn.ID, "sign_in")
 	if err != nil {

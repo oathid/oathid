@@ -25,6 +25,7 @@ import (
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/keys"
+	"github.com/oathid/oathid/internal/outbound"
 	"github.com/oathid/oathid/internal/risk"
 	"github.com/oathid/oathid/internal/session"
 	"github.com/oathid/oathid/internal/store"
@@ -100,7 +101,7 @@ func newHarnessTrusting(t *testing.T, trusted []netip.Prefix) *harness {
 		t.Fatal(err)
 	}
 	eng := New(Deps{
-		Store: s, Tenants: tenant.NewResolver(s, ""), Sessions: session.New(s), Keys: km, Risk: risk.New(s), Hooks: hooks.New(mk),
+		Store: s, Tenants: tenant.NewResolver(s, ""), Sessions: session.New(s), Keys: km, Risk: risk.New(s), Hooks: hooks.New(mk, loopbackPolicy),
 	})
 	iss := &fakeIssuer{}
 	eng.SetCodeIssuer(iss)
@@ -1318,3 +1319,7 @@ func TestBeforeRegistrationAddedIdentifierUnverified(t *testing.T) {
 		t.Fatal("the email address that the person proved is not verified")
 	}
 }
+
+// loopbackPolicy is the outbound rule of the tests: the test servers listen on the
+// loopback addresses.
+var loopbackPolicy = outbound.New([]netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")})

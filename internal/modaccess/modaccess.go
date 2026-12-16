@@ -62,10 +62,10 @@ type Core struct {
 type Option func(*Core)
 
 // Upstream sets the configuration of the client and the dialer of
-// Context.TenantHTTPClient and Context.Dial: the allowed networks
-// (OATHID_UPSTREAM_ALLOWED_NETWORKS) and, in the dev role only, http. The timeout of
-// the configuration is the timeout of one request. Without Upstream, the client
-// uses https only and refuses each private network.
+// Context.HTTPClient, Context.TenantHTTPClient and Context.Dial: the outbound rule
+// with the permitted networks (OATHID_OUTBOUND_ALLOWED_NETWORKS) and, in the dev
+// role only, http. The timeout of the configuration is the timeout of one request.
+// Without Upstream, the client uses https only and refuses each private network.
 func Upstream(cfg upstream.Config) Option { return func(c *Core) { c.upstream = cfg } }
 
 // New makes the core part for the accesses of the modules. mk decrypts the tenant
@@ -84,7 +84,7 @@ func New(s *store.Store, mk *keys.MasterKey, opts ...Option) *Core {
 
 // Access returns the access of the module of the entry.
 func (c *Core) Access(e module.Entry) module.Access {
-	client := hooks.OutboundClient(ClientTimeout)
+	client := hooks.OutboundClient(c.upstream.Policy, ClientTimeout)
 	client.Transport = GuardHosts(e.ID, e.Hosts, client.Transport)
 	return &access{core: c, e: e, client: client}
 }

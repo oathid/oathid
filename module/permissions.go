@@ -69,7 +69,8 @@ func (c Context) Secret(ctx context.Context, tenantID, name string) (string, err
 
 // HTTPClient returns the HTTP client for the outbound calls of the module. The
 // client refuses a request to a host that is not in Info.Hosts, with an error that
-// wraps ErrNotPermitted. Use only this client for outbound calls.
+// wraps ErrNotPermitted. Its dialer applies the outbound rule of the server, as the
+// dialer of TenantHTTPClient. Use only this client for outbound calls.
 func (c Context) HTTPClient() *http.Client {
 	if c.access == nil {
 		return &http.Client{Transport: refuse{ErrNoCore}}
@@ -101,8 +102,10 @@ func (c Context) PII(ctx context.Context, tenantID, identityID, field string) (j
 // The client keeps the hosts of the time of the call: call TenantHTTPClient for
 // each operation, and do not keep the client. The client refuses a request to a
 // different host with an error that wraps ErrNotPermitted. It uses https only. Only the dev role of the server also accepts
-// http. Its dialer refuses loopback, link-local, private and other special
-// addresses for each connection, except the networks of the operator configuration.
+// http. Its dialer applies the outbound rule of the server: it refuses loopback,
+// link-local, private and other special addresses for each connection, except the
+// networks of the operator configuration, and always the metadata addresses of the
+// clouds.
 // It does not follow redirects. Use only this client or the client of HTTPClient for
 // outbound calls.
 func (c Context) TenantHTTPClient(ctx context.Context, tenantID string) (*http.Client, error) {

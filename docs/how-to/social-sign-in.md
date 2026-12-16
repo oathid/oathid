@@ -207,18 +207,13 @@ OathID writes the audit event `credential.added` for a link, and
 
 OathID calls the discovery document, the token endpoint and the userinfo endpoint of
 a connection. It uses `https` only (and `http` in the dev role, see "A local test
-stack"). It refuses a loopback, link-local or private
-address, also after a DNS lookup and after a redirect. Cause: tenant staff must not
-make OathID call internal services.
+stack"). The outbound rule applies to each call. OathID refuses a loopback,
+link-local, private or other special address, also after a DNS lookup and after a
+redirect. Cause: tenant staff must not make OathID call internal services.
 
 For a provider in a private network, for example at an air-gapped site, set the
-networks of the provider:
-
-| Variable | Default | Value |
-|---|---|---|
-| `OATHID_UPSTREAM_ALLOWED_NETWORKS` | Empty | A list of CIDR prefixes, with commas or spaces between them, for example `10.20.0.0/16,fd00:1::/64`. An address without a prefix length is one host. |
-
-An invalid value stops the start of OathID with an error.
+networks of the provider in `OATHID_OUTBOUND_ALLOWED_NETWORKS`. Read
+[Permit outbound connections to private networks](outbound-networks.md).
 
 ## A local test stack
 
@@ -226,7 +221,7 @@ In the dev role only (the command `oathid dev`), a connection can use `http` URL
 Thus a second tenant of OathID can be the OpenID Connect provider of a connection
 of the dev tenant. An example is a Docker Compose stack for the tests of a UI. Also
 in the dev role, the dialer refuses a loopback, link-local or private address that
-is not in `OATHID_UPSTREAM_ALLOWED_NETWORKS`. Outside the dev role, OathID uses
+is not in `OATHID_OUTBOUND_ALLOWED_NETWORKS`. Outside the dev role, OathID uses
 `https` only.
 
 The browser and OathID must get to the issuer of the upstream tenant at the same URL.
@@ -244,7 +239,7 @@ upstream calls then go to the loopback address.
      oathid:
        command: ["dev"]
        environment:
-         OATHID_UPSTREAM_ALLOWED_NETWORKS: 127.0.0.1/32,::1/128
+         OATHID_OUTBOUND_ALLOWED_NETWORKS: 127.0.0.1/32,::1/128
        ports:
          - "127.0.0.1:8080:8080"
    ```
@@ -318,5 +313,5 @@ verified identifier.
 
 The browser of the tests can also be in the Compose network. Then use the name of
 the service in the issuer, for example `http://oathid:8080/t/upstream`, and set the
-subnet of the network in `OATHID_UPSTREAM_ALLOWED_NETWORKS`, for example
+subnet of the network in `OATHID_OUTBOUND_ALLOWED_NETWORKS`, for example
 `172.30.58.0/24`.

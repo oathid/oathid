@@ -20,8 +20,8 @@ import (
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/importer"
+	"github.com/oathid/oathid/internal/outbound"
 	"github.com/oathid/oathid/internal/store"
-	"github.com/oathid/oathid/internal/upstream"
 	"github.com/oathid/oathid/module"
 )
 
@@ -289,7 +289,7 @@ func directoryFailure(ctx context.Context, tenantID string, err error) error {
 	switch {
 	case errors.Is(err, directory.ErrConfig):
 		return httpx.E(httpx.ErrConflict, "%s", err.Error())
-	case errors.Is(err, module.ErrNotPermitted), errors.Is(err, upstream.ErrBlockedAddress):
+	case errors.Is(err, module.ErrNotPermitted), errors.Is(err, outbound.ErrBlockedAddress):
 		return httpx.E(httpx.ErrConflict, "the deployment does not permit the host or the address of the directory server")
 	case errors.Is(err, module.ErrNotFound):
 		return httpx.E(httpx.ErrConflict, "the tenant secret of the directory module does not exist")
