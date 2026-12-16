@@ -192,16 +192,7 @@ func grantScopes(c *store.Client, requested []string) ([]string, bool) {
 // operation that uses a stored grant calls this function. Thus a scope that the
 // client does not have gives no token and no claim.
 func clientScopes(c *store.Client, scopes []string) []string {
-	var out []string
-	for _, s := range scopes {
-		if s == oidc.ScopeOfflineAccess && !c.HasGrant(string(oidc.GrantTypeRefreshToken)) {
-			continue
-		}
-		if slices.Contains(c.Scopes, s) && !slices.Contains(out, s) {
-			out = append(out, s)
-		}
-	}
-	return out
+	return c.KeepScopes(scopes)
 }
 
 // validChallenge tells if v is a valid S256 code challenge or code verifier: 43

@@ -351,6 +351,20 @@ paths:
 
         The audit event `client.updated` records the change of the method and the
         action on the secret, never the secret.
+
+        A removal of scopes from `scopes` has these effects, in the same transaction:
+
+        - The active refresh tokens and the pending codes of the client lose the
+          removed scopes.
+        - The active consents for the client lose the removed scopes. A consent
+          without scopes is revoked. Thus, when the client gets a scope again, the
+          next authorization request with that scope shows the consent step.
+        - A removal of `offline_access` revokes the refresh tokens of the client and
+          removes its codes. The cause is `refresh_token_grant_removed`.
+
+        The audit event `client.updated` records `tokens_scope_reduced`,
+        `codes_scope_reduced` and `consents_reduced`, each only if the count is more
+        than 0.
       parameters:
         - $ref: '#/components/parameters/IfMatch'
       requestBody:
@@ -2614,6 +2628,12 @@ components:
           items:
             type: string
           default: [openid, profile, email, offline_access]
+          description: |
+            The scopes that the client can get. A removal of a scope also removes it
+            from the active refresh tokens, the pending codes and the consents of the
+            client. Thus a refresh after the removal gives tokens without the scope,
+            also when the client gets the scope again. A removal of `offline_access`
+            revokes the refresh tokens of the client.
         token_endpoint_auth_method:
           type: string
           enum: [none, client_secret_basic, client_secret_post, private_key_jwt]
@@ -2646,8 +2666,10 @@ components:
             authorization request of the client shows the consent step again. The
             tokens of the previous consent stay valid until the person accepts the new
             version. Then a token is valid only if the new consent contains its
-            scopes. A refresh can ask for fewer scopes. An empty value or `null` in a
-            merge patch sets the default.
+            scopes. A refresh can ask for fewer scopes. A removal of a scope from the
+            client also removes it from each consent for the client, and a consent
+            without scopes is revoked. An empty value or `null` in a merge patch sets
+            the default.
           example: '2026-12'
         ios_app_ids:
           type: array

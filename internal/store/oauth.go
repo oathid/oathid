@@ -88,6 +88,39 @@ func (q *Q) DeleteClientCodes(ctx context.Context, tenantID, clientID string, re
 	return tag.RowsAffected(), nil
 }
 
+// keepScopesSQL is the new value of a scopes column: the scopes that are also in
+// the parameter $3, in their sequence and without duplicates. This is the rule of
+// Client.KeepScopes when $3 is the result of KeepScopes for the client scopes.
+const keepScopesSQL = `ARRAY(SELECT s FROM unnest(scopes) WITH ORDINALITY AS u(s, n) WHERE s = ANY($3::text[])
+	GROUP BY s ORDER BY min(n))`
+
+// LimitRefreshTokenScopes removes from the active refresh tokens of the client the
+// scopes that are not in keep. An active refresh token is not used, not revoked
+// and not expired. The other refresh tokens give no new tokens, thus their rows
+// stay as the record of the issue. It returns the count of the changed refresh
+// tokens.
+func (q *Q) LimitRefreshTokenScopes(ctx context.Context, tenantID, clientID string, keep []string) (int64, error) {
+	tag, err := q.db.Exec(ctx, `UPDATE refresh_tokens SET scopes = `+keepScopesSQL+` WHERE tenant_id = $1
+		AND client_id = $2 AND revoked_at IS NULL AND used_at IS NULL AND expires_at > now()
+		AND NOT (scopes <@ $3::text[])`, tenantID, clientID, nz(keep))
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// LimitCodeScopes removes the scopes that are not in keep from the pending codes of
+// the client. A pending code is not exchanged (done) and not expired. The used codes
+// give no tokens and stay. It returns the count of the changed codes.
+func (q *Q) LimitCodeScopes(ctx context.Context, tenantID, clientID string, keep []string) (int64, error) {
+	tag, err := q.db.Exec(ctx, `UPDATE auth_requests SET scopes = `+keepScopesSQL+` WHERE tenant_id = $1
+		AND client_id = $2 AND done AND expires_at > now() AND NOT (scopes <@ $3::text[])`, tenantID, clientID, nz(keep))
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 // DeleteAuthRequest removes an auth request. It returns ErrNotFound if it does not
 // exist, thus a code can be used one time only.
 func (q *Q) DeleteAuthRequest(ctx context.Context, tenantID, id string) error {

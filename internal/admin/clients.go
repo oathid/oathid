@@ -437,7 +437,7 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 		c = cur
 		version, wasFirstParty, hadRefresh := cur.Version, cur.FirstParty, cur.HasGrant("refresh_token")
 		fromMethod, hadSecret := cur.TokenEndpointAuthMethod, cur.SecretHash != nil
-		fromRedirects := slices.Clone(cur.RedirectURIs)
+		fromRedirects, fromScopes := slices.Clone(cur.RedirectURIs), slices.Clone(cur.Scopes)
 		d.apply(c)
 		// The secret: a request can send token_endpoint_auth_method with a secret
 		// method. It makes a new secret if the client comes from a method without a
@@ -489,7 +489,8 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 		//     without client authentication.
 		//   - first_party_removed: the client got its tokens without the consent
 		//     step.
-		//   - refresh_token_grant_removed: the client cannot use refresh tokens.
+		//   - refresh_token_grant_removed: the client cannot use refresh tokens. It
+		//     lost the grant refresh_token or the scope offline_access.
 		var causes []string
 		if fromMethod != "none" && toMethod == "none" {
 			causes = append(causes, "public_client")
@@ -497,7 +498,8 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 		if wasFirstParty && !c.FirstParty {
 			causes = append(causes, "first_party_removed")
 		}
-		if hadRefresh && !c.HasGrant("refresh_token") {
+		lostOffline := slices.Contains(fromScopes, "offline_access") && !slices.Contains(c.Scopes, "offline_access")
+		if hadRefresh && (!c.HasGrant("refresh_token") || lostOffline) {
 			causes = append(causes, "refresh_token_grant_removed")
 		}
 		if len(causes) > 0 {
@@ -506,6 +508,15 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			details["tokens_revoked"], details["revoke_causes"] = n, causes
+		}
+		var removedScopes []string
+		for _, s := range fromScopes {
+			if !slices.Contains(c.Scopes, s) {
+				removedScopes = append(removedScopes, s)
+			}
+		}
+		if err := applyScopeRemoval(ctx, q, tid, c, removedScopes, details); err != nil {
+			return err
 		}
 		return audit.Write(ctx, q, tid, audit.Entry{Action: "client.updated", TargetType: "client", TargetID: c.ID, Details: details})
 	})
@@ -517,6 +528,48 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 	out := clientView(c)
 	out.ClientSecret = secret
 	writeTagged(w, http.StatusOK, c.Version, out)
+}
+
+// applyScopeRemoval applies the removal of the scopes removed from the client c to
+// the stored grants of c, in the transaction of q. It does nothing if removed is
+// empty. Call it after the update of the client and after a revoke of its tokens.
+// These changes occur:
+//   - The active refresh tokens and the codes that the client did not exchange keep
+//     only the scopes that the client can get (Client.KeepScopes). Thus a refresh
+//     after the removal gives the smaller set. The token endpoint applies the same
+//     rule each time that it uses a stored grant.
+//   - The active consents lose the removed scopes. A consent without scopes is
+//     revoked. This does not revoke tokens: the change of the tokens applies.
+//
+// Thus, when the client gets a scope again, these grants do not get it again. For a
+// client without the first-party flag, the next authorization request with that
+// scope shows the consent step. details gets the counts tokens_scope_reduced,
+// codes_scope_reduced and consents_reduced, each only if it is more than 0.
+func applyScopeRemoval(ctx context.Context, q *store.Q, tid string, c *store.Client, removed []string, details map[string]any) error {
+	if len(removed) == 0 {
+		return nil
+	}
+	keep := c.KeepScopes(c.Scopes)
+	n, err := q.LimitRefreshTokenScopes(ctx, tid, c.ID, keep)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		details["tokens_scope_reduced"] = n
+	}
+	if n, err = q.LimitCodeScopes(ctx, tid, c.ID, keep); err != nil {
+		return err
+	}
+	if n > 0 {
+		details["codes_scope_reduced"] = n
+	}
+	if n, err = q.RemoveConsentScopes(ctx, tid, c.ID, removed); err != nil {
+		return err
+	}
+	if n > 0 {
+		details["consents_reduced"] = n
+	}
+	return nil
 }
 
 func (a *API) deleteClient(w http.ResponseWriter, r *http.Request) {
