@@ -14,7 +14,7 @@
   `OATHID_OUTBOUND_ALLOWED_NETWORKS` permits networks. A self-hosted install with
   hooks or webhooks on its private network must set this variable.
 - The metadata addresses of the clouds, for example `169.254.169.254`,
-  `fd00:ec2::254` and `100.100.100.200`, and the link-local ranges stay blocked, also
-  in a permitted network. By default, the rule also refuses an IPv6 address outside
-  `2000::/3`. An IPv6 address that contains an IPv4 address (NAT64, local-use
-  NAT64, 6to4) must contain a permitted IPv4 address.
+  `fd00:ec2::254` and `100.100.100.200`, the link-local ranges and `0.0.0.0/8` stay
+  blocked, also in a permitted network. By default, the rule also refuses an IPv6
+  address outside `2000::/3`. An IPv6 address that contains an IPv4 address (NAT64,
+  local-use NAT64, 6to4, Teredo) must contain a permitted IPv4 address.

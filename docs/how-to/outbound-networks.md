@@ -33,17 +33,22 @@ OathID always refuses these addresses, also if the variable contains their netwo
 
 - Link-local addresses (`169.254.0.0/16` and `fe80::/10`). A link-local address is
   never the address of a server that a tenant configures.
+- The "this network" range (`0.0.0.0/8`), and `::`. A connection to `0.0.0.0` goes
+  to the host itself.
 - The metadata addresses of the clouds (see below)
 
 An IPv6 address that contains an IPv4 address must also contain a permitted IPv4
 address, also if the variable contains the IPv6 network. These forms contain an IPv4
 address: NAT64 (`64:ff9b::/96`), local-use NAT64 (`64:ff9b:1::/48`), 6to4
-(`2002::/16`), IPv4-translated (`::ffff:0:0:0/96`) and IPv4-compatible (`::/96`).
+(`2002::/16`), Teredo (`2001::/32`, the server and the client), IPv4-translated
+(`::ffff:0:0:0/96`) and IPv4-compatible (`::/96`, but not `::1`).
 A network can use a longer prefix in the local-use NAT64 prefix (RFC 8215). Thus
 OathID examines the IPv4 address at each position of RFC 6052 for the prefix lengths
 48, 56, 64 and 96. Each of these IPv4 addresses must be permitted. Thus OathID can
 refuse an address of a local-use NAT64 prefix, also if the variable contains the
-prefix.
+prefix. For example, OathID always refuses each address of the prefix
+`64:ff9b:1::/96`. For these addresses, the positions for 48, 56 and 64 give an
+address in `0.0.0.0/8`, and no value of the variable permits `0.0.0.0/8`.
 
 ## The variable
 

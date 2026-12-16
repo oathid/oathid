@@ -117,8 +117,7 @@ func TestMetadataAlwaysBlocked(t *testing.T) {
 			t.Errorf("Blocked(%s) = false with all networks permitted", s)
 		}
 	}
-	// 169.254.169.254 in each layout of the local-use NAT64 prefix. Only the IPv4
-	// address of that layout is a metadata address.
+	// 169.254.169.254 in each layout of the local-use NAT64 prefix.
 	for _, s := range []string{
 		"64:ff9b:1:a9fe:a9:fe00::",   // /48
 		"64:ff9b:1:a9:fe:a9fe::",     // /56
@@ -129,8 +128,10 @@ func TestMetadataAlwaysBlocked(t *testing.T) {
 			t.Errorf("Blocked(%s) = false with all networks permitted", s)
 		}
 	}
-	// The link-local ranges stay blocked too.
-	for _, s := range []string{"169.254.169.1", "169.254.0.1", "fe80::1", "fe80::a9fe:a9fe"} {
+	// The link-local ranges and 0.0.0.0/8 stay blocked too. A connection to 0.0.0.0
+	// or :: goes to the host itself.
+	for _, s := range []string{"169.254.169.1", "169.254.0.1", "fe80::1", "fe80::a9fe:a9fe",
+		"0.0.0.0", "0.1.2.3", "::ffff:0.0.0.0", "::"} {
 		if !everything.Blocked(netip.MustParseAddr(s)) {
 			t.Errorf("Blocked(%s) = false with all networks permitted", s)
 		}
@@ -280,13 +281,65 @@ func TestLocalNAT64Layouts(t *testing.T) {
 // IPv4 address of each layout is permitted.
 func TestLocalNAT64EachLayoutMustBePermitted(t *testing.T) {
 	all6, _ := Parse("::/0")
-	// 10.8.8.8 at the /48 layout. The other layouts give 8.8.8.8.
-	if !all6.Blocked(netip.MustParseAddr("64:ff9b:1:a08:8:808:808:808")) {
-		t.Error("10.8.8.8 at the /48 layout is not blocked")
+	// 10.8.8.8 at one layout. The other layouts give public addresses, for example
+	// 8.8.8.8 or 8.10.8.8.
+	for _, c := range []struct{ layout, addr string }{
+		{"/48", "64:ff9b:1:a08:8:808:808:808"},
+		{"/56", "64:ff9b:1:80a:8:808:808:808"},
+		{"/64", "64:ff9b:1:808:a:808:808:808"},
+		{"/96", "64:ff9b:1:808:8:808:a08:808"},
+	} {
+		if !all6.Blocked(netip.MustParseAddr(c.addr)) {
+			t.Errorf("10.8.8.8 at the %s layout (%s) is not blocked", c.layout, c.addr)
+		}
 	}
 	// 8.8.8.8 at each layout.
 	if all6.Blocked(netip.MustParseAddr("64:ff9b:1:808:8:808:808:808")) {
 		t.Error("8.8.8.8 at each layout is blocked")
+	}
+}
+
+// The development example of the docs: the loopback addresses. ::1 is in ::/96,
+// but it is not an IPv4-compatible address.
+func TestLoopbackPermitted(t *testing.T) {
+	var none *Policy
+	dev, err := Parse("127.0.0.1/32,::1/128")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"127.0.0.1", "::1"} {
+		if !none.Blocked(netip.MustParseAddr(s)) {
+			t.Errorf("Blocked(%s) = false by default", s)
+		}
+		if dev.Blocked(netip.MustParseAddr(s)) {
+			t.Errorf("Blocked(%s) = true with the loopback addresses permitted", s)
+		}
+	}
+	if !dev.Blocked(netip.MustParseAddr("::2")) {
+		t.Error("Blocked(::2) = false with the loopback addresses permitted")
+	}
+}
+
+// A Teredo address contains the IPv4 address of the server and the inverted IPv4
+// address of the client. Both must be permitted, also with ::/0 permitted.
+func TestTeredo(t *testing.T) {
+	all6, _ := Parse("::/0")
+	for _, c := range []struct {
+		addr string
+		want bool
+	}{
+		{"2001:0:a00:1::f5ff:fffe", true},    // server 10.0.0.1, client 10.0.0.1
+		{"2001:0:808:808::f5ff:fffe", true},  // server 8.8.8.8, client 10.0.0.1
+		{"2001:0:a00:1::f7f7:f7f7", true},    // server 10.0.0.1, client 8.8.8.8
+		{"2001:0:808:808::f7f7:f7f7", false}, // server 8.8.8.8, client 8.8.8.8
+	} {
+		if got := all6.Blocked(netip.MustParseAddr(c.addr)); got != c.want {
+			t.Errorf("with ::/0 permitted: Blocked(%s) = %v, want %v", c.addr, got, c.want)
+		}
+	}
+	var none *Policy
+	if !none.Blocked(netip.MustParseAddr("2001:0:808:808::f7f7:f7f7")) {
+		t.Error("a Teredo address is not blocked by default")
 	}
 }
 
@@ -321,6 +374,8 @@ func TestWarnings(t *testing.T) {
 	}{
 		{"", nil},
 		{"10.0.0.0/8, fd00:1::/64", nil},
+		{"127.0.0.2/32", []string{"loopback"}},
+		{"127.1.0.0/16", []string{"loopback"}},
 		{"0.0.0.0/0", []string{"very wide", "loopback"}},
 		{"::/0", []string{"very wide", "loopback"}},
 		{"127.0.0.1", []string{"loopback"}},
