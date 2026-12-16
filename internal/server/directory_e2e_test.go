@@ -302,7 +302,7 @@ func ldaptestEntries(base, bindDN string) []ldaptest.Entry {
 func TestDirectoryE2E(t *testing.T) {
 	const base, bind = "dc=example,dc=org", "cn=oathid,ou=services,dc=example,dc=org"
 	srv := ldaptest.New(t, ldaptest.LDAPS, ldaptestEntries(base, bind)...)
-	e := newE2EConfig(t, config.Config{Role: config.RoleAll, SeedDev: true, UpstreamAllowedNetworks: "127.0.0.1/32"})
+	e := newE2EConfig(t, config.Config{Role: config.RoleAll, SeedDev: true, OutboundAllowedNetworks: "127.0.0.1/32"})
 	directoryScenario(t, e, dirTarget{url: srv.URL(), caPEM: srv.CAPEM(), baseDN: base, bindDN: bind, bindPW: dirSvcPW})
 	for _, b := range srv.Binds() {
 		if !b.TLS || b.Empty {
@@ -314,7 +314,7 @@ func TestDirectoryE2E(t *testing.T) {
 // Acceptance criterion 2 through the Admin API: outside the dev role, ldap://
 // without start_tls gets conflict, and OathID makes no connection and no job. The dev
 // role accepts it. A directory on a private address gets conflict without
-// OATHID_UPSTREAM_ALLOWED_NETWORKS. A tenant without a directory module, and a hook
+// OATHID_OUTBOUND_ALLOWED_NETWORKS. A tenant without a directory module, and a hook
 // with the module directory without a directory module, get an error.
 func TestDirectoryRefusalsE2E(t *testing.T) {
 	const base, bind = "dc=example,dc=org", "cn=oathid,ou=services,dc=example,dc=org"
@@ -328,7 +328,7 @@ func TestDirectoryRefusalsE2E(t *testing.T) {
 		}
 	}
 
-	e := newE2EConfig(t, config.Config{Role: config.RoleAll, SeedDev: true, UpstreamAllowedNetworks: "127.0.0.1/32"})
+	e := newE2EConfig(t, config.Config{Role: config.RoleAll, SeedDev: true, OutboundAllowedNetworks: "127.0.0.1/32"})
 	if st, out := e.startDirectoryImport(); st != http.StatusConflict || out["code"] != "conflict" {
 		t.Fatalf("no directory module: %d %v", st, out)
 	}
@@ -349,7 +349,7 @@ func TestDirectoryRefusalsE2E(t *testing.T) {
 		t.Fatalf("jobs %d %v", len(jobs), err)
 	}
 
-	dev := newE2EConfig(t, config.Config{Role: config.RoleAll, SeedDev: true, Dev: true, UpstreamAllowedNetworks: "127.0.0.1/32"})
+	dev := newE2EConfig(t, config.Config{Role: config.RoleAll, SeedDev: true, Dev: true, OutboundAllowedNetworks: "127.0.0.1/32"})
 	noTLS(dev)
 	if job := dev.runDirectoryImport(); job["state"] != "completed" || job["total"] != float64(len(dirPeople)) {
 		t.Fatalf("dev role: %v", job)
@@ -388,7 +388,7 @@ func TestDirectoryOpenLDAPE2E(t *testing.T) {
 	_, _ = rand.Read(nonce)
 	ou := "ou=oathid-test-" + hex.EncodeToString(nonce) + "," + base
 	seedOpenLDAP(t, rawURL, string(ca), adminDN, adminPW, ou)
-	e := newE2EConfig(t, config.Config{Role: config.RoleAll, SeedDev: true, UpstreamAllowedNetworks: os.Getenv("OATHID_TEST_LDAP_NETWORKS")})
+	e := newE2EConfig(t, config.Config{Role: config.RoleAll, SeedDev: true, OutboundAllowedNetworks: os.Getenv("OATHID_TEST_LDAP_NETWORKS")})
 	directoryScenario(t, e, dirTarget{url: rawURL, caPEM: string(ca), baseDN: ou, bindDN: adminDN, bindPW: adminPW})
 }
 

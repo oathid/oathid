@@ -87,7 +87,8 @@ func TestModuleAccessesInTheWorker(t *testing.T) {
 	defer srv.Close()
 	u, _ := url.Parse(srv.URL)
 
-	e := newE2EConfig(t, config.Config{Role: config.RoleAll, SeedDev: true})
+	// The SMS gateway listens on the loopback address.
+	e := newE2EConfig(t, config.Config{Role: config.RoleAll, SeedDev: true, OutboundAllowedNetworks: "127.0.0.1/32"})
 	if e.km.ModuleCore() == nil {
 		t.Fatal("the key manager has no core part for the modules")
 	}

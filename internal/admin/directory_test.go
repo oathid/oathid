@@ -11,8 +11,8 @@ import (
 	"github.com/oathid/oathid/ext/directory"
 	"github.com/oathid/oathid/internal/admin"
 	"github.com/oathid/oathid/internal/connectors"
+	"github.com/oathid/oathid/internal/outbound"
 	"github.com/oathid/oathid/internal/store"
-	"github.com/oathid/oathid/internal/upstream"
 	"github.com/oathid/oathid/module"
 )
 
@@ -187,7 +187,7 @@ func TestIdentityImportDirectorySource(t *testing.T) {
 	}{
 		{fmt.Errorf("directory.test: %w: ldap:// without start_tls has no TLS", directory.ErrConfig), 409, "conflict"},
 		{fmt.Errorf("connect: %w", module.ErrNotPermitted), 409, "conflict"},
-		{fmt.Errorf("dial tcp 10.0.0.5:636: %w: 10.0.0.5", upstream.ErrBlockedAddress), 409, "conflict"},
+		{fmt.Errorf("dial tcp 10.0.0.5:636: %w: 10.0.0.5", outbound.ErrBlockedAddress), 409, "conflict"},
 		{fmt.Errorf("secret: %w", module.ErrNotFound), 409, "conflict"},
 		{errors.New("directory.test: search: LDAP result code 51 (Busy)"), 503, "service_unavailable"},
 	} {

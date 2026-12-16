@@ -16,6 +16,7 @@ import (
 
 	"github.com/oathid/oathid/ext/sms"
 	"github.com/oathid/oathid/internal/modaccess"
+	"github.com/oathid/oathid/internal/outbound"
 	"github.com/oathid/oathid/internal/upstream"
 	"github.com/oathid/oathid/module"
 )
@@ -102,7 +103,7 @@ func TestTenantHTTPClientPermitsOnlyTheHostOfTheTenant(t *testing.T) {
 	e.tenant("ten_a", hostModule, `{"url": "`+srv.URL+`/send"}`)
 	e.tenant("ten_b", hostModule, `{"url": "https://gateway-b.example/send"}`)
 	e.tenant("ten_c", hostOtherModule, `{"url": "`+srv.URL+`"}`)
-	up := upstream.Config{AllowedNetworks: loopback, AllowHTTP: true}
+	up := upstream.Config{Policy: outbound.New(loopback), AllowHTTP: true}
 	c := e.contextWith(hostModule, up)
 
 	resp, err := tenantClient(t, c, "ten_a").Get(srv.URL + "/send")
@@ -154,19 +155,19 @@ func TestTenantHostsUseTheUpstreamRules(t *testing.T) {
 	e.tenant("ten_a", hostModule, `{"url": "`+srv.URL+`/send"}`)
 
 	c := e.contextWith(hostModule, upstream.Config{AllowHTTP: true})
-	if _, err := tenantClient(t, c, "ten_a").Get(srv.URL + "/send"); !errors.Is(err, upstream.ErrBlockedAddress) {
+	if _, err := tenantClient(t, c, "ten_a").Get(srv.URL + "/send"); !errors.Is(err, outbound.ErrBlockedAddress) {
 		t.Fatalf("a loopback address without an allowed network: %v", err)
 	}
-	c = e.contextWith(hostModule, upstream.Config{AllowedNetworks: loopback})
+	c = e.contextWith(hostModule, upstream.Config{Policy: outbound.New(loopback)})
 	if _, err := tenantClient(t, c, "ten_a").Get(srv.URL + "/send"); !errors.Is(err, upstream.ErrNotHTTPS) {
 		t.Fatalf("http outside the dev role: %v", err)
 	}
 	// permModule declares 127.0.0.1 and has no host member.
 	c = e.contextWith(permModule, upstream.Config{AllowHTTP: true})
-	if _, err := tenantClient(t, c, "ten_a").Get(srv.URL); !errors.Is(err, upstream.ErrBlockedAddress) {
+	if _, err := tenantClient(t, c, "ten_a").Get(srv.URL); !errors.Is(err, outbound.ErrBlockedAddress) {
 		t.Fatalf("a declared loopback address without an allowed network: %v", err)
 	}
-	c = e.contextWith(permModule, upstream.Config{AllowedNetworks: loopback, AllowHTTP: true})
+	c = e.contextWith(permModule, upstream.Config{Policy: outbound.New(loopback), AllowHTTP: true})
 	resp, err := tenantClient(t, c, "ten_a").Get(srv.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +211,7 @@ func TestDialPermitsOnlyTheHostOfTheTenant(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	e.tenant("ten_a", hostModule, `{"relay": "`+ln.Addr().String()+`"}`)
 	e.tenant("ten_b", hostModule, `{"relay": "smsc-b.example:2775"}`)
-	c := e.contextWith(hostModule, upstream.Config{AllowedNetworks: loopback})
+	c := e.contextWith(hostModule, upstream.Config{Policy: outbound.New(loopback)})
 
 	conn, err := c.Dial(ctx, "ten_a", "tcp", ln.Addr().String())
 	if err != nil {
@@ -233,7 +234,7 @@ func TestDialPermitsOnlyTheHostOfTheTenant(t *testing.T) {
 		t.Fatal("an address without a port")
 	}
 	c = e.contextWith(hostModule, upstream.Config{})
-	if _, err := c.Dial(ctx, "ten_a", "tcp", ln.Addr().String()); !errors.Is(err, upstream.ErrBlockedAddress) {
+	if _, err := c.Dial(ctx, "ten_a", "tcp", ln.Addr().String()); !errors.Is(err, outbound.ErrBlockedAddress) {
 		t.Fatalf("a loopback address without an allowed network: %v", err)
 	}
 	if n := accepted.Load(); n > 1 {

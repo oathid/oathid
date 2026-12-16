@@ -85,9 +85,9 @@ The module connects to the server for each operation, and binds as the service a
 The module connects only to the host of `url`. The core examines the address of each
 connection after the DNS lookup. It refuses loopback, link-local and private addresses,
 also in the `dev` role. A directory is often in a private network. Then the operator
-sets `OATHID_UPSTREAM_ALLOWED_NETWORKS` to the networks of the directory servers, for
-example `10.20.0.0/16`. The same variable applies to the
-[social connections](social-sign-in.md#private-networks).
+sets `OATHID_OUTBOUND_ALLOWED_NETWORKS` to the networks of the directory servers, for
+example `10.20.0.0/16`. The same variable applies to each outbound connection (read
+[Permit outbound connections to private networks](outbound-networks.md)).
 
 ## 3. Import the accounts
 

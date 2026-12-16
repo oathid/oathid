@@ -72,7 +72,8 @@ func TestWebhookDeliveryAndConsoleEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	w := events.NewWorker(events.WorkerConfig{Store: s, MasterKey: mk, Console: true, Out: &out})
+	// The webhook server listens on the loopback address.
+	w := events.NewWorker(events.WorkerConfig{Store: s, MasterKey: mk, Console: true, Out: &out, Outbound: loopbackPolicy})
 	n, err := w.RunOnce(ctx)
 	if err != nil {
 		t.Fatal(err)

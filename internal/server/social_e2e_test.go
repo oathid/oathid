@@ -18,7 +18,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oathid/oathid/internal/config"
 	"github.com/oathid/oathid/internal/connectors/socialtest"
+	"github.com/oathid/oathid/internal/outbound"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/tenant"
 	"github.com/oathid/oathid/internal/upstream"
@@ -36,10 +38,11 @@ type socialE2E struct {
 
 func newSocialE2E(t *testing.T, trustProvider bool) *socialE2E {
 	t.Helper()
-	e := newE2E(t)
+	// The provider and the hook servers listen on the loopback address.
+	e := newE2EConfig(t, config.Config{Role: config.RoleAll, SeedDev: true, OutboundAllowedNetworks: "127.0.0.1/32"})
 	p := socialtest.New(t)
 	if trustProvider {
-		e.app.Flows.SetUpstreamClient(upstream.NewClient(upstream.Config{AllowedNetworks: socialtest.Loopback, RootCAs: p.Pool}))
+		e.app.Flows.SetUpstreamClient(upstream.NewClient(upstream.Config{Policy: outbound.New(socialtest.Loopback), RootCAs: p.Pool}))
 	}
 	return &socialE2E{e2e: e, p: p, key: map[string]string{"Authorization": "Bearer " + devKey},
 		provider: &http.Client{

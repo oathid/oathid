@@ -25,8 +25,10 @@ type Connection struct {
 	// object.
 	Config json.RawMessage
 	// HTTPClient sends the requests of the module to the provider. Its dialer
-	// refuses loopback, link-local and private addresses. Use this client for
-	// each request: do not use a different client.
+	// applies the outbound rule of the server: it refuses loopback, link-local,
+	// private and other special addresses, except the networks of the operator
+	// configuration, and always the metadata addresses of the clouds. Use this
+	// client for each request: do not use a different client.
 	HTTPClient *http.Client
 }
 

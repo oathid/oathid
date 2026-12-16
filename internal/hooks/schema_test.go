@@ -153,7 +153,7 @@ func TestResultThatDoesNotAgreeWithItsSchema(t *testing.T) {
 				_, _ = w.Write([]byte(body))
 			}))
 			for _, policy := range []string{"fail_closed", "fail_open"} {
-				c := New(nil)
+				c := New(nil, testPolicy)
 				hc := &store.HookConfig{URL: srv.URL, TimeoutMS: 1000, FailurePolicy: policy}
 				tn := &store.Tenant{ID: "ten_schema"}
 				var err error
@@ -234,7 +234,7 @@ func TestNullIsNoMember(t *testing.T) {
 		_, _ = w.Write([]byte(`{"action":"allow","traits":null,"access_token_claims":null,"id_token_claims":null,"message":null}`))
 	}))
 	defer srv.Close()
-	c := New(nil)
+	c := New(nil, testPolicy)
 	hc := &store.HookConfig{URL: srv.URL, TimeoutMS: 1000}
 	tn := &store.Tenant{ID: "ten_null", Settings: store.TenantSettings{Hooks: store.HookSettings{BeforeRegistration: hc, BeforeToken: hc}}}
 	traits, err := c.BeforeRegistration(context.Background(), tn, "sch_default", []byte(`{"email":"ada@example.com"}`), Context{})
@@ -276,7 +276,7 @@ func TestDenyThatDoesNotAgreeWithItsSchema(t *testing.T) {
 			}))
 			for _, policy := range []string{"fail_open", "fail_closed"} {
 				n++
-				c := New(nil)
+				c := New(nil, testPolicy)
 				tn := &store.Tenant{ID: fmt.Sprintf("ten_invalid_deny_%d", n)}
 				tn.Settings.Hooks = hookSettings(hook, &store.HookConfig{URL: srv.URL, TimeoutMS: 1000, FailurePolicy: policy})
 				for range 2 * breakerThreshold {
@@ -311,7 +311,7 @@ func TestExactMemberNames(t *testing.T) {
 			tn := &store.Tenant{ID: "ten_exact_names"}
 			tn.Settings.Hooks = hookSettings(hook, &store.HookConfig{URL: srv.URL, TimeoutMS: 1000, FailurePolicy: "fail_open"})
 			var denied *ErrDenied
-			if err := callHook(New(nil), tn, hook); !errors.As(err, &denied) {
+			if err := callHook(New(nil, testPolicy), tn, hook); !errors.As(err, &denied) {
 				t.Errorf("%s %s: err %v, want a deny", hook, body, err)
 			}
 			srv.Close()

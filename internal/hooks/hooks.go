@@ -24,6 +24,7 @@ import (
 
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/keys"
+	"github.com/oathid/oathid/internal/outbound"
 	"github.com/oathid/oathid/internal/store"
 )
 
@@ -77,9 +78,10 @@ type Client struct {
 	directories Directories
 }
 
-// New makes a hook client.
-func New(mk *keys.MasterKey) *Client {
-	return &Client{mk: mk, http: OutboundClient(10 * time.Second), breakers: newBreakers(time.Now)}
+// New makes a hook client. Its calls apply the outbound rule of the policy (package
+// outbound).
+func New(mk *keys.MasterKey, policy *outbound.Policy) *Client {
+	return &Client{mk: mk, http: OutboundClient(policy, 10*time.Second), breakers: newBreakers(time.Now)}
 }
 
 // SetDev sets the dev role. In the dev role, the migrate_credential hook can use an

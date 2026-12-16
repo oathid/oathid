@@ -37,7 +37,7 @@ func (c *fakeClock) advance(d time.Duration) {
 // newTestClient returns a hook client with a fake clock for its breakers.
 func newTestClient() (*Client, *fakeClock) {
 	clk := &fakeClock{t: time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)}
-	c := New(nil)
+	c := New(nil, testPolicy)
 	c.breakers.now = clk.now
 	return c, clk
 }

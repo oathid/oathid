@@ -27,11 +27,12 @@ type Config struct {
 	// TrustedProxies is the comma-separated list of the CIDR prefixes of the
 	// proxies that can set X-Forwarded-For. Empty: OathID ignores X-Forwarded-For.
 	TrustedProxies string
-	// UpstreamAllowedNetworks is the list of the CIDR prefixes of the private
-	// networks that OathID can call for a connection, for example an internal
-	// identity provider (OATHID_UPSTREAM_ALLOWED_NETWORKS). Empty: OathID calls no
-	// loopback, link-local or private address.
-	UpstreamAllowedNetworks string
+	// OutboundAllowedNetworks is the list of the CIDR prefixes of the networks that
+	// the outbound rule permits, for example the network of a hook server or of an
+	// internal identity provider (OATHID_OUTBOUND_ALLOWED_NETWORKS). Empty: OathID
+	// calls no loopback, private or other special address. The metadata addresses
+	// of the clouds stay blocked (package outbound).
+	OutboundAllowedNetworks string
 
 	// IntelDir is the directory of the intelligence bundles. Empty: no bundles.
 	IntelDir string
@@ -88,12 +89,12 @@ func FromEnv() (Config, error) {
 		LogLevel:       env("OATHID_LOG_LEVEL", "info"),
 		TrustedProxies: env("OATHID_TRUSTED_PROXIES", ""),
 
-		UpstreamAllowedNetworks: env("OATHID_UPSTREAM_ALLOWED_NETWORKS", ""),
+		OutboundAllowedNetworks: env("OATHID_OUTBOUND_ALLOWED_NETWORKS", ""),
 		Role:                    RoleAll,
 	}
+	var err error
 	cfg.IntelDir = env("OATHID_INTEL_DIR", "")
 	cfg.IntelPublicKeys = env("OATHID_INTEL_PUBLIC_KEYS", "")
-	var err error
 	rl := &cfg.RateLimits
 	for _, v := range []struct {
 		name        string

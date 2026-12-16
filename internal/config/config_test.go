@@ -52,3 +52,22 @@ func TestRateLimitInvalid(t *testing.T) {
 		})
 	}
 }
+
+// TestOutboundNetworks: OATHID_OUTBOUND_ALLOWED_NETWORKS gives the permitted
+// networks of the outbound rule. The previous name OATHID_UPSTREAM_ALLOWED_NETWORKS
+// has no effect.
+func TestOutboundNetworks(t *testing.T) {
+	t.Setenv("OATHID_OUTBOUND_ALLOWED_NETWORKS", " 10.0.0.0/8 ")
+	t.Setenv("OATHID_UPSTREAM_ALLOWED_NETWORKS", "192.168.0.0/16")
+	cfg, err := FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.OutboundAllowedNetworks != "10.0.0.0/8" {
+		t.Fatalf("networks %q", cfg.OutboundAllowedNetworks)
+	}
+	t.Setenv("OATHID_OUTBOUND_ALLOWED_NETWORKS", "")
+	if cfg, err = FromEnv(); err != nil || cfg.OutboundAllowedNetworks != "" {
+		t.Fatalf("networks %q, err %v: the previous name must have no effect", cfg.OutboundAllowedNetworks, err)
+	}
+}

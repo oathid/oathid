@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -18,8 +19,10 @@ import (
 	"github.com/oathid/oathid/internal/audit"
 	"github.com/oathid/oathid/internal/keys"
 	"github.com/oathid/oathid/internal/modaccess"
+	"github.com/oathid/oathid/internal/outbound"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/storetest"
+	"github.com/oathid/oathid/internal/upstream"
 	"github.com/oathid/oathid/module"
 )
 
@@ -246,7 +249,16 @@ func TestOutboundCallToUndeclaredHostFails(t *testing.T) {
 	// localhost is the same server: only the host check stops the request.
 	undeclared := "http://localhost:" + u.Port() + "/send?token=" + secretValue
 
+	// The outbound rule applies to the client of the declared hosts: a loopback
+	// address needs a permitted network.
 	c := e.moduleContext(permModule)
+	if _, err := c.HTTPClient().Get(declared); !errors.Is(err, outbound.ErrBlockedAddress) || calls.Load() != 0 {
+		t.Fatalf("the declared host without a permitted network: %v, %d calls", err, calls.Load())
+	}
+	e.core = modaccess.New(e.s, e.mk, modaccess.Upstream(upstream.Config{
+		Policy: outbound.New([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}),
+	}))
+	c = e.moduleContext(permModule)
 	resp, err := c.HTTPClient().Get(declared)
 	if err != nil {
 		t.Fatalf("the declared host: %v", err)

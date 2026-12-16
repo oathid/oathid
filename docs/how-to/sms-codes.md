@@ -128,7 +128,7 @@ no request for a delivery receipt (`registered_delivery` 0).
 A connection without TLS (`"tls": false`) has these rules (record 0032, item 82):
 
 - The connector sends only to an SMSC at a private, loopback, link-local or unique
-  local address. The operator configuration `OATHID_UPSTREAM_ALLOWED_NETWORKS` must
+  local address. The operator configuration `OATHID_OUTBOUND_ALLOWED_NETWORKS` must
   let OathID use that network. Other addresses are public, for example the shared
   address space `100.64.0.0/10`.
 - `ca_pem` is not permitted.
@@ -166,8 +166,8 @@ Each connector connects only to the host of its configuration (`sms.twilio`: onl
   accepts `http`.
 - The connector refuses a loopback, link-local or private address, also after the DNS
   lookup. For a gateway or an SMSC in a private network, for example in an air gap,
-  set the networks in the operator configuration `OATHID_UPSTREAM_ALLOWED_NETWORKS`
-  (see [Private networks](social-sign-in.md#private-networks)).
+  set the networks in the operator configuration `OATHID_OUTBOUND_ALLOWED_NETWORKS`
+  (read [Permit outbound connections to private networks](outbound-networks.md)).
 - `sms.http` does not follow redirects. The timeout of a request is 10 seconds. The
   timeout of the full SMPP session is 10 seconds.
 

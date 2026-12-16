@@ -82,7 +82,7 @@ func directoryTenant(id, policy string) *store.Tenant {
 // and the client sends no HTTP request.
 func TestMigrateDirectoryResults(t *testing.T) {
 	d := &fakeDirectory{}
-	c := New(nil)
+	c := New(nil, testPolicy)
 	c.SetDirectories(fakeDirectories{d})
 	tn := directoryTenant("ten_directory_results", "fail_closed")
 	ctx := context.Background()
@@ -128,7 +128,7 @@ func TestMigrateDirectoryAmbiguous(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(old) })
 	for _, policy := range []string{"fail_open", "fail_closed"} {
 		d := &fakeDirectory{outcome: directory.ErrAmbiguous}
-		c := New(nil)
+		c := New(nil, testPolicy)
 		c.SetDirectories(fakeDirectories{d})
 		tn := directoryTenant("ten_directory_ambiguous_"+policy, policy)
 		for i := range breakerThreshold + 2 {
@@ -171,7 +171,7 @@ func TestMigrateDirectoryFailures(t *testing.T) {
 		for _, policy := range []string{"fail_open", "fail_closed"} {
 			n++
 			d.calls = 0
-			c := New(nil)
+			c := New(nil, testPolicy)
 			c.SetDirectories(fakeDirectories{d})
 			tn := directoryTenant(fmt.Sprintf("ten_directory_failure_%d", n), policy)
 			for i := range breakerThreshold + 2 {
@@ -190,13 +190,13 @@ func TestMigrateDirectoryFailures(t *testing.T) {
 	}
 	// A process without directory modules, and a module value that is not known.
 	for _, tn := range []*store.Tenant{directoryTenant("ten_directory_none", "fail_closed")} {
-		if _, err := New(nil).MigrateCredential(context.Background(), tn, migrateRequest()); !errors.Is(err, ErrFailed) {
+		if _, err := New(nil, testPolicy).MigrateCredential(context.Background(), tn, migrateRequest()); !errors.Is(err, ErrFailed) {
 			t.Fatalf("no directories: %v", err)
 		}
 	}
 	tn := directoryTenant("ten_directory_unknown", "fail_closed")
 	tn.Settings.Hooks.MigrateCredential.Module = "other"
-	c := New(nil)
+	c := New(nil, testPolicy)
 	c.SetDirectories(fakeDirectories{&fakeDirectory{}})
 	if _, err := c.MigrateCredential(context.Background(), tn, migrateRequest()); !errors.Is(err, ErrFailed) {
 		t.Fatalf("unknown module: %v", err)

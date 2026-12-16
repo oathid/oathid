@@ -1,12 +1,8 @@
 package hooks
 
 import (
-	"errors"
-	"fmt"
-	"net"
 	"net/http"
 	"strconv"
-	"syscall"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -14,41 +10,19 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/oathid/oathid/internal/outbound"
 )
 
-// errBlockedAddress tells that an outbound call targets an address that OathID does
-// not call.
-var errBlockedAddress = errors.New("hooks: the address is not permitted for outbound calls")
-
-// blocked tells if OathID refuses an outbound call to the address: link-local
-// addresses (for example the metadata service of a cloud at 169.254.169.254), the
-// unspecified address and multicast addresses. Loopback and private addresses stay
-// permitted, because the extensions of a self-hosted install are on private networks.
-func blocked(ip net.IP) bool {
-	return ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() ||
-		ip.IsMulticast() || ip.IsUnspecified()
-}
-
-// OutboundClient returns the HTTP client for hooks and webhooks. It refuses blocked
-// addresses after DNS resolution, and it does not follow redirects: a redirect is a
-// failure of the call. Each request gets a client span and the traceparent header.
-func OutboundClient(timeout time.Duration) *http.Client {
-	dialer := &net.Dialer{
-		Timeout: 5 * time.Second,
-		Control: func(network, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return err
-			}
-			ip := net.ParseIP(host)
-			if ip == nil || blocked(ip) {
-				return fmt.Errorf("%w: %s", errBlockedAddress, host)
-			}
-			return nil
-		},
-	}
+// OutboundClient returns the HTTP client for hooks and webhooks. Its dialer applies
+// the outbound rule of the policy (package outbound) after the DNS lookup. It does
+// not follow redirects: a redirect is a failure of the call. Each request gets a
+// client span and the traceparent header.
+func OutboundClient(policy *outbound.Policy, timeout time.Duration) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.DialContext = dialer.DialContext
+	tr.DialContext = policy.Dialer(0).DialContext
+	// A proxy would receive the connection in place of the destination. Then the
+	// dialer cannot examine the address of the destination.
 	tr.Proxy = nil
 	return &http.Client{
 		Timeout:   timeout,

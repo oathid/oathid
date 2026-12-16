@@ -270,7 +270,8 @@ func SMPPPlaintext(modules map[string]string, configs map[string]json.RawMessage
 
 // notPublic tells if the address of a connection is a private (also unique local),
 // loopback or link-local address. The dialer of the core connects to such an
-// address only in a network of OATHID_UPSTREAM_ALLOWED_NETWORKS.
+// address only in a network of OATHID_OUTBOUND_ALLOWED_NETWORKS (package outbound).
+// This rule is the TLS rule of the module, not a second outbound rule.
 func notPublic(a net.Addr) bool {
 	ap, err := netip.ParseAddrPort(a.String())
 	if err != nil {

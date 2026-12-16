@@ -22,6 +22,7 @@ import (
 
 	"github.com/oathid/oathid/ext/social"
 	"github.com/oathid/oathid/internal/connectors/socialtest"
+	"github.com/oathid/oathid/internal/outbound"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/upstream"
 )
@@ -51,7 +52,7 @@ func signIn(t *testing.T, p *socialtest.Provider, c *store.Connection, secret, k
 	if err != nil {
 		t.Fatal(err)
 	}
-	hc := upstream.NewClient(upstream.Config{AllowedNetworks: socialtest.Loopback, RootCAs: p.Pool})
+	hc := upstream.NewClient(upstream.Config{Policy: outbound.New(socialtest.Loopback), RootCAs: p.Pool})
 	conn := social.Connection{TenantID: "ten_test", ID: "con_test", Config: raw, HTTPClient: hc}
 	var prov social.Provider = &oauth2Provider{}
 	if c.Type == "oidc" {
