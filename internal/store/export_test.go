@@ -3,7 +3,10 @@ package store
 import (
 	"context"
 	"io/fs"
+	"testing/fstest"
 	"time"
+
+	"github.com/oathid/oathid/migrations"
 )
 
 // NewQ returns queries that run on db. Tests use it to record the SQL text and the
@@ -37,9 +40,25 @@ func SetCleanupTimeout(t interface{ Cleanup(func()) }, d time.Duration) {
 }
 
 // MigrateFS applies the migrations of fsys that are not applied, as Migrate does
-// with the migrations of the package migrations.
+// with the migrations of the package migrations. The runner also gets the files of
+// the package migrations. The database of a test has these migrations, and the
+// runner refuses an applied migration without its file.
 func (s *Store) MigrateFS(ctx context.Context, fsys fs.FS) ([]string, error) {
-	return s.migrateFS(ctx, fsys, "")
+	all := fstest.MapFS{}
+	for _, src := range []fs.FS{migrations.FS, fsys} {
+		names, err := fs.Glob(src, "*.sql")
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			b, err := fs.ReadFile(src, name)
+			if err != nil {
+				return nil, err
+			}
+			all[name] = &fstest.MapFile{Data: b}
+		}
+	}
+	return s.migrateFS(ctx, all, "")
 }
 
 // SplitSQL is splitSQL for the tests.

@@ -95,8 +95,9 @@ func indexBuilds(src string) ([]indexBuild, error) {
 // invalid index, but it can update it at each write, and IF NOT EXISTS does not
 // build it again. Thus applyWithoutTx drops an invalid index with the name of the
 // statement before it runs the statement. The migration lock makes sure that no
-// other migrator builds that index at the same time.
-func applyWithoutTx(ctx context.Context, conn *pgxpool.Conn, name, src string) error {
+// other migrator builds that index at the same time. checksum is the checksum of
+// the file for schema_migrations.
+func applyWithoutTx(ctx context.Context, conn *pgxpool.Conn, name, src, checksum string) error {
 	builds, err := indexBuilds(src)
 	if err != nil {
 		return fmt.Errorf("migration %s: %w", name, err)
@@ -126,7 +127,8 @@ func applyWithoutTx(ctx context.Context, conn *pgxpool.Conn, name, src string) e
 			return fmt.Errorf("migration %s: index %s: %w", name, b.index, err)
 		}
 	}
-	_, err = conn.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1)`, strings.TrimSuffix(name, ".sql"))
+	_, err = conn.Exec(ctx, `INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)`,
+		strings.TrimSuffix(name, ".sql"), checksum)
 	return err
 }
 

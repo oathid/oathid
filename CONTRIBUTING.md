@@ -136,6 +136,27 @@ A breaking change has `!` after the type, or a `BREAKING CHANGE:` footer. In one
 version of the API, breaking changes are not permitted. The CI workflow compares the
 OpenAPI documents with the previous release (oasdiff).
 
+## Before release 1.0
+
+Before release 1.0, the project keeps no compatibility paths. A fix can change the API
+and the database schema. These rules apply:
+
+- A fix changes the original migration file: the file that made the table or the
+  column. It adds no new migration file. Add a migration file only for a new feature.
+- The table `schema_migrations` records the SHA-256 checksum of each applied migration
+  file. The server does not start in these cases:
+  - The file of an applied migration changed.
+  - The release has no file for an applied migration.
+  - An applied migration has no checksum.
+
+  Then the operator makes a new database. The
+  [migration guide](docs/how-to/database-migrations.md) gives the steps.
+- Each breaking change has `!` in the commit subject, for example `fix(store)!: ...`.
+  It also has a changelog fragment that tells the operators the necessary steps.
+- Each intended removal in the OpenAPI documents gets an entry in
+  [`api/openapi/accepted-changes.md`](api/openapi/accepted-changes.md) in the same
+  pull request. The oasdiff check of the CI stays.
+
 ## Documentation and prose
 
 Write all prose in ASD-STE100 Simplified Technical English (STE). This includes the
