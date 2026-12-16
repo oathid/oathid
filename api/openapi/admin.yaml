@@ -338,9 +338,19 @@ paths:
           `private_key_jwt`: OathID deletes the secret. The previous secret stops
           immediately.
 
-        A request without a change of the method gives no `client_secret`. The audit
-        event `client.updated` records the change of the method and the action on the
-        secret, never the secret.
+        A client on `client_secret_basic` or `client_secret_post` can have no stored
+        secret. A change of the method in an earlier release can put a client in this
+        state. A request can send the member `token_endpoint_auth_method` with the
+        value `client_secret_basic` or `client_secret_post`. For such a client, that
+        request makes a new secret, also if the value is the current method. The
+        response contains the
+        `client_secret` one time only. A request without the member
+        `token_endpoint_auth_method` changes nothing about the secret and gives no
+        `client_secret`. To get a secret without a change of the method, use
+        `rotateClientSecret`.
+
+        The audit event `client.updated` records the change of the method and the
+        action on the secret, never the secret.
       parameters:
         - $ref: '#/components/parameters/IfMatch'
       requestBody:
@@ -396,7 +406,12 @@ paths:
       operationId: rotateClientSecret
       x-oathid-roles: [owner, tenant_admin]
       summary: Rotate the secret of a confidential client
-      description: The response contains the new `client_secret` one time only. The previous secret stops at once. Only a client with `client_secret_basic` or `client_secret_post` has a secret. For a different client, the response is `409`.
+      description: |
+        The response contains the new `client_secret` one time only. The previous
+        secret stops immediately. Only a client with `client_secret_basic` or
+        `client_secret_post` has a secret. For a different client, the response is
+        `409`. A client on one of these methods without a stored secret gets its
+        secret with this operation.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
