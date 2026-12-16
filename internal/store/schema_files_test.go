@@ -132,6 +132,7 @@ func schemaOf(t *testing.T, ctx context.Context, s *store.Store) map[string]stri
 //
 //   - identifiers_source_check is valid. Release 0.33.13 added it with NOT VALID to
 //     a table with rows.
+//   - refresh_tokens_client_idx and auth_requests_client_idx are new (issue #260).
 func TestSchemaOfMigrationFiles(t *testing.T) {
 	ctx := context.Background()
 	current := storetest.NewWith(t, storetest.Options{NoMigrations: true})
@@ -141,7 +142,8 @@ func TestSchemaOfMigrationFiles(t *testing.T) {
 	earlier := storetest.NewWith(t, storetest.Options{NoMigrations: true})
 	applyRelease03313(t, ctx, earlier, false)
 
-	intended := []string{"constraint identifiers.identifiers_source_check"}
+	intended := []string{"constraint identifiers.identifiers_source_check",
+		"index refresh_tokens_client_idx", "index auth_requests_client_idx"}
 	got, want := schemaOf(t, ctx, current), schemaOf(t, ctx, earlier)
 	if len(got) < 300 {
 		t.Fatalf("the schema has %d items: the test cannot find a fault", len(got))

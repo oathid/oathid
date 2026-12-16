@@ -298,7 +298,10 @@ func explainOperations(t *testing.T, ctx context.Context, s *store.Store, before
 //
 // It examines the generic plan only if the planUse is not customOnly. A statement
 // that reads no large table (for example an INSERT) has no problem.
-func checkPlans(plans []explained) []string {
+func checkPlans(plans []explained) []string { return checkPlansOf(planUses, plans) }
+
+// checkPlansOf is checkPlans with the statements uses.
+func checkPlansOf(uses []planUse, plans []explained) []string {
 	var problems []string
 	seen := map[string]bool{}
 	for _, p := range plans {
@@ -309,12 +312,12 @@ func checkPlans(plans []explained) []string {
 			continue
 		}
 		seen[p.sql] = true
-		i := slices.IndexFunc(planUses, func(u planUse) bool { return strings.Contains(p.sql, u.sql) })
+		i := slices.IndexFunc(uses, func(u planUse) bool { return strings.Contains(p.sql, u.sql) })
 		if i < 0 {
 			problems = append(problems, fmt.Sprintf("%s: %s: the statement has no planUse", p.op, p.sql))
 			continue
 		}
-		u := planUses[i]
+		u := uses[i]
 		kinds := []struct {
 			name  string
 			plan  map[string]any

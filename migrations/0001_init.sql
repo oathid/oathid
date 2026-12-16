@@ -227,6 +227,12 @@ CREATE UNIQUE INDEX auth_requests_code_idx ON auth_requests (tenant_id, code_has
 CREATE INDEX auth_requests_subject_idx ON auth_requests (tenant_id, subject);
 -- The cleanup (DeleteExpired): the expired rows of each batch.
 CREATE INDEX auth_requests_expiry_idx ON auth_requests (tenant_id, expires_at);
+-- The changes of a client (issue #260) use this index:
+--   - The removal of scopes (RemoveCodeScopes).
+--   - The revocation of the tokens of the client (RevokeClientTokens).
+--   - The removal of the codes of a redirect URI (DeleteClientCodes).
+-- The first two read each row of the client, thus the index has no condition.
+CREATE INDEX auth_requests_client_idx ON auth_requests (tenant_id, client_id);
 
 CREATE TABLE refresh_tokens (
     tenant_id     text COLLATE "C" NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
@@ -252,6 +258,10 @@ CREATE INDEX refresh_tokens_session_idx ON refresh_tokens (tenant_id, session_id
 CREATE INDEX refresh_tokens_identity_idx ON refresh_tokens (tenant_id, identity_id);
 -- The cleanup (DeleteExpired): the expired rows of each batch.
 CREATE INDEX refresh_tokens_expiry_idx ON refresh_tokens (tenant_id, expires_at);
+-- The changes of a client (issue #260): the removal of scopes from the active tokens
+-- (RemoveRefreshTokenScopes) and the revocation of the tokens of the client
+-- (RevokeRefreshTokensOfClient). The two read only the tokens that are not revoked.
+CREATE INDEX refresh_tokens_client_idx ON refresh_tokens (tenant_id, client_id) WHERE revoked_at IS NULL;
 
 CREATE TABLE signing_keys (
     tenant_id        text COLLATE "C" NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
