@@ -295,6 +295,15 @@ func (d *settingsDoc) validateModuleConfig(e *fieldErrs, badSlots map[string]boo
 		for _, fe := range errs {
 			e.add(p+fe.Pointer, "invalid", fe.Detail)
 		}
+		// A URL of an endpoint uses https: only the dev role accepts http (record
+		// 0032, items 70 and 72).
+		if err == nil && !d.dev {
+			for _, r := range modconfig.HostRefs(map[string]string{slot: id}, map[string]json.RawMessage{slot: cfg}) {
+				if r.Scheme == "http" {
+					e.add(p+"/"+pointerToken(r.Member), "invalid", "the URL must use https: only the dev role accepts http")
+				}
+			}
+		}
 	}
 }
 

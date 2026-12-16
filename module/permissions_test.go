@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -41,8 +42,27 @@ func TestDeclarations(t *testing.T) {
 
 	// A module of an earlier core API version has no declarations.
 	register(t, module.KeyDriverV1, module.Info[keys.Driver]{ID: "keys.test_undeclared", CoreAPI: module.CoreAPIv1_0, New: newDriver})
-	if e, _ := module.Get("keys.test_undeclared"); e.Name != "" || e.Hosts != nil || e.PII != nil || e.Secrets != nil {
+	if e, _ := module.Get("keys.test_undeclared"); e.Name != "" || e.Hosts != nil || e.PII != nil || e.Secrets != nil || e.HostMembers != nil {
 		t.Fatalf("Get: %+v", e)
+	}
+}
+
+// The registry keeps the members of the configuration schema with
+// "x-oathid-host": true, in sequence. Core API 1.3 is necessary for them.
+func TestHostMembers(t *testing.T) {
+	register(t, module.KeyDriverV1, module.Info[keys.Driver]{ID: "keys.test_host_members", CoreAPI: module.CoreAPIv1_3, New: newDriver,
+		ConfigSchema: []byte(`{"type": "object", "properties": {
+			"url": {"type": "string", "x-oathid-host": true},
+			"backup": {"type": "string", "x-oathid-host": true},
+			"token": {"type": "string", "x-oathid-secret": true},
+			"region": {"type": "string"}}}`)})
+	e, ok := module.Get("keys.test_host_members")
+	if !ok || !slices.Equal(e.HostMembers, []string{"backup", "url"}) || !slices.Equal(e.Secrets, []string{"token"}) {
+		t.Fatalf("Get: %+v", e)
+	}
+	e.HostMembers[0] = "x"
+	if e, _ := module.Get("keys.test_host_members"); e.HostMembers[0] != "backup" {
+		t.Fatalf("the registry did not keep a copy: %+v", e)
 	}
 }
 
@@ -103,6 +123,25 @@ func TestDeclarationRefusals(t *testing.T) {
 			info(schema(`{"$defs": {"t": {"type": "string", "x-oathid-secret": true}}}`))},
 		{"secret in allOf", "only a member of the properties of the root schema",
 			info(schema(`{"allOf": [{"properties": {"t": {"type": "string", "x-oathid-secret": true}}}]}`))},
+		{"host with core API 1.2", "need core API 1.3 or newer",
+			info(schema(`{"properties": {"u": {"type": "string", "x-oathid-host": true}}}`))},
+		{"host marker false", "not true", info(func(i *module.Info[keys.Driver]) {
+			i.CoreAPI, i.ConfigSchema = module.CoreAPIv1_3, []byte(`{"properties": {"u": {"type": "string", "x-oathid-host": false}}}`)
+		})},
+		{"host of type object", "is not \"string\"", info(func(i *module.Info[keys.Driver]) {
+			i.CoreAPI, i.ConfigSchema = module.CoreAPIv1_3, []byte(`{"properties": {"u": {"type": "object", "x-oathid-host": true}}}`)
+		})},
+		{"host in a nested object", "only a member of the properties of the root schema", info(func(i *module.Info[keys.Driver]) {
+			i.CoreAPI, i.ConfigSchema = module.CoreAPIv1_3,
+				[]byte(`{"properties": {"o": {"type": "object", "properties": {"u": {"type": "string", "x-oathid-host": true}}}}}`)
+		})},
+		{"host in oneOf", "only a member of the properties of the root schema", info(func(i *module.Info[keys.Driver]) {
+			i.CoreAPI, i.ConfigSchema = module.CoreAPIv1_3, []byte(`{"oneOf": [{"properties": {"u": {"type": "string", "x-oathid-host": true}}}]}`)
+		})},
+		{"secret and host on one member", "only one of them", info(func(i *module.Info[keys.Driver]) {
+			i.CoreAPI, i.ConfigSchema = module.CoreAPIv1_3,
+				[]byte(`{"properties": {"u": {"type": "string", "x-oathid-host": true, "x-oathid-secret": true}}}`)
+		})},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			expectPanic(t, c.want, func() { module.Register(module.KeyDriverV1, c.info) })
@@ -169,6 +208,14 @@ func (a fakeAccess) PII(_ context.Context, tenantID, identityID, field string) (
 	return json.Marshal(a.id + "/" + tenantID + "/" + identityID + "/" + field)
 }
 
+func (a fakeAccess) TenantHTTPClient(context.Context, string) (*http.Client, error) {
+	return &http.Client{}, nil
+}
+
+func (a fakeAccess) Dial(context.Context, string, string, string) (net.Conn, error) {
+	return nil, errors.New(a.id + ": no network in the test")
+}
+
 // New gives the module an access for its own module ID, and the Context of the
 // module has no Core. Thus the module cannot make the access of a different module.
 func TestNewGivesAccessOfTheModule(t *testing.T) {
@@ -195,6 +242,12 @@ func TestNewGivesAccessOfTheModule(t *testing.T) {
 	if v, err := got.PII(ctx, "ten_1", "idn_1", "traits.name"); err != nil || string(v) != `"keys.test_access/ten_1/idn_1/traits.name"` {
 		t.Fatalf("PII: %s %v", v, err)
 	}
+	if c, err := got.TenantHTTPClient(ctx, "ten_1"); err != nil || c == nil {
+		t.Fatalf("TenantHTTPClient: %v %v", c, err)
+	}
+	if _, err := got.Dial(ctx, "ten_1", "tcp", "192.0.2.1:2775"); err == nil || !strings.Contains(err.Error(), "keys.test_access") {
+		t.Fatalf("Dial: %v", err)
+	}
 }
 
 // A module without an access from the core gets ErrNoCore for each access, and its
@@ -216,6 +269,12 @@ func TestContextWithoutCore(t *testing.T) {
 	}
 	if _, err := got.PII(ctx, "ten_1", "idn_1", "traits.name"); !errors.Is(err, module.ErrNoCore) {
 		t.Fatalf("PII: %v", err)
+	}
+	if c, err := got.TenantHTTPClient(ctx, "ten_1"); !errors.Is(err, module.ErrNoCore) || c != nil {
+		t.Fatalf("TenantHTTPClient: %v %v", c, err)
+	}
+	if c, err := got.Dial(ctx, "ten_1", "tcp", "127.0.0.1:2775"); !errors.Is(err, module.ErrNoCore) || c != nil {
+		t.Fatalf("Dial: %v %v", c, err)
 	}
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))

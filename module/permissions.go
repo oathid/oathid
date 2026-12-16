@@ -32,6 +32,11 @@ type Access interface {
 	HTTPClient() *http.Client
 	// PII returns the value of a PII field of an identity.
 	PII(ctx context.Context, tenantID, identityID, field string) (json.RawMessage, error)
+	// TenantHTTPClient returns the HTTP client for the outbound calls of the module
+	// for the tenant.
+	TenantHTTPClient(ctx context.Context, tenantID string) (*http.Client, error)
+	// Dial connects to the address on the network for the tenant.
+	Dial(ctx context.Context, tenantID, network, address string) (net.Conn, error)
 }
 
 // The errors of the methods of Context.
@@ -41,7 +46,8 @@ var (
 	ErrNoCore = errors.New("module: the core gave the module no access")
 	// ErrNotPermitted tells that the core refused an access of the module. Causes:
 	//   - The configuration of the module for the tenant does not name the secret.
-	//   - The module did not declare the host or the PII field.
+	//   - The module did not declare the host or the PII field, and the
+	//     configuration of the module for the tenant does not give the host.
 	//   - The tenant does not use the module.
 	ErrNotPermitted = errors.New("module: the declarations of the module do not permit this access")
 	// ErrNotFound tells that the tenant has no secret with the name, or no
@@ -83,6 +89,39 @@ func (c Context) PII(ctx context.Context, tenantID, identityID, field string) (j
 		return nil, ErrNoCore
 	}
 	return c.access.PII(ctx, tenantID, identityID, field)
+}
+
+// TenantHTTPClient returns the HTTP client for the outbound calls of the module for
+// the tenant. The client lets the module call these hosts:
+//   - The hosts of Info.Hosts.
+//   - The host of each member with "x-oathid-host": true of the configuration of
+//     the module for the tenant. The core reads the configuration from the tenant
+//     settings, not from the module.
+//
+// The client refuses a request to a different host with an error that wraps
+// ErrNotPermitted. It uses https only. Only the dev role of the server also accepts
+// http. Its dialer refuses loopback, link-local, private and other special
+// addresses for each connection, except the networks of the operator configuration.
+// It does not follow redirects. Use only this client or the client of HTTPClient for
+// outbound calls.
+func (c Context) TenantHTTPClient(ctx context.Context, tenantID string) (*http.Client, error) {
+	if c.access == nil {
+		return nil, ErrNoCore
+	}
+	return c.access.TenantHTTPClient(ctx, tenantID)
+}
+
+// Dial connects to the address ("host:port") on the network "tcp", "tcp4" or
+// "tcp6" for the tenant, for a protocol without HTTP, for example SMPP. The host
+// must be one of the hosts of the client of TenantHTTPClient for the tenant. Else Dial returns an error that wraps ErrNotPermitted, and it does not
+// connect. The dialer refuses the same addresses as the dialer of
+// TenantHTTPClient. For TLS, start the TLS handshake on the connection that Dial
+// returns.
+func (c Context) Dial(ctx context.Context, tenantID, network, address string) (net.Conn, error) {
+	if c.access == nil {
+		return nil, ErrNoCore
+	}
+	return c.access.Dial(ctx, tenantID, network, address)
 }
 
 // refuse is a transport that refuses each request.
@@ -193,9 +232,13 @@ func checkPermissions(name string, hosts, pii []string) error {
 	return nil
 }
 
-// secretKeyword is the member of a JSON Schema that marks a member of the
-// configuration as the name of a tenant secret.
-const secretKeyword = "x-oathid-secret"
+// The members of a JSON Schema that mark a member of the configuration.
+const (
+	// secretKeyword marks a member as the name of a tenant secret.
+	secretKeyword = "x-oathid-secret"
+	// hostKeyword marks a member as an endpoint of the module for the tenant.
+	hostKeyword = "x-oathid-host"
+)
 
 // nameMaps are the keywords of JSON Schema whose value is an object from a name to
 // a schema. The names are not keywords.
@@ -208,45 +251,58 @@ var dataKeywords = map[string]bool{
 	"enum": true, "const": true, "default": true, "examples": true,
 }
 
-// secretMembers returns the members of the "properties" of the root schema that
-// have "x-oathid-secret": true, in sequence. The rules:
+// markedMembers returns the members of the "properties" of the root schema that
+// have "x-oathid-secret": true (secrets) and "x-oathid-host": true (hosts), each
+// in sequence. The rules for each marker:
 //   - The marker must be true.
 //   - The type of the member must be "string".
 //   - The marker must not occur at a different location of the schema.
-func secretMembers(schema json.RawMessage) ([]string, error) {
+//
+// A member cannot have the two markers.
+func markedMembers(schema json.RawMessage) (secrets, hosts []string, err error) {
 	d := json.NewDecoder(bytes.NewReader(schema))
 	d.UseNumber()
 	var root map[string]any
 	if err := d.Decode(&root); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []string
 	props, _ := root["properties"].(map[string]any)
 	for name, v := range props {
 		member, ok := v.(map[string]any)
 		if !ok {
 			continue
 		}
-		marker, has := member[secretKeyword]
-		if !has {
-			continue
+		var marks []string
+		for _, kw := range []string{secretKeyword, hostKeyword} {
+			marker, has := member[kw]
+			if !has {
+				continue
+			}
+			if marker != true {
+				return nil, nil, fmt.Errorf("the member %q has %s with a value that is not true", name, kw)
+			}
+			if member["type"] != "string" {
+				return nil, nil, fmt.Errorf("the member %q has %s, but its type is not \"string\"", name, kw)
+			}
+			marks = append(marks, kw)
 		}
-		if marker != true {
-			return nil, fmt.Errorf("the member %q has %s with a value that is not true", name, secretKeyword)
+		switch {
+		case len(marks) == 2:
+			return nil, nil, fmt.Errorf("the member %q has %s and %s: a member can have only one of them", name, secretKeyword, hostKeyword)
+		case len(marks) == 1 && marks[0] == secretKeyword:
+			secrets = append(secrets, name)
+		case len(marks) == 1:
+			hosts = append(hosts, name)
 		}
-		if member["type"] != "string" {
-			return nil, fmt.Errorf("the member %q has %s, but its type is not \"string\"", name, secretKeyword)
-		}
-		out = append(out, name)
 	}
-	// The marker at a different location has no effect, thus it is an error.
+	// A marker at a different location has no effect, thus it is an error.
 	var walk func(v any, path string, top bool) error
 	walk = func(v any, path string, top bool) error {
 		switch v := v.(type) {
 		case map[string]any:
 			for k, child := range v {
-				if k == secretKeyword && !top {
-					return fmt.Errorf("%s at %s: only a member of the properties of the root schema can have it", secretKeyword, path)
+				if (k == secretKeyword || k == hostKeyword) && !top {
+					return fmt.Errorf("%s at %s: only a member of the properties of the root schema can have it", k, path)
 				}
 				if dataKeywords[k] {
 					continue
@@ -254,7 +310,7 @@ func secretMembers(schema json.RawMessage) ([]string, error) {
 				if nameMaps[k] {
 					names, _ := child.(map[string]any)
 					for name, s := range names {
-						// Only the members of the root properties can have the marker.
+						// Only the members of the root properties can have a marker.
 						if err := walk(s, path+"/"+k+"/"+name, k == "properties" && path == ""); err != nil {
 							return err
 						}
@@ -275,8 +331,9 @@ func secretMembers(schema json.RawMessage) ([]string, error) {
 		return nil
 	}
 	if err := walk(root, "", false); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	slices.Sort(out)
-	return out, nil
+	slices.Sort(secrets)
+	slices.Sort(hosts)
+	return secrets, hosts, nil
 }

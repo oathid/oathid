@@ -235,6 +235,9 @@ of a slot. It is an object from a slot to a JSON object:
   key. A member of the schema with `"x-oathid-secret": true` names a tenant secret. Its
   value in the configuration is the name of the secret. See
   [Permissions of a module](#permissions-of-a-module).
+- A member of the schema with `"x-oathid-host": true` gives an endpoint of the module,
+  for example the URL of an SMS gateway. The module can call the host of the value for
+  that tenant only. See [Hosts of a tenant](#hosts-of-a-tenant).
 - The Admin API examines the configuration of a slot when the configuration or the
   module of the slot changes. Thus, when you change the module of a slot, also change
   its configuration.
@@ -250,7 +253,7 @@ starts with `/settings/module_config/<slot>`:
 
 | Code | Cause |
 |---|---|
-| `invalid` | The slot does not exist, the slot has no module, or the configuration does not agree with the schema. The pointer gives the location in the configuration. A member with `"x-oathid-secret": true` must have a valid secret name. |
+| `invalid` | The slot does not exist, the slot has no module, or the configuration does not agree with the schema. The pointer gives the location in the configuration. A member with `"x-oathid-secret": true` must have a valid secret name. A member with `"x-oathid-host": true` must have a valid host. Outside the dev role, a URL in such a member must use `https`. |
 | `not_found` | The binary does not have the module of the slot, thus the configuration cannot get a check. |
 
 The built-in modules `keys.local`, `email.smtp` and `sms.console` have no module
@@ -272,6 +275,7 @@ Record 0011 and issue #30 give the rule.
 |---|---|---|
 | Tenant secrets | A member of the configuration schema with `"x-oathid-secret": true` | `Context.Secret(ctx, tenantID, name)` |
 | Outbound hosts | `module.Info.Hosts` | The HTTP client of `Context.HTTPClient()` |
+| Hosts of a tenant | `module.Info.Hosts`, and a member of the configuration schema with `"x-oathid-host": true` | The HTTP client of `Context.TenantHTTPClient(ctx, tenantID)`, and the connections of `Context.Dial(ctx, tenantID, network, address)` |
 | PII fields | `module.Info.PII` | `Context.PII(ctx, tenantID, identityID, field)` |
 
 The module gets its `module.Context` from the core in `New`. It keeps the context for
@@ -320,6 +324,41 @@ calls and personal data.
   hooks does. It does not follow redirects. Its timeout is 10 seconds.
 - A module without hosts can call no host.
 
+### Hosts of a tenant
+
+Some modules have an endpoint in the configuration of the tenant. Examples are the URL
+of an SMS gateway and the host of an SMS center. Such a module cannot declare its hosts
+in `module.Info.Hosts`. Record 0032 (items 19, 70 and 72) gives the rule.
+
+- The configuration schema marks the member with the endpoint with
+  `"x-oathid-host": true`. The type of the member must be `"string"`. Only a member of
+  the `properties` of the root schema can have the marker. A member cannot have the two
+  markers `x-oathid-host` and `x-oathid-secret`.
+- The value is one of these forms:
+  - An absolute URL with a host, for example `https://sms.example.com/send`. The URL
+    must not contain user information: keep a password in a tenant secret.
+  - A host with an optional port, for example `smsc.example.com` or
+    `smsc.example.com:2775`. An IPv6 address with a port is in brackets.
+- The client of `Context.TenantHTTPClient(ctx, tenantID)` permits the hosts of
+  `module.Info.Hosts` and the host of each marked member of the configuration of the
+  module for the tenant. The core reads the configuration from `settings.module_config`
+  of the tenant, not from the module. A request to a different host gets an error that wraps
+  `module.ErrNotPermitted`, and the request does not go to the network.
+- `Context.Dial(ctx, tenantID, network, address)` connects to `address` (`host:port`)
+  on the network `tcp`, `tcp4` or `tcp6`, for a protocol without HTTP, for example
+  SMPP. The host must be one of the hosts that the client of `TenantHTTPClient`
+  permits for the tenant. For TLS, the module starts the TLS handshake on the
+  connection.
+- The client and `Dial` use the rules of the server-side calls of the connections:
+  - The client uses `https` only. In the dev role only, it also accepts `http`.
+  - The dialer refuses loopback, link-local, private and other special addresses
+    (IPv4 and IPv6) for each connection, after the DNS lookup. The operator
+    configuration `OATHID_UPSTREAM_ALLOWED_NETWORKS` (a list of CIDR prefixes) lets
+    OathID use a private network, for example for an SMS center in an air gap.
+  - The client does not follow redirects. The timeout of a request is 10 seconds.
+- A refused host writes a warning with the module ID and the host to the log of the
+  core. The warning does not have the path or the query of a URL.
+
 ### PII fields
 
 - `module.Info.PII` lists the fields of personal data that the module can read:
@@ -353,7 +392,7 @@ cannot write the audit event, the module gets an error and no value.
 
 | Error | Cause |
 |---|---|
-| `module.ErrNotPermitted` | The declarations of the module do not include the access, or the tenant does not use the module. |
+| `module.ErrNotPermitted` | The declarations of the module do not include the access, or the tenant does not use the module. For a host of a tenant: the configuration of the module for the tenant does not give the host. |
 | `module.ErrNotFound` | The tenant has no secret with the name, or no identity with the ID. |
 | `module.ErrNoCore` | The core gave the module no access, for example in a test that calls `module.New` without a core. |
 
@@ -424,6 +463,30 @@ func init() {
 }
 ```
 
+A module with an endpoint in the configuration of the tenant marks the member with
+`"x-oathid-host": true`. Core API 1.3 or newer is necessary for the marker and for the
+methods `TenantHTTPClient` and `Dial`:
+
+```go
+func init() {
+	module.Register(module.SMSSenderV1, module.Info[sms.Sender]{
+		ID:      "sms.acme",
+		CoreAPI: module.CoreAPIv1_3,
+		New:     newSender, // keeps the module.Context for Send
+		Name:    "Acme SMSC",
+		ConfigSchema: []byte(`{
+			"type": "object",
+			"properties": {
+				"url": {"type": "string", "x-oathid-host": true},
+				"api_token": {"type": "string", "x-oathid-secret": true}
+			},
+			"required": ["url", "api_token"],
+			"additionalProperties": false
+		}`),
+	})
+}
+```
+
 - The module ID has words of lowercase letters, digits and `_`, with a `.` between two
   words. Its maximum length is 100 characters.
 - The display name (`Name`) has a maximum of 100 characters. Without a name, the Admin
@@ -437,6 +500,7 @@ func init() {
   - The configuration schema is not a JSON object.
   - A host or a PII field is not valid.
   - A marked member of the schema is not a string.
+  - A member of the schema has the two markers.
 - The core calls `New` when it first needs the module. All tenants use the same
   instance.
 - `module.List` gives the modules of the binary. `module.Get` gives one module.
@@ -449,6 +513,7 @@ func init() {
 | 1.0 | The package `module` and the interfaces `keys.Driver/v1`, `intelligence.Source/v1`, `audit.Sink/v1` and `replication.Replicator/v1` |
 | 1.1 | The configuration schema of a module (`module.Info.ConfigSchema`) and the connector interfaces `email.Sender/v1`, `sms.Sender/v1` and `social.Provider/v1` |
 | 1.2 | The permissions of a module: `module.Info.Name`, `module.Info.Hosts`, `module.Info.PII`, the marker `x-oathid-secret` of a configuration schema, and the methods `Secret`, `HTTPClient` and `PII` of `module.Context` |
+| 1.3 | The hosts of a tenant: the marker `x-oathid-host` of a configuration schema, and the methods `TenantHTTPClient` and `Dial` of `module.Context` |
 
 A module gives the core API version that is necessary for it. Use the variable of the
 version in the package `module`, for example `module.CoreAPIv1_0`. A module cannot
@@ -459,7 +524,7 @@ is necessary for the module, the variable does not exist. Then the Go compiler s
 the build of the binary with this message:
 
 ```text
-undefined: module.CoreAPIv1_3
+undefined: module.CoreAPIv1_4
 ```
 
 `oathid build` then shows a message. The message gives the module, the core API version

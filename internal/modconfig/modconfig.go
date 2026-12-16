@@ -3,7 +3,9 @@
 // schema of the module (module.Info.ConfigSchema) is a JSON Schema, draft 2020-12.
 //
 // A member of the schema with "x-oathid-secret": true names a tenant secret. The
-// package finds the secrets that the configurations of a tenant name.
+// package finds the secrets that the configurations of a tenant name. A member with
+// "x-oathid-host": true gives an endpoint of the module. The package finds the hosts
+// of these endpoints (record 0032, item 72).
 package modconfig
 
 import (
@@ -12,8 +14,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
+	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -114,9 +119,10 @@ func Validate(id string, cfg json.RawMessage) ([]FieldError, error) {
 		return []FieldError{{Detail: "the configuration is not valid JSON"}}, nil
 	}
 	names := secretNames(e, raw)
+	hosts := hostValues(e, raw)
 	err = s.Validate(v)
 	if err == nil {
-		return names, nil
+		return append(names, hosts...), nil
 	}
 	var ve *jsonschema.ValidationError
 	if !errors.As(err, &ve) {
@@ -127,7 +133,11 @@ func Validate(id string, cfg json.RawMessage) ([]FieldError, error) {
 	if len(out) == 0 {
 		out = append(out, FieldError{Detail: "the configuration does not agree with the schema of the module"})
 	}
-	return append(names, out...), nil
+	// A member with an error of the schema gets no second error for its host.
+	hosts = slices.DeleteFunc(hosts, func(h FieldError) bool {
+		return slices.ContainsFunc(out, func(o FieldError) bool { return o.Pointer == h.Pointer })
+	})
+	return append(append(names, hosts...), out...), nil
 }
 
 // secretNames returns the field errors of the members of the configuration that
@@ -143,6 +153,125 @@ func secretNames(e module.Entry, raw []byte) []FieldError {
 		if v, ok := cfg[m].(string); ok && !ValidSecretName(v) {
 			out = append(out, FieldError{Pointer: "/" + pointerToken(m),
 				Detail: "the value must be the name of a tenant secret: " + secretNamePattern})
+		}
+	}
+	return out
+}
+
+// hostValues returns the field errors of the members of the configuration that give
+// an endpoint: each value must have a valid host (Host). A value that is not a
+// string gets an error from the schema.
+func hostValues(e module.Entry, raw []byte) []FieldError {
+	var cfg map[string]any
+	if json.Unmarshal(raw, &cfg) != nil {
+		return nil
+	}
+	var out []FieldError
+	for _, m := range e.HostMembers {
+		if v, ok := cfg[m].(string); ok {
+			if _, _, err := Host(v); err != nil {
+				out = append(out, FieldError{Pointer: "/" + pointerToken(m), Detail: err.Error()})
+			}
+		}
+	}
+	return out
+}
+
+// maxHostValue is the maximum length of the value of a member with
+// "x-oathid-host": true.
+const maxHostValue = 2048
+
+// Host returns the host and the scheme of the value of a member with
+// "x-oathid-host": true. The value is one of these forms:
+//   - An absolute URL with a host and without user information, for example
+//     "https://sms.example.com/send". The scheme is the scheme of the URL in
+//     lowercase.
+//   - A host with an optional port, for example "smsc.example.com:2775" or
+//     "[2001:db8::1]:2775". The scheme is empty.
+//
+// The host is a DNS name in lowercase without a dot at the end, or an IP address in
+// its canonical form. Thus it has the form of a host of module.Info.Hosts, and
+// module.MatchHost can compare it. A wildcard is not a host.
+func Host(value string) (host, scheme string, err error) {
+	if value == "" || len(value) > maxHostValue {
+		return "", "", errors.New("the value must be a URL with a host, or a host with an optional port")
+	}
+	h := value
+	if strings.Contains(value, "://") {
+		u, err := url.Parse(value)
+		if err != nil || u.Scheme == "" || u.Host == "" || u.Opaque != "" {
+			return "", "", errors.New("the value must be an absolute URL with a host")
+		}
+		if u.User != nil {
+			// User information in a URL is a secret: use a tenant secret.
+			return "", "", errors.New("the URL must not contain user information: keep a password in a tenant secret")
+		}
+		h, scheme = u.Hostname(), strings.ToLower(u.Scheme)
+		if p := u.Port(); p != "" && !validPort(p) {
+			return "", "", errors.New("the port of the URL is not valid")
+		}
+	} else if hh, p, err := net.SplitHostPort(value); err == nil {
+		if !validPort(p) {
+			return "", "", errors.New("the port is not valid: give a number from 1 to 65535")
+		}
+		h = hh
+	} else if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+		h = value[1 : len(value)-1]
+	}
+	h = strings.TrimSuffix(strings.ToLower(h), ".")
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.String(), scheme, nil
+	}
+	if strings.HasPrefix(h, "*") || !module.ValidHost(h) {
+		return "", "", errors.New("the host must be a DNS name or an IP address")
+	}
+	return h, scheme, nil
+}
+
+// validPort tells if p is a port number from 1 to 65535.
+func validPort(p string) bool {
+	n, err := strconv.Atoi(p)
+	return err == nil && n >= 1 && n <= 65535 && strconv.Itoa(n) == p
+}
+
+// HostRef is an endpoint in the module configuration of a tenant.
+type HostRef struct {
+	// Slot is the slot of the configuration.
+	Slot string
+	// Module is the module ID of the slot.
+	Module string
+	// Member is the member of the configuration with "x-oathid-host": true.
+	Member string
+	// Host is the host of the value (Host).
+	Host string
+	// Scheme is the scheme of a URL value in lowercase, or empty for a host value.
+	Scheme string
+}
+
+// HostRefs returns the endpoints in the module configuration of a tenant, in the
+// sequence of the slots and the members. The arguments are the members modules and
+// module_config of the tenant settings. A value without a valid host gives no
+// reference. A slot whose module the binary does not have gives no reference.
+func HostRefs(modules map[string]string, configs map[string]json.RawMessage) []HostRef {
+	var out []HostRef
+	for _, slot := range slices.Sorted(maps.Keys(configs)) {
+		id := module.Selected(modules, slot)
+		e, ok := module.Get(id)
+		if !ok || len(e.HostMembers) == 0 {
+			continue
+		}
+		var cfg map[string]any
+		if json.Unmarshal(configs[slot], &cfg) != nil {
+			continue
+		}
+		for _, m := range e.HostMembers {
+			v, ok := cfg[m].(string)
+			if !ok {
+				continue
+			}
+			if h, scheme, err := Host(v); err == nil {
+				out = append(out, HostRef{Slot: slot, Module: id, Member: m, Host: h, Scheme: scheme})
+			}
 		}
 	}
 	return out
