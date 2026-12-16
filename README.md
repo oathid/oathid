@@ -39,8 +39,10 @@ To add modules, [make a custom binary](docs/how-to/custom-binary.md).
 ## Verify a release
 
 A signed release has cosign signatures for the image, the archives and
-`checksums.txt`. The public key is [`deploy/cosign.pub`](deploy/cosign.pub). To examine
-the signatures offline, for example at an air-gapped site, follow
+`checksums.txt`. The public key is [`deploy/cosign.pub`](deploy/cosign.pub). Each
+signature also has an entry in Rekor, the public transparency log of Sigstore. To
+examine the signatures with the key and with their log entries, or offline at an
+air-gapped site, follow
 [Examine the signatures of a release](docs/how-to/verify-signatures.md).
 
 ## Contribute
