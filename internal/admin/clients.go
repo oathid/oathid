@@ -434,17 +434,17 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		c = cur
-		version, wasFirstParty := cur.Version, cur.FirstParty
+		version, wasFirstParty, hadRefresh := cur.Version, cur.FirstParty, cur.HasGrant("refresh_token")
 		fromMethod, hadSecret := cur.TokenEndpointAuthMethod, cur.SecretHash != nil
 		d.apply(c)
 		// The secret: a request can send token_endpoint_auth_method with a secret
 		// method. It makes a new secret if the client comes from a method without a
 		// secret, or if the client has no stored secret. The response gives the
-		// secret one time. A change between two secret methods keeps the stored secret. A
-		// request without the member changes nothing about the secret: a client
-		// without a secret uses the secret rotation. apply removed the secret for a
-		// method without a secret. The audit event records the change of the method
-		// and the action on the secret, never the secret.
+		// secret one time. A change between two secret methods keeps the stored
+		// secret. A request without the member changes nothing about the secret: a
+		// client without a secret uses the secret rotation. apply removed the secret
+		// for a method without a secret. The audit event records the change of the
+		// method and the action on the secret, never the secret.
 		details := map[string]any{}
 		toMethod := c.TokenEndpointAuthMethod
 		if toMethod != fromMethod {
@@ -462,13 +462,30 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 		if err := q.UpdateClient(ctx, c, version); err != nil {
 			return err
 		}
-		// A client that loses the refresh_token grant also loses its refresh tokens.
-		// A client that loses the first-party flag loses its refresh tokens, because
-		// it got them without the consent step.
-		if (wasFirstParty && !c.FirstParty) || !c.HasGrant("refresh_token") {
-			if err := q.RevokeClientTokens(ctx, tid, c.ID, time.Now().UTC()); err != nil {
+		// Some changes revoke the refresh tokens and the auth requests of the client.
+		// The audit event records the causes and the count of the revoked tokens.
+		//   - public_client: the client becomes a public client. Its tokens were
+		//     issued with client authentication, and a public client uses them
+		//     without client authentication.
+		//   - first_party_removed: the client got its tokens without the consent
+		//     step.
+		//   - refresh_token_grant_removed: the client cannot use refresh tokens.
+		var causes []string
+		if fromMethod != "none" && toMethod == "none" {
+			causes = append(causes, "public_client")
+		}
+		if wasFirstParty && !c.FirstParty {
+			causes = append(causes, "first_party_removed")
+		}
+		if hadRefresh && !c.HasGrant("refresh_token") {
+			causes = append(causes, "refresh_token_grant_removed")
+		}
+		if len(causes) > 0 {
+			n, err := q.RevokeClientTokens(ctx, tid, c.ID, time.Now().UTC())
+			if err != nil {
 				return err
 			}
+			details["tokens_revoked"], details["revoke_causes"] = n, causes
 		}
 		return audit.Write(ctx, q, tid, audit.Entry{Action: "client.updated", TargetType: "client", TargetID: c.ID, Details: details})
 	})
@@ -491,7 +508,7 @@ func (a *API) deleteClient(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		// A new client with the same ID must not get the tokens of the deleted client.
-		if err := q.RevokeClientTokens(ctx, tid, cid, time.Now().UTC()); err != nil {
+		if _, err := q.RevokeClientTokens(ctx, tid, cid, time.Now().UTC()); err != nil {
 			return err
 		}
 		return audit.Write(ctx, q, tid, audit.Entry{Action: "client.deleted", TargetType: "client", TargetID: cid})
