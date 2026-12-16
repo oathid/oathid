@@ -9,6 +9,14 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-16
+
+### Fixed
+
+- The flow type `settings` counts a password or an email code as a sign-in method only with an address that can sign in with it. Thus a person cannot remove the last passkey when the password or the email code cannot sign in.
+- The flow type `settings` counts a passkey as a sign-in method only if the sign_in flow has the passkey method. A person can remove a passkey or a password that cannot sign in.
+- The step_up step of the flow types `settings` and `step_up` sends the email code to the email address that the identity has at that time. Without such an address, the step offers no email code.
+
 ## [0.27.0] - 2026-12-16
 
 ### Added
@@ -933,7 +941,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.27.1...HEAD
+[0.27.1]: https://github.com/oathid/oathid/compare/v0.27.0...v0.27.1
 [0.27.0]: https://github.com/oathid/oathid/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/oathid/oathid/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/oathid/oathid/compare/v0.24.1...v0.25.0
