@@ -451,6 +451,15 @@ func Bootstrap(ctx context.Context, cfg config.Config, name string) (string, err
 	return key, err
 }
 
+// maxHeaderBytes is the maximum size of the request headers on the public and admin
+// listeners. It also limits the size of the host that the tenant resolver gets.
+const maxHeaderBytes = 64 << 10
+
+// listener returns the HTTP server of the public or the admin listener.
+func listener(addr string, h http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: maxHeaderBytes}
+}
+
 // Run runs the process until ctx ends.
 func Run(ctx context.Context, cfg config.Config, build BuildInfo) error {
 	s, km, err := open(ctx, cfg)
@@ -499,7 +508,7 @@ func Run(ctx context.Context, cfg config.Config, build BuildInfo) error {
 			name, addr string
 			h          http.Handler
 		}{{"public", cfg.PublicAddr, app.PublicHandler()}, {"admin", cfg.AdminAddr, app.AdminHandler()}} {
-			srv := &http.Server{Addr: l.addr, Handler: l.h, ReadHeaderTimeout: 10 * time.Second}
+			srv := listener(l.addr, l.h)
 			servers = append(servers, srv)
 			name := l.name
 			go func() {

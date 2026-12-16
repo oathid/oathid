@@ -92,7 +92,7 @@ func (r *Resolver) NativeApps(ctx context.Context, t *store.Tenant) (NativeApps,
 	r.mu.Lock()
 	c, ok := r.apps[t.ID]
 	r.mu.Unlock()
-	if ok && time.Since(c.at) < cacheTTL {
+	if ok && r.clock().Sub(c.at) < cacheTTL {
 		return c.apps, nil
 	}
 	clients, err := r.Store.Q().ListNativeApps(ctx, t.ID)
@@ -101,7 +101,7 @@ func (r *Resolver) NativeApps(ctx context.Context, t *store.Tenant) (NativeApps,
 	}
 	apps := nativeAppsOf(clients)
 	r.mu.Lock()
-	r.apps[t.ID] = cachedApps{apps: apps, at: time.Now()}
+	r.apps[t.ID] = cachedApps{apps: apps, at: r.clock()}
 	r.mu.Unlock()
 	return apps, nil
 }
