@@ -6,7 +6,8 @@
 # and it holds the deploy key and the cosign secrets. The workflow:
 #   1. Gives the next version from the Conventional Commits since the last tag
 #      (scripts/release/next-version.sh). No releasable commit: no release.
-#   2. Moves the unreleased entries of CHANGELOG.md to the new version, commits
+#   2. Moves the fragments of changelog.d/ to the new version in CHANGELOG.md
+#      and deletes them (record 0026). Commits
 #      "docs(changelog): release x.y.z", tags that commit and pushes the commit
 #      and the tag vX.Y.Z in one atomic push over SSH, with the deploy key
 #      RELEASE_DEPLOY_KEY (GITHUB_TOKEN cannot bypass the ruleset of main).

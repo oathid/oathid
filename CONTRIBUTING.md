@@ -191,18 +191,15 @@ for the people who use OathID, not as a copy of the commit messages.
   [`changelog.d/README.md`](changelog.d/README.md).
 - The `pre-push` hook and CI run `scripts/release/changelog.sh check`. The check stops
   the push or the build if a fragment is missing or incorrect, or if a change edits a
-  released section of `CHANGELOG.md`. The check examines the result of the merge of the
-  change into `main`.
-- Transition: until 2026-12-31, the check also accepts an entry in the section
-  `## [Unreleased]` of `CHANGELOG.md` in place of a fragment. After that date, only
-  fragments are permitted (issue #125).
+  released section of `CHANGELOG.md`. It also stops them if the section
+  `## [Unreleased]` of `CHANGELOG.md` has an entry. The check examines the result of the
+  merge of the change into `main`.
 
-The release workflow moves the fragments and the unreleased entries to the new version,
-deletes the fragments, commits
-`docs(changelog): release x.y.z`, and tags that commit. It pushes the commit and the tag
-together. The GitHub release uses the section of the version as its text. It builds the
-binaries and the image `ghcr.io/oathid/oathid`. A 0.x release is a prerelease. Do not
-commit version changes yourself: the tag is the version.
+The release workflow moves the fragments to the new version, deletes the fragments,
+commits `docs(changelog): release x.y.z`, and tags that commit. It pushes the commit and
+the tag together. The GitHub release uses the section of the version as its text. It
+builds the binaries and the image `ghcr.io/oathid/oathid`. A 0.x release is a
+prerelease. Do not commit version changes yourself: the tag is the version.
 
 If the environment `release` has the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`,
 the job `docker-hub` of the release workflow copies the image to `docker.io/oathid/oathid`
