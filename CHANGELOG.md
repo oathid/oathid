@@ -9,6 +9,20 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.32.1] - 2026-12-16
+
+### Changed
+
+- Each release also writes its cosign signatures to Rekor, the public transparency log
+  of Sigstore. Next to each `.sig` file, the release has a `.bundle` file with the proof
+  of the log entry. The guide `docs/how-to/verify-signatures.md` tells how to examine a
+  signature with the public key and with its log entry.
+- An API key with the role `support_agent` reads only a summary of each tenant:
+  `id`, `slug`, `name`, `issuer` and `ui_url` (schema `TenantSummary`). The summary
+  has no `settings`, no `warnings`, no `domain` and no times. The read of one tenant by
+  this role has no `ETag` header. The roles `owner`, `tenant_admin` and `auditor`
+  read the full tenant as before.
+
 ## [0.32.0] - 2026-12-16
 
 ### Changed
@@ -1041,7 +1055,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.32.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.32.1...HEAD
+[0.32.1]: https://github.com/oathid/oathid/compare/v0.32.0...v0.32.1
 [0.32.0]: https://github.com/oathid/oathid/compare/v0.31.1...v0.32.0
 [0.31.1]: https://github.com/oathid/oathid/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/oathid/oathid/compare/v0.30.0...v0.31.0
