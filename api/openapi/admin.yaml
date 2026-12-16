@@ -1744,7 +1744,20 @@ paths:
       operationId: listAuditEvents
       x-oathid-roles: [owner, tenant_admin, support_agent, auditor]
       summary: List audit events
-      description: The newest events come first.
+      description: |
+        The newest events come first.
+
+        The list also has the events of the API keys that can use each tenant. These
+        keys are the keys with `tenant_ids` = `["*"]` and the owner keys. An owner key
+        can use each tenant because of its role. The events are `api_key.created`
+        and `api_key.revoked`. These events are in the record of the install (`GET /audit-events`)
+        and have the same `id` there. Thus a tenant that is newer than a key also
+        shows the events of the key. The `details` of these events have only the
+        member `role`.
+
+        A key with a list of tenants shows only in the list of each tenant of its
+        list. Each of these tenants has a copy of the events of the key. The filters
+        and the cursor apply to all events of the list.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
@@ -1779,8 +1792,10 @@ paths:
         Only the role `owner` can use this endpoint. The list has the audit events that
         have no tenant, for example `api_key.created` and `api_key.revoked`. The
         parameter `tenant_id` selects the events of one tenant in their place. For a
-        deleted tenant, only the event `tenant.deleted` stays. The newest events come
-        first.
+        tenant that exists, that list is the same as the list of
+        `GET /tenants/{tenant_id}/audit-events`. It also has the events of the API
+        keys that can use each tenant. For a deleted tenant, only the event
+        `tenant.deleted` stays. The newest events come first.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'

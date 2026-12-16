@@ -32,16 +32,50 @@ type AuditFilter struct {
 	Until  *time.Time
 }
 
+// allTenantKeys selects the API keys that can use each tenant: the keys with
+// all_tenants and the owner keys (issue #242). A key with a list of tenants is not
+// in it: each tenant of its list has a copy of its events. Thus a tenant never gets
+// an event two times.
+const allTenantKeys = `SELECT id FROM api_keys WHERE all_tenants OR role = 'owner'`
+
+// auditFilter is the filter of each part of ListAuditEvents. The parameters are
+// the cursor ($2), actor ($3), target ($4), action ($5), since ($6) and until ($7).
+// $8 is the page size.
+const auditFilter = `($2 = '' OR id < $2) AND ($3 = '' OR actor_id = $3) AND ($4 = '' OR target_id = $4)
+	AND ($5 = '' OR action = $5) AND ($6::timestamptz IS NULL OR time >= $6) AND ($7::timestamptz IS NULL OR time < $7)
+	ORDER BY id DESC LIMIT $8`
+
+// auditOwnEvents are the events with the tenant ID $1.
+const auditOwnEvents = `SELECT tenant_id, id, time, action, actor_type, actor_id, target_type, target_id, cause_codes,
+	details, ip_address, trace_id FROM audit_events WHERE tenant_id = $1 AND ` + auditFilter
+
+// auditKeyEvents are the events of the install whose target is a key of
+// allTenantKeys, for the list of the tenant $1. The tenant must exist. Each event
+// has the tenant ID $1, as a copy in the tenant has. Its details have only the
+// member role, as a copy has: they never name a tenant. The other columns have the
+// values of a copy, because a copy has the same actor, IP address and trace ID.
+const auditKeyEvents = `SELECT $1, id, time, action, actor_type, actor_id, target_type, target_id,
+	cause_codes, CASE WHEN details ? 'role' THEN jsonb_build_object('role', details->'role') ELSE '{}'::jsonb END,
+	ip_address, trace_id FROM audit_events WHERE tenant_id = '' AND target_type = 'api_key'
+	AND target_id = ANY (ARRAY(` + allTenantKeys + `)) AND EXISTS (SELECT 1 FROM tenants WHERE id = $1) AND ` + auditFilter
+
 // ListAuditEvents lists the audit events of a tenant, the newest first. The cursor
-// is the ID of the last event of the previous page.
+// is the ID of the last event of the previous page. The tenant ID "" lists the
+// events of the install.
+//
+// The list of a tenant also has the key events of auditKeyEvents (issue #242). The
+// keys of allTenantKeys can use each tenant, also a tenant that is newer than the
+// key. The filters and the cursor apply to the two parts in one query. Each part
+// gives at most one page in the order of the IDs, and the merge of the two parts
+// gives the page.
 func (q *Q) ListAuditEvents(ctx context.Context, tenantID string, f AuditFilter, p Page) ([]*AuditEvent, string, error) {
 	p = p.Norm()
 	cursor := p.Cursor
-	rows, err := q.db.Query(ctx, `SELECT tenant_id, id, time, action, actor_type, actor_id, target_type, target_id,
-		cause_codes, details, ip_address, trace_id FROM audit_events WHERE tenant_id = $1 AND ($2 = '' OR id < $2)
-		AND ($3 = '' OR actor_id = $3) AND ($4 = '' OR target_id = $4) AND ($5 = '' OR action = $5)
-		AND ($6::timestamptz IS NULL OR time >= $6) AND ($7::timestamptz IS NULL OR time < $7)
-		ORDER BY id DESC LIMIT $8`, tenantID, cursor, f.Actor, f.Target, f.Action, f.Since, f.Until, p.Limit+1)
+	query := auditOwnEvents
+	if tenantID != "" {
+		query = `SELECT * FROM ((` + auditOwnEvents + `) UNION ALL (` + auditKeyEvents + `)) AS events ORDER BY id DESC LIMIT $8`
+	}
+	rows, err := q.db.Query(ctx, query, tenantID, cursor, f.Actor, f.Target, f.Action, f.Since, f.Until, p.Limit+1)
 	if err != nil {
 		return nil, "", err
 	}
