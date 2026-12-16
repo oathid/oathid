@@ -9,6 +9,26 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-16
+
+### Added
+
+- Clients can use the authentication method `client_secret_post` (RFC 6749, section
+  2.3.1). The client sends `client_id` and `client_secret` in the form body of the
+  token request and of the revocation request. The Admin API accepts
+  `client_secret_post` in `token_endpoint_auth_method`. A client with this method
+  gets a secret one time in the create response, and the secret rotation works. The
+  discovery document lists the method. As for each client, PKCE (S256) is necessary.
+
+### Changed
+
+- A client must use the authentication method of its registration. A different
+  method gets `invalid_client`. A token request or a revocation request with more
+  than one method gets `invalid_request` with status 400. An example is an HTTP
+  Basic header and a `client_secret` in the form body. Before this change, that
+  request got `invalid_client` with status 401. A `client_secret` in the URL gets
+  `invalid_request`.
+
 ## [0.32.1] - 2026-12-16
 
 ### Changed
@@ -1055,7 +1075,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.32.1...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.0...HEAD
+[0.33.0]: https://github.com/oathid/oathid/compare/v0.32.1...v0.33.0
 [0.32.1]: https://github.com/oathid/oathid/compare/v0.32.0...v0.32.1
 [0.32.0]: https://github.com/oathid/oathid/compare/v0.31.1...v0.32.0
 [0.31.1]: https://github.com/oathid/oathid/compare/v0.31.0...v0.31.1
