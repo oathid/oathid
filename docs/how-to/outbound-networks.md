@@ -23,7 +23,7 @@ By default, OathID refuses these addresses (IPv4 and IPv6):
 - Loopback addresses, for example `127.0.0.1` and `::1`
 - Private addresses (RFC 1918) and unique local addresses (`fc00::/7`)
 - The shared address space of carrier-grade NAT (`100.64.0.0/10`)
-- Multicast and unspecified addresses
+- Multicast addresses
 - The other ranges of the IANA special-purpose address registries that are not
   globally reachable, for example the documentation ranges
 - An IPv6 address outside the global unicast range (`2000::/3`), except the IPv6
@@ -33,22 +33,26 @@ OathID always refuses these addresses, also if the variable contains their netwo
 
 - Link-local addresses (`169.254.0.0/16` and `fe80::/10`). A link-local address is
   never the address of a server that a tenant configures.
-- The "this network" range (`0.0.0.0/8`), and `::`. A connection to `0.0.0.0` goes
-  to the host itself.
+- The "this network" range (`0.0.0.0/8`) and the unspecified IPv6 address (`::`). A
+  connection to `0.0.0.0` or `::` goes to the host itself.
+- The NAT64 range `64:ff9b::/32`, except the well-known NAT64 prefix
+  `64:ff9b::/96`. This range contains the local-use NAT64 prefix
+  (`64:ff9b:1::/48`, RFC 8215). OathID does not support local-use NAT64.
 - The metadata addresses of the clouds (see below)
 
 An IPv6 address that contains an IPv4 address must also contain a permitted IPv4
 address, also if the variable contains the IPv6 network. These forms contain an IPv4
-address: NAT64 (`64:ff9b::/96`), local-use NAT64 (`64:ff9b:1::/48`), 6to4
-(`2002::/16`), Teredo (`2001::/32`, the server and the client), IPv4-translated
-(`::ffff:0:0:0/96`) and IPv4-compatible (`::/96`, but not `::1`).
-A network can use a longer prefix in the local-use NAT64 prefix (RFC 8215). Thus
-OathID examines the IPv4 address at each position of RFC 6052 for the prefix lengths
-48, 56, 64 and 96. Each of these IPv4 addresses must be permitted. Thus OathID can
-refuse an address of a local-use NAT64 prefix, also if the variable contains the
-prefix. For example, OathID always refuses each address of the prefix
-`64:ff9b:1::/96`. For these addresses, the positions for 48, 56 and 64 give an
-address in `0.0.0.0/8`, and no value of the variable permits `0.0.0.0/8`.
+address: the well-known NAT64 prefix (`64:ff9b::/96`), 6to4 (`2002::/16`), Teredo
+(`2001::/32`, the server and the client), IPv4-translated (`::ffff:0:0:0/96`) and
+IPv4-compatible (`::/96`, but not `::1`).
+
+OathID does not examine the IPv4 address in these IPv6 forms:
+
+- A network-specific NAT64 prefix outside `64:ff9b::/32`
+- ISATAP addresses
+- 6rd addresses
+
+If your network routes such addresses, block them at the network level.
 
 ## The variable
 
@@ -56,16 +60,19 @@ For a server in a private network, set its network:
 
 | Variable | Default | Value |
 |---|---|---|
-| `OATHID_OUTBOUND_ALLOWED_NETWORKS` | Empty | A list of CIDR prefixes, with commas or spaces between them, for example `10.20.0.0/16,fd00:1::/64`. An address without a prefix length is one host. |
+| `OATHID_OUTBOUND_ALLOWED_NETWORKS` | Empty | A list of CIDR prefixes, with commas or white space between them, for example `10.20.0.0/16,fd00:1::/64`. An address without a prefix length is one host. |
 
 An invalid value stops the start of OathID with an error, for example a prefix with
 bits set after its length (`10.1.2.3/8`). An IPv4-mapped prefix
 (`::ffff:10.0.0.0/104`) becomes the IPv4 prefix (`10.0.0.0/8`). An IPv4-mapped prefix
 shorter than `/96` stops the start.
 
-OathID writes a warning to the log at the start for a very wide network (an IPv4
-prefix shorter than `/8` or an IPv6 prefix shorter than `/16`, for example
-`0.0.0.0/0`) and for a network that contains a loopback address.
+OathID writes a warning to the log at the start for these networks:
+
+- A very wide network: an IPv4 prefix shorter than `/8` or an IPv6 prefix shorter
+  than `/16`, for example `0.0.0.0/0`
+- A network that contains a loopback address
+- A network that stays blocked, for example `169.254.0.0/16` or `64:ff9b:1::/48`
 
 The variable is one list for all tenants and all kinds of connections. If you add a
 network for the LDAP directory of one tenant, the hooks and the webhooks of each

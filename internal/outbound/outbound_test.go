@@ -3,6 +3,7 @@ package outbound
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"strings"
@@ -98,32 +99,25 @@ func TestPermittedNetworks(t *testing.T) {
 }
 
 // The metadata addresses of the clouds stay blocked, also if a permitted network
-// contains them. This also applies inside an IPv6 address that contains an IPv4
-// address.
+// contains them. The list is the table of docs/how-to/outbound-networks.md, not the
+// list of the package. This also applies inside an IPv6 address that contains an
+// IPv4 address.
 func TestMetadataAlwaysBlocked(t *testing.T) {
 	everything, err := Parse("0.0.0.0/0, ::/0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, a := range metadataAddrs {
-		if !everything.Blocked(a) {
-			t.Errorf("Blocked(%s) = false with all networks permitted", a)
-		}
-	}
-	for _, s := range []string{"169.254.169.254", "fd00:ec2::254", "169.254.170.2", "100.100.100.200", "192.0.0.192",
-		"168.63.129.16", "fd20:ce::254", "::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1",
-		"::ffff:0:a9fe:a9fe", "fd00:a9fe:a9fe::1", "fd00:c1::a9fe:a9fe"} {
+	for _, s := range []string{
+		"169.254.169.254", "fd00:ec2::254", "169.254.170.2", "169.254.170.23", "fd00:ec2::23",
+		"fd20:ce::254", "168.63.129.16", "100.100.100.200", "192.0.0.192", "fd00:c1::a9fe:a9fe",
+		"169.254.0.23", "169.254.42.42", "fd00:42::42", "fd00:a9fe:a9fe::1", "fe80::a9fe:a9fe",
+	} {
 		if !everything.Blocked(netip.MustParseAddr(s)) {
 			t.Errorf("Blocked(%s) = false with all networks permitted", s)
 		}
 	}
-	// 169.254.169.254 in each layout of the local-use NAT64 prefix.
-	for _, s := range []string{
-		"64:ff9b:1:a9fe:a9:fe00::",   // /48
-		"64:ff9b:1:a9:fe:a9fe::",     // /56
-		"64:ff9b:1:0:a9:fea9:fe00:0", // /64
-		"64:ff9b:1::a9fe:a9fe",       // /96
-	} {
+	for _, s := range []string{"::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1",
+		"::ffff:0:a9fe:a9fe"} {
 		if !everything.Blocked(netip.MustParseAddr(s)) {
 			t.Errorf("Blocked(%s) = false with all networks permitted", s)
 		}
@@ -160,6 +154,15 @@ func TestParseNetworks(t *testing.T) {
 	}
 	if got, err := ParseNetworks(""); err != nil || len(got) != 0 {
 		t.Errorf("empty list: %v, %v", got, err)
+	}
+	// White space of each kind, for example CRLF of an environment file, and two
+	// equal networks.
+	got, err = ParseNetworks("10.0.0.0/8\r\n192.168.0.0/16\r\n\v::ffff:10.0.0.0/104,10.0.0.0/8\u00a0fd00::1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "[10.0.0.0/8 192.168.0.0/16 fd00::1/128]"; fmt.Sprint(got) != want {
+		t.Errorf("got %v, want %s", got, want)
 	}
 	for _, bad := range []string{"10.0.0.256", "example.com/8", "10.0.0.0/33", "example.com", "fe80::1%en0",
 		"10.1.2.3/8", "fd00::1/8", "::ffff:10.0.0.0/88"} {
@@ -254,48 +257,68 @@ func TestConcurrentUse(t *testing.T) {
 	wg.Wait()
 }
 
-// The local-use NAT64 prefix (RFC 8215) can have each prefix length of RFC 6052.
-// The rule examines the IPv4 address of each layout: a metadata address stays
-// blocked, also with 64:ff9b:1::/96 or ::/0 permitted.
-func TestLocalNAT64Layouts(t *testing.T) {
-	for _, allowed := range []string{"64:ff9b:1::/96", "64:ff9b:1::/64", "::/0"} {
-		p, err := Parse(allowed)
-		if err != nil {
-			t.Fatal(err)
+// 64:ff9b::/32 is always blocked, except the well-known NAT64 prefix 64:ff9b::/96.
+// This contains the local-use NAT64 prefix 64:ff9b:1::/48, which OathID does not
+// support.
+func TestNAT64Range(t *testing.T) {
+	p, err := Parse("0.0.0.0/0, ::/0, 64:ff9b::/32, 64:ff9b:1::/48")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{
+		"64:ff9b:1::808:808",          // local-use NAT64, /96 layout of 8.8.8.8
+		"64:ff9b:1:808:8:808:808:808", // local-use NAT64, 8.8.8.8 at each layout
+		"64:ff9b:1:ffff:ffff:ffff:ffff:ffff",
+		"64:ff9b:2::808:808",
+		"64:ff9b:0:0:1::808:808",
+		"64:ff9b:ffff:ffff:ffff:ffff:ffff:ffff",
+	} {
+		if !p.Blocked(netip.MustParseAddr(s)) {
+			t.Errorf("Blocked(%s) = false with all networks permitted", s)
 		}
-		for _, s := range []string{
-			"64:ff9b:1::a9fe:a9fe",       // /96 layout of 169.254.169.254
-			"64:ff9b:1:0:a9:fea9:fe00:0", // /64 layout of 169.254.169.254
-			"64:ff9b:1:a9fe:a9:fe00::",   // /48 layout of 169.254.169.254
-			"64:ff9b:1::7f00:1",          // /96 layout of 127.0.0.1
-			"64:ff9b:1:0:a:0:100:0",      // /64 layout of 10.0.0.1
-		} {
-			if !p.Blocked(netip.MustParseAddr(s)) {
-				t.Errorf("with %s permitted: Blocked(%s) = false", allowed, s)
-			}
+	}
+	for _, s := range []string{"64:ff9b::808:808", "64:ff9b::101:101"} {
+		if p.Blocked(netip.MustParseAddr(s)) {
+			t.Errorf("Blocked(%s) = true with all networks permitted", s)
 		}
+	}
+	all6, _ := Parse("::/0")
+	if !all6.Blocked(netip.MustParseAddr("64:ff9b::a00:1")) {
+		t.Error("Blocked(64:ff9b::a00:1) = false with ::/0 permitted")
 	}
 }
 
-// With ::/0 permitted, an address of the local-use NAT64 prefix passes only if the
-// IPv4 address of each layout is permitted.
-func TestLocalNAT64EachLayoutMustBePermitted(t *testing.T) {
-	all6, _ := Parse("::/0")
-	// 10.8.8.8 at one layout. The other layouts give public addresses, for example
-	// 8.8.8.8 or 8.10.8.8.
-	for _, c := range []struct{ layout, addr string }{
-		{"/48", "64:ff9b:1:a08:8:808:808:808"},
-		{"/56", "64:ff9b:1:80a:8:808:808:808"},
-		{"/64", "64:ff9b:1:808:a:808:808:808"},
-		{"/96", "64:ff9b:1:808:8:808:a08:808"},
+// 168.63.129.16 (a8.3f.81.10, a metadata address) in each IPv6 form, with all
+// networks permitted. The bytes of the IPv4 address are all different, thus an
+// error in the position or the sequence of the bytes gives a different address,
+// which is permitted.
+func TestEmbeddedByteOrder(t *testing.T) {
+	everything, err := Parse("0.0.0.0/0, ::/0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ form, addr string }{
+		{"local-use NAT64, /48 layout", "64:ff9b:1:a83f:81:1008:808:808"},
+		{"local-use NAT64, /56 layout", "64:ff9b:1:8a8:3f:8110:808:808"},
+		{"local-use NAT64, /64 layout", "64:ff9b:1:808:a8:3f81:1008:808"},
+		{"local-use NAT64, /96 layout", "64:ff9b:1:808:8:808:a83f:8110"},
+		{"Teredo server", "2001:0:a83f:8110::f7f7:f7f7"},
+		{"Teredo client", "2001:0:808:808::57c0:7eef"},
+		{"6to4", "2002:a83f:8110::1"},
+		{"NAT64", "64:ff9b::a83f:8110"},
+		{"IPv4-translated", "::ffff:0:a83f:8110"},
+		{"IPv4-compatible", "::a83f:8110"},
 	} {
-		if !all6.Blocked(netip.MustParseAddr(c.addr)) {
-			t.Errorf("10.8.8.8 at the %s layout (%s) is not blocked", c.layout, c.addr)
+		if !everything.Blocked(netip.MustParseAddr(c.addr)) {
+			t.Errorf("%s: Blocked(%s) = false with all networks permitted", c.form, c.addr)
 		}
 	}
-	// 8.8.8.8 at each layout.
-	if all6.Blocked(netip.MustParseAddr("64:ff9b:1:808:8:808:808:808")) {
-		t.Error("8.8.8.8 at each layout is blocked")
+	// The same forms with 8.8.8.8 are permitted.
+	for _, s := range []string{"2001:0:808:808::f7f7:f7f7", "2002:808:808::1", "64:ff9b::808:808",
+		"::ffff:0:808:808", "::808:808"} {
+		if everything.Blocked(netip.MustParseAddr(s)) {
+			t.Errorf("Blocked(%s) = true with all networks permitted", s)
+		}
 	}
 }
 
@@ -381,6 +404,21 @@ func TestWarnings(t *testing.T) {
 		{"127.0.0.1", []string{"loopback"}},
 		{"::1", []string{"loopback"}},
 		{"128.0.0.0/2", []string{"very wide"}},
+		{"2000::/15", []string{"very wide"}},
+		{"2001::/16", nil},
+		{"0.0.0.0/8", []string{"stays blocked"}},
+		{"169.254.0.0/16", []string{"stays blocked"}},
+		{"169.254.169.254", []string{"stays blocked"}},
+		{"fe80::/64", []string{"stays blocked"}},
+		{"fd00:ec2::254", []string{"stays blocked"}},
+		{"::", []string{"stays blocked"}},
+		{"64:ff9b:1::/48", []string{"stays blocked"}},
+		{"64:ff9b:1::/96", []string{"stays blocked"}},
+		{"64:ff9b::/96", nil},
+		{"64:ff9b::/32", nil},
+		{"169.0.0.0/8", nil},
+		{"10.0.0.0/8, 10.0.0.0/8, ::ffff:10.0.0.0/104", nil},
+		{"127.0.0.1, 127.0.0.1", []string{"loopback"}},
 	} {
 		p, err := Parse(c.list)
 		if err != nil {
@@ -395,6 +433,27 @@ func TestWarnings(t *testing.T) {
 			if !strings.Contains(got[i], w) {
 				t.Errorf("%q: warning %q, want %q", c.list, got[i], w)
 			}
+		}
+	}
+}
+
+// embedded gives the IPv4 addresses of each IPv6 form. :: and ::1 are not
+// IPv4-compatible addresses.
+func TestEmbedded(t *testing.T) {
+	for _, c := range []struct{ addr, want string }{
+		{"::", "[]"},
+		{"::1", "[]"},
+		{"10.0.0.1", "[]"},
+		{"2606:4700::1", "[]"},
+		{"::a83f:8110", "[168.63.129.16]"},
+		{"::ffff:0:a83f:8110", "[168.63.129.16]"},
+		{"64:ff9b::a83f:8110", "[168.63.129.16]"},
+		{"2002:a83f:8110::1", "[168.63.129.16]"},
+		{"2001:0:a83f:8110::57c0:7eef", "[168.63.129.16 168.63.129.16]"},
+		{"64:ff9b:1::a83f:8110", "[]"}, // always blocked: no examination
+	} {
+		if got := fmt.Sprint(embedded(netip.MustParseAddr(c.addr))); got != c.want {
+			t.Errorf("embedded(%s) = %s, want %s", c.addr, got, c.want)
 		}
 	}
 }

@@ -14,16 +14,21 @@
 //     redirect to a blocked address also fail. A client that follows redirects
 //     dials each address of a redirect with the same dialer.
 //   - Blocked by default: loopback, private (RFC 1918 and IPv6 unique local),
-//     shared (carrier-grade NAT), link-local, multicast and unspecified addresses.
-//     Also blocked: the other ranges of the IANA special-purpose address registries
-//     that are not globally reachable. An IPv6 address that contains an IPv4
-//     address (NAT64, local-use NAT64, 6to4, Teredo, IPv4-compatible,
-//     IPv4-translated) must also contain a permitted IPv4 address, also in a
-//     permitted IPv6 network.
+//     shared (carrier-grade NAT) and multicast addresses. Also blocked: the other
+//     ranges of the IANA special-purpose address registries that are not globally
+//     reachable, and each IPv6 address outside the global unicast range.
+//   - An IPv6 address that contains an IPv4 address (the well-known NAT64 prefix,
+//     6to4, Teredo, IPv4-compatible, IPv4-translated) must also contain a permitted
+//     IPv4 address, also in a permitted IPv6 network.
 //   - The operator permits networks in OATHID_OUTBOUND_ALLOWED_NETWORKS.
-//   - The metadata addresses of the clouds, the link-local ranges and 0.0.0.0/8
-//     stay blocked, also in a permitted network.
-//   - By default, an IPv6 address outside the global unicast range is blocked.
+//   - Some addresses are always blocked, also in a permitted network. These are the
+//     metadata addresses of the clouds, the link-local ranges, 0.0.0.0/8 and ::.
+//     Also always blocked: 64:ff9b::/32 except the well-known NAT64 prefix
+//     64:ff9b::/96. Thus OathID does not support a local-use NAT64 prefix
+//     (64:ff9b:1::/48).
+//   - The rule does not examine the IPv4 address in an address of a
+//     network-specific NAT64 prefix, of ISATAP or of 6rd. Block these addresses at
+//     the network level.
 //
 // A Policy does not change after New. It is safe for concurrent use. A nil
 // *Policy is the policy without permitted networks.
@@ -38,6 +43,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 // ErrBlockedAddress tells that the outbound rule refuses the address of a
@@ -63,37 +69,50 @@ func Parse(s string) (*Policy, error) {
 	return New(allowed), nil
 }
 
-// ParseNetworks reads a list of CIDR prefixes, with commas or spaces between them,
-// for example "10.20.0.0/16, fd00:1::/64". An address without a prefix length is
-// one host. An empty list gives no networks. A prefix with bits set after its
+// ParseNetworks reads a list of CIDR prefixes, with commas or white space between
+// them, for example "10.20.0.0/16, fd00:1::/64". An address without a prefix length
+// is one host. An empty list gives no networks. The list keeps the first of two
+// equal networks. A prefix with bits set after its
 // length (for example 10.1.2.3/8) gives an error. An IPv4-mapped IPv6 prefix
 // (::ffff:a.b.c.d/n) with a length of 96 or more becomes the IPv4 prefix. A shorter
 // IPv4-mapped prefix has bits set after its length, thus it gives an error.
 func ParseNetworks(s string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
-	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' }) {
-		if !strings.Contains(f, "/") {
-			a, err := netip.ParseAddr(f)
-			if err != nil || a.Zone() != "" {
-				return nil, fmt.Errorf("%q is not a CIDR prefix or an address", f)
-			}
-			a = a.Unmap()
-			out = append(out, netip.PrefixFrom(a, a.BitLen()))
-			continue
-		}
-		p, err := netip.ParsePrefix(f)
+	seen := map[netip.Prefix]bool{}
+	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		p, err := parseNetwork(f)
 		if err != nil {
-			return nil, fmt.Errorf("%q is not a CIDR prefix or an address", f)
+			return nil, err
 		}
-		if p != p.Masked() {
-			return nil, fmt.Errorf("%q has bits set after the prefix length: use %s", f, p.Masked())
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
 		}
-		if p.Addr().Is4In6() { // The check above makes sure that the length is 96 or more.
-			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
-		}
-		out = append(out, p)
 	}
 	return out, nil
+}
+
+// parseNetwork reads one CIDR prefix or address of ParseNetworks.
+func parseNetwork(f string) (netip.Prefix, error) {
+	if !strings.Contains(f, "/") {
+		a, err := netip.ParseAddr(f)
+		if err != nil || a.Zone() != "" {
+			return netip.Prefix{}, fmt.Errorf("%q is not a CIDR prefix or an address", f)
+		}
+		a = a.Unmap()
+		return netip.PrefixFrom(a, a.BitLen()), nil
+	}
+	p, err := netip.ParsePrefix(f)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("%q is not a CIDR prefix or an address", f)
+	}
+	if p != p.Masked() {
+		return netip.Prefix{}, fmt.Errorf("%q has bits set after the prefix length: use %s", f, p.Masked())
+	}
+	if p.Addr().Is4In6() { // The check above makes sure that the length is 96 or more.
+		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+	}
+	return p, nil
 }
 
 // The limits of Warnings: a shorter IPv4 or IPv6 prefix is very wide.
@@ -109,8 +128,9 @@ var (
 )
 
 // Warnings returns a warning for each permitted network that is very wide (an IPv4
-// prefix shorter than /8 or an IPv6 prefix shorter than /16) or that contains
-// loopback addresses. The server writes them to the log at the start.
+// prefix shorter than /8 or an IPv6 prefix shorter than /16), that contains
+// loopback addresses, or that stays blocked. The server writes them to the log at
+// the start.
 func (p *Policy) Warnings() []string {
 	if p == nil {
 		return nil
@@ -123,50 +143,85 @@ func (p *Policy) Warnings() []string {
 		if n.Overlaps(loopback4) || n.Overlaps(loopback6) {
 			out = append(out, fmt.Sprintf("OATHID_OUTBOUND_ALLOWED_NETWORKS: %s contains a loopback address: tenant staff can make OathID call the services of its own host", n))
 		}
+		if p.staysBlocked(n) {
+			out = append(out, fmt.Sprintf("OATHID_OUTBOUND_ALLOWED_NETWORKS: %s stays blocked: the outbound rule always refuses these addresses", n))
+		}
 	}
 	return out
 }
 
-// metadataAddrs are the metadata and credential services of the clouds. They stay
-// blocked, also if a permitted network contains them. Sources: the documentation
-// of each cloud, and the cloud-init datasources of the clouds. A metadata service
-// on a public address that is not in this list cannot be blocked by this rule.
+// staysBlocked tells if the rule refuses each address of the permitted network n.
+// For one address, Blocked gives the result. For a network, the network must be in
+// a range that is always blocked.
+func (p *Policy) staysBlocked(n netip.Prefix) bool {
+	if n.IsSingleIP() {
+		return p.Blocked(n.Addr())
+	}
+	for _, b := range neverDestination {
+		if b.Bits() <= n.Bits() && b.Contains(n.Addr()) {
+			return true
+		}
+	}
+	return nat64Range.Bits() <= n.Bits() && nat64Range.Contains(n.Addr()) && !n.Overlaps(wellKnownNAT64)
+}
+
+// metadataAddrs are the metadata and credential services of the clouds outside the
+// link-local ranges. They stay blocked, also if a permitted network contains them.
+// Sources: the documentation of each cloud, and the cloud-init datasources of the
+// clouds. A metadata service on a public address that is not in this list cannot
+// be blocked by this rule.
+//
+// These metadata addresses are in a link-local range of neverDestination. Thus they
+// are not in the list:
+//   - 169.254.169.254: AWS EC2 IMDS, Google Cloud, Microsoft Azure IMDS, Oracle
+//     Cloud Infrastructure, OpenStack, DigitalOcean, IBM Cloud, Hetzner, Huawei
+//     Cloud, Akamai and others
+//   - 169.254.170.2: AWS ECS task metadata
+//   - 169.254.170.23: AWS EKS Pod Identity Agent
+//   - 169.254.0.23: Tencent Cloud
+//   - 169.254.42.42: Scaleway
+//   - fe80::a9fe:a9fe: Akamai and OpenStack over IPv6
 var metadataAddrs = []netip.Addr{
-	// AWS EC2 IMDS, Google Cloud (metadata.google.internal), Microsoft Azure IMDS,
-	// Oracle Cloud Infrastructure, OpenStack, DigitalOcean, IBM Cloud, Hetzner,
-	// Huawei Cloud, Akamai (Linode) and others.
-	netip.MustParseAddr("169.254.169.254"),
 	netip.MustParseAddr("fd00:ec2::254"),      // AWS EC2 IMDS over IPv6
-	netip.MustParseAddr("169.254.170.2"),      // AWS ECS task metadata and credentials
-	netip.MustParseAddr("169.254.170.23"),     // AWS EKS Pod Identity Agent
 	netip.MustParseAddr("fd00:ec2::23"),       // AWS EKS Pod Identity Agent over IPv6
 	netip.MustParseAddr("fd20:ce::254"),       // Google Cloud metadata server over IPv6
 	netip.MustParseAddr("168.63.129.16"),      // Microsoft Azure WireServer (platform configuration)
 	netip.MustParseAddr("100.100.100.200"),    // Alibaba Cloud ECS metadata
 	netip.MustParseAddr("192.0.0.192"),        // Oracle Cloud Classic metadata
 	netip.MustParseAddr("fd00:c1::a9fe:a9fe"), // Oracle Cloud Infrastructure IMDS over IPv6 (cloud-init)
-	netip.MustParseAddr("169.254.0.23"),       // Tencent Cloud metadata (metadata.tencentyun.com)
-	netip.MustParseAddr("169.254.42.42"),      // Scaleway instance metadata
 	netip.MustParseAddr("fd00:42::42"),        // Scaleway instance metadata over IPv6
 	netip.MustParseAddr("fd00:a9fe:a9fe::1"),  // Akamai (Linode) metadata service over IPv6
-	netip.MustParseAddr("fe80::a9fe:a9fe"),    // Akamai and OpenStack metadata over IPv6 link-local
 }
 
-// neverDestination are the link-local ranges and the "this network" range. An
-// address of these ranges is never the address of a destination that a tenant
-// configures. A connection to 0.0.0.0 goes to the host itself. The rule blocks
-// these ranges, also if a permitted network contains them.
+// neverDestination are ranges that are never the address of a destination that a
+// tenant configures. The rule blocks them, also if a permitted network contains
+// them.
 var neverDestination = []netip.Prefix{
-	netip.MustParsePrefix("169.254.0.0/16"),
-	netip.MustParsePrefix("fe80::/10"),
-	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("0.0.0.0/8"),             // "This network" (RFC 791): 0.0.0.0 is the host itself
+	netip.MustParsePrefix("169.254.0.0/16"),        // IPv4 link-local
+	netip.MustParsePrefix("fe80::/10"),             // IPv6 link-local
+	netip.PrefixFrom(netip.IPv6Unspecified(), 128), // IPv6 unspecified (::): the host itself
 }
+
+// nat64Range is 64:ff9b::/32. The rule examines the IPv4 address in the well-known
+// NAT64 prefix 64:ff9b::/96 (RFC 6052). The rest of the range is always blocked,
+// with the local-use NAT64 prefix 64:ff9b:1::/48 (RFC 8215). In the rest of the
+// range, the rule cannot know the position of the IPv4 address.
+var (
+	nat64Range     = netip.MustParsePrefix("64:ff9b::/32")
+	wellKnownNAT64 = netip.MustParsePrefix("64:ff9b::/96")
+)
 
 // special are the ranges of the IANA special-purpose address registries (IPv4 and
-// IPv6) that are not globally reachable. The rule also blocks the loopback,
-// private, link-local, multicast and unspecified addresses of package netip.
+// IPv6) that are not globally reachable. The rule also blocks the loopback, private
+// and multicast addresses of package netip. These ranges are not in the list,
+// because a different check blocks them:
+//   - neverDestination: 0.0.0.0/8 and the link-local ranges
+//   - nat64Range: the local-use NAT64 prefix 64:ff9b:1::/48 (RFC 8215)
+//   - The IPv6 ranges outside 2000::/3, for example 100::/64 (discard only, RFC
+//     6666), 5f00::/16 (SRv6 SIDs, RFC 9602), fec0::/10 (site-local, RFC 3879),
+//     fc00::/7 (unique local) and ff00::/8 (multicast)
 var special = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),       // "This network" (RFC 791)
 	netip.MustParsePrefix("100.64.0.0/10"),   // Shared address space of carrier-grade NAT (RFC 6598)
 	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments (RFC 6890)
 	netip.MustParsePrefix("192.0.2.0/24"),    // Documentation, TEST-NET-1 (RFC 5737)
@@ -175,15 +230,11 @@ var special = []netip.Prefix{
 	netip.MustParsePrefix("198.51.100.0/24"), // Documentation, TEST-NET-2 (RFC 5737)
 	netip.MustParsePrefix("203.0.113.0/24"),  // Documentation, TEST-NET-3 (RFC 5737)
 	netip.MustParsePrefix("240.0.0.0/4"),     // Reserved, and the limited broadcast address
-	netip.MustParsePrefix("64:ff9b:1::/48"),  // Local-use NAT64 (RFC 8215)
-	netip.MustParsePrefix("100::/64"),        // Discard only (RFC 6666)
 	netip.MustParsePrefix("2001::/32"),       // Teredo (RFC 4380)
 	netip.MustParsePrefix("2001:2::/48"),     // Benchmark tests (RFC 5180)
 	netip.MustParsePrefix("2001:10::/28"),    // ORCHID, deprecated (RFC 4843)
 	netip.MustParsePrefix("2001:db8::/32"),   // Documentation (RFC 3849)
 	netip.MustParsePrefix("3fff::/20"),       // Documentation (RFC 9637)
-	netip.MustParsePrefix("5f00::/16"),       // Segment routing (SRv6) SIDs (RFC 9602)
-	netip.MustParsePrefix("fec0::/10"),       // Site-local unicast, deprecated (RFC 3879)
 }
 
 // globalUnicast is the IPv6 global unicast range (RFC 4291). By default, the rule
@@ -196,26 +247,11 @@ var embedding = []struct {
 	p   netip.Prefix
 	off int
 }{
-	{netip.MustParsePrefix("64:ff9b::/96"), 12},    // NAT64 (RFC 6052)
+	{wellKnownNAT64, 12},                           // NAT64 (RFC 6052)
 	{netip.MustParsePrefix("::ffff:0:0:0/96"), 12}, // IPv4-translated, SIIT (RFC 2765)
 	{netip.MustParsePrefix("::/96"), 12},           // IPv4-compatible, deprecated
 	{netip.MustParsePrefix("2002::/16"), 2},        // 6to4 (RFC 3056)
 }
-
-// localNAT64 is the local-use NAT64 prefix (RFC 8215). The network can use a longer
-// prefix in it. Thus the rule examines the IPv4 address of each layout of RFC 6052,
-// section 2.2, for the prefix lengths 48, 56, 64 and 96. A prefix in this /48 has
-// 48 bits or more, thus the layouts of /32 and /40 do not apply. The byte 8 (bits
-// 64 to 71) is never part of the IPv4 address.
-var (
-	localNAT64        = netip.MustParsePrefix("64:ff9b:1::/48")
-	localNAT64Layouts = [][4]int{
-		{6, 7, 9, 10},    // /48
-		{7, 9, 10, 11},   // /56
-		{9, 10, 11, 12},  // /64
-		{12, 13, 14, 15}, // /96
-	}
-)
 
 // teredo is the Teredo prefix (RFC 4380). A Teredo address contains the IPv4 address
 // of the Teredo server (bytes 4 to 7) and the IPv4 address of the client. The client
@@ -223,12 +259,11 @@ var (
 var teredo = netip.MustParsePrefix("2001::/32")
 
 // embedded returns the IPv4 addresses in an IPv6 address of a range of embedding.
-// For the local-use NAT64 prefix, it returns one candidate for each layout. For a
-// Teredo address, it returns the server and the client.
+// For a Teredo address, it returns the server and the client.
 func embedded(a netip.Addr) []netip.Addr {
-	// ::1 is in ::/96, but it is the IPv6 loopback address, not an IPv4-compatible
-	// address. The loopback rule applies to it.
-	if !a.Is6() || a == netip.IPv6Loopback() {
+	// :: and ::1 are in ::/96, but they are not IPv4-compatible addresses (RFC 4291,
+	// section 2.5.5.1). neverDestination blocks ::. The loopback rule applies to ::1.
+	if !a.Is6() || a == netip.IPv6Loopback() || a == netip.IPv6Unspecified() {
 		return nil
 	}
 	b := a.As16()
@@ -237,13 +272,6 @@ func embedded(a netip.Addr) []netip.Addr {
 			netip.AddrFrom4([4]byte(b[4:8])),
 			netip.AddrFrom4([4]byte{b[12] ^ 0xff, b[13] ^ 0xff, b[14] ^ 0xff, b[15] ^ 0xff}),
 		}
-	}
-	if localNAT64.Contains(a) {
-		out := make([]netip.Addr, 0, len(localNAT64Layouts))
-		for _, l := range localNAT64Layouts {
-			out = append(out, netip.AddrFrom4([4]byte{b[l[0]], b[l[1]], b[l[2]], b[l[3]]}))
-		}
-		return out
 	}
 	for _, e := range embedding {
 		if e.p.Contains(a) {
@@ -263,8 +291,9 @@ func inEmbedding(a netip.Addr) bool {
 	return false
 }
 
-// alwaysBlocked tells if the address is a metadata address of a cloud or an address
-// of neverDestination. No permitted network changes this.
+// alwaysBlocked tells if the rule always refuses the address. These addresses are
+// the metadata addresses, the ranges of neverDestination, and nat64Range outside
+// the well-known NAT64 prefix. No permitted network changes this.
 func alwaysBlocked(a netip.Addr) bool {
 	for _, m := range metadataAddrs {
 		if a == m {
@@ -276,16 +305,15 @@ func alwaysBlocked(a netip.Addr) bool {
 			return true
 		}
 	}
-	return false
+	return nat64Range.Contains(a) && !wellKnownNAT64.Contains(a)
 }
 
 // Blocked tells if the rule refuses the address. The checks, in this sequence:
-//  1. A metadata address of a cloud, a link-local address or an address of
-//     0.0.0.0/8 is always blocked.
-//  2. An IPv6 address that contains a blocked IPv4 address is blocked. Each
-//     candidate of the IPv4 address must be permitted.
+//  1. An address of alwaysBlocked is always blocked.
+//  2. An IPv6 address that contains a blocked IPv4 address is blocked. For a
+//     Teredo address, the server and the client must be permitted.
 //  3. An address of a permitted network is not blocked.
-//  4. A loopback, private, multicast, unspecified or special address is blocked.
+//  4. A loopback, private, multicast or special address is blocked.
 //  5. An IPv6 address outside the global unicast range (2000::/3) is blocked,
 //     except in a range of embedding.
 func (p *Policy) Blocked(a netip.Addr) bool {
@@ -308,8 +336,9 @@ func (p *Policy) Blocked(a netip.Addr) bool {
 			}
 		}
 	}
-	if a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||
-		a.IsInterfaceLocalMulticast() || a.IsMulticast() || a.IsUnspecified() {
+	// The link-local and unspecified addresses are in neverDestination. IsMulticast
+	// contains the link-local and interface-local multicast addresses.
+	if a.IsLoopback() || a.IsPrivate() || a.IsMulticast() {
 		return true
 	}
 	for _, s := range special {

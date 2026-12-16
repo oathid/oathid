@@ -13,10 +13,12 @@
   local, link-local, multicast and other special addresses. The variable
   `OATHID_OUTBOUND_ALLOWED_NETWORKS` permits networks. A self-hosted install with
   hooks or webhooks on its private network must set this variable.
-- The metadata addresses of the clouds, for example `169.254.169.254`,
-  `fd00:ec2::254` and `100.100.100.200`, the link-local ranges and `0.0.0.0/8` stay
-  blocked, also in a permitted network. By default, the rule also refuses an IPv6
-  address outside `2000::/3`. An IPv6 address that contains an IPv4 address (NAT64,
-  local-use NAT64, 6to4, Teredo) must contain a permitted IPv4 address.
+- These addresses stay blocked, also in a permitted network: the metadata
+  addresses of the clouds (for example `169.254.169.254`, `fd00:ec2::254` and
+  `100.100.100.200`), the link-local ranges, `0.0.0.0/8`, `::`, and `64:ff9b::/32`
+  except `64:ff9b::/96`. OathID does not support local-use NAT64.
+- By default, the rule also refuses an IPv6 address outside `2000::/3`. An IPv6
+  address that contains an IPv4 address (NAT64, 6to4, Teredo) must contain a
+  permitted IPv4 address.
 - `sms.smpp`: the rule for a connection without TLS does not include a link-local
   SMSC. The outbound rule always refuses a link-local address.
