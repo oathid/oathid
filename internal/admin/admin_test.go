@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,13 @@ func newHarness(t *testing.T) *harness {
 // newHarnessWith makes a harness. edit changes the dependencies of the Admin API.
 func newHarnessWith(t *testing.T, edit func(*admin.Deps)) *harness {
 	t.Helper()
-	s := storetest.New(t)
+	return newHarnessOn(t, storetest.New(t), edit)
+}
+
+// newHarnessOn makes a harness on the store s, which must have all migrations. edit
+// changes the dependencies of the Admin API.
+func newHarnessOn(t *testing.T, s *store.Store, edit func(*admin.Deps)) *harness {
+	t.Helper()
 	km := keys.NewManager(s, storetest.MasterKey(t))
 	d := admin.Deps{
 		Store: s, Keys: km, Tenants: tenant.NewResolver(s, ""), Sessions: session.New(s), Risk: risk.New(s),
@@ -57,11 +64,20 @@ func newHarnessWith(t *testing.T, edit func(*admin.Deps)) *harness {
 	return h
 }
 
-// key makes an API key in the store and returns the key and its ID.
+// allTenants is the list of tenants of a key with access to all tenants.
+var allTenants = []string{"*"}
+
+// key makes an API key in the store and returns the key and its ID. The tenants
+// allTenants give the key access to all tenants, as the value ["*"] of the Admin
+// API does. A key of a role other than owner must have tenants: the constraint
+// api_keys_tenant_scope refuses an empty list.
 func (h *harness) key(role string, tenants []string) (string, string) {
 	h.t.Helper()
 	raw := "oak_" + id.Secret(32)
 	k := &store.APIKey{ID: id.New(id.APIKey), Name: role, Role: role, TenantIDs: tenants, KeyHash: id.Hash(raw)}
+	if slices.Equal(tenants, allTenants) {
+		k.TenantIDs, k.AllTenants = nil, true
+	}
 	if err := h.s.Q().CreateAPIKey(context.Background(), k); err != nil {
 		h.t.Fatal(err)
 	}
@@ -149,7 +165,7 @@ func TestUnauthenticated(t *testing.T) {
 		}
 	}
 	// A revoked key stops.
-	raw, kid := h.key(admin.RoleAuditor, nil)
+	raw, kid := h.key(admin.RoleAuditor, allTenants)
 	h.expect(h.do("GET", "/tenants", raw, nil), 200, "")
 	h.expect(h.do("DELETE", "/api-keys/"+kid, h.owner, nil), 204, "")
 	h.expect(h.do("GET", "/tenants", raw, nil), 401, "unauthenticated")
@@ -230,14 +246,14 @@ func TestTenantsAndRoles(t *testing.T) {
 	}
 
 	// An auditor cannot write.
-	au, _ := h.key(admin.RoleAuditor, nil)
+	au, _ := h.key(admin.RoleAuditor, allTenants)
 	h.expect(h.do("GET", "/tenants/"+t1+"/clients", au, nil), 200, "")
 	h.expect(h.do("POST", "/tenants/"+t1+"/clients", au, map[string]any{"name": "x", "token_endpoint_auth_method": "none"}), 403, "forbidden")
 	h.expect(h.do("PATCH", "/tenants/"+t1, au, map[string]any{"name": "x"}, "If-Match", `"v2"`), 403, "forbidden")
 	h.expect(h.do("GET", "/api-keys", au, nil), 403, "forbidden")
 
 	// A support agent reads identities, not clients.
-	sa, _ := h.key(admin.RoleSupportAgent, nil)
+	sa, _ := h.key(admin.RoleSupportAgent, allTenants)
 	h.expect(h.do("GET", "/tenants/"+t1+"/identities", sa, nil), 200, "")
 	h.expect(h.do("GET", "/tenants/"+t1+"/audit-events", sa, nil), 200, "")
 	h.expect(h.do("GET", "/tenants/"+t1+"/clients", sa, nil), 403, "forbidden")

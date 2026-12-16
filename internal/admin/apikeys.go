@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -129,8 +130,22 @@ type apiKeyOut struct {
 	Key        string     `json:"key,omitempty"`
 }
 
+// allTenants is the value of tenant_ids that gives an API key access to all
+// tenants: ["*"] (issue #237). The store keeps it as APIKey.AllTenants, never as a
+// tenant ID.
+const allTenants = "*"
+
+// tenantIDsView gives the tenant_ids of an API key: ["*"] for a key with access to
+// all tenants, else the list of the key. The list of an owner key is empty.
+func tenantIDsView(k *store.APIKey) []string {
+	if k.AllTenants {
+		return []string{allTenants}
+	}
+	return nz(k.TenantIDs)
+}
+
 func apiKeyView(k *store.APIKey) apiKeyOut {
-	return apiKeyOut{ID: k.ID, Name: k.Name, Role: k.Role, TenantIDs: nz(k.TenantIDs), CreatedAt: utc(k.CreatedAt),
+	return apiKeyOut{ID: k.ID, Name: k.Name, Role: k.Role, TenantIDs: tenantIDsView(k), CreatedAt: utc(k.CreatedAt),
 		LastUsedAt: utcPtr(k.LastUsedAt), RevokedAt: utcPtr(k.RevokedAt)}
 }
 
@@ -152,7 +167,7 @@ type principalOut struct {
 func (a *API) getPrincipal(w http.ResponseWriter, r *http.Request) {
 	k := apiKeyFrom(r.Context())
 	httpx.WriteJSON(w, http.StatusOK, principalOut{Type: principalAPIKey, ID: k.ID, Name: k.Name, Role: k.Role,
-		TenantIDs: nz(k.TenantIDs)})
+		TenantIDs: tenantIDsView(k)})
 }
 
 func (a *API) listAPIKeys(w http.ResponseWriter, r *http.Request) {
@@ -202,6 +217,14 @@ func (a *API) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		e.add("/role", "invalid_enum", "the value must be owner, tenant_admin, support_agent or auditor")
 	case body.Role == RoleOwner && len(body.TenantIDs) > 0:
 		e.add("/tenant_ids", "not_permitted", "an owner key has access to all tenants: the list must be empty")
+	case body.Role != RoleOwner && len(body.TenantIDs) == 0:
+		// A key without tenants can do nothing (issue #237).
+		e.add("/tenant_ids", "required", `give at least one tenant, or ["*"] for all tenants`)
+	}
+	// This check does not need a valid role. The check of an owner key above
+	// refuses each list.
+	if body.Role != RoleOwner && len(body.TenantIDs) > 1 && slices.Contains(body.TenantIDs, allTenants) {
+		e.add("/tenant_ids", "not_permitted", `"*" gives all tenants: it must be the only item`)
 	}
 	if len(body.TenantIDs) > 1000 {
 		e.add("/tenant_ids", "too_long", "")
@@ -213,6 +236,9 @@ func (a *API) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	key := "oak_" + id.Secret(32)
 	k := &store.APIKey{ID: id.New(id.APIKey), Name: body.Name, Role: body.Role, KeyHash: id.Hash(key)}
+	if slices.Equal(body.TenantIDs, []string{allTenants}) {
+		k.AllTenants, body.TenantIDs = true, nil
+	}
 	err = a.d.Store.Tx(ctx, func(q *store.Q) error {
 		var e fieldErrs
 		seen := map[string]bool{}
@@ -290,7 +316,7 @@ func (a *API) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
 // not show the other tenants of the key.
 func writeKeyEvent(ctx context.Context, q *store.Q, k *store.APIKey, action string, tenants []string) error {
 	e := audit.Entry{Action: action, TargetType: "api_key", TargetID: k.ID,
-		Details: map[string]any{"role": k.Role, "tenant_ids": nz(k.TenantIDs)}}
+		Details: map[string]any{"role": k.Role, "tenant_ids": tenantIDsView(k)}}
 	if err := audit.Write(ctx, q, installTenant, e); err != nil {
 		return err
 	}

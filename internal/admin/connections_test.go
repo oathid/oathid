@@ -121,9 +121,9 @@ func TestConnectionReadHasNoSecret(t *testing.T) {
 	}
 
 	// The auditor reads connections. The support agent does not.
-	auditor, _ := h.key("auditor", nil)
+	auditor, _ := h.key("auditor", allTenants)
 	h.expect(h.do("GET", base+"/"+cid, auditor, nil), 200, "")
-	support, _ := h.key("support_agent", nil)
+	support, _ := h.key("support_agent", allTenants)
 	h.expect(h.do("GET", base+"/"+cid, support, nil), 403, "forbidden")
 }
 

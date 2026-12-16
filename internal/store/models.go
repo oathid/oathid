@@ -725,10 +725,14 @@ type AuditEvent struct {
 
 // APIKey is an admin API key. The store keeps only its hash.
 type APIKey struct {
-	ID         string
-	Name       string
-	Role       string
-	TenantIDs  []string
+	ID        string
+	Name      string
+	Role      string
+	TenantIDs []string
+	// AllTenants gives the key access to all tenants (the value ["*"] of the Admin
+	// API). Then TenantIDs is empty. An owner key has all tenants because of its
+	// role, and AllTenants stays false.
+	AllTenants bool
 	KeyHash    []byte
 	CreatedAt  time.Time
 	LastUsedAt *time.Time

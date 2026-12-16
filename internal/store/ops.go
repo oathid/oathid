@@ -234,20 +234,23 @@ func nonNil(v []string) []string {
 
 // ---- API keys
 
-const apiKeyCols = `id, name, role, tenant_ids, key_hash, created_at, last_used_at, revoked_at`
+const apiKeyCols = `id, name, role, tenant_ids, all_tenants, key_hash, created_at, last_used_at, revoked_at`
 
 func scanAPIKey(row pgx.Row) (*APIKey, error) {
 	var k APIKey
-	if err := row.Scan(&k.ID, &k.Name, &k.Role, &k.TenantIDs, &k.KeyHash, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt); err != nil {
+	if err := row.Scan(&k.ID, &k.Name, &k.Role, &k.TenantIDs, &k.AllTenants, &k.KeyHash, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt); err != nil {
 		return nil, mapErr(err)
 	}
 	return &k, nil
 }
 
-// CreateAPIKey inserts an API key.
+// CreateAPIKey adds an API key. A key with AllTenants must have no TenantIDs.
 func (q *Q) CreateAPIKey(ctx context.Context, k *APIKey) error {
-	got, err := scanAPIKey(q.db.QueryRow(ctx, `INSERT INTO api_keys (id, name, role, tenant_ids, key_hash) VALUES ($1,$2,$3,$4,$5)
-		RETURNING `+apiKeyCols, k.ID, k.Name, k.Role, nz(k.TenantIDs), k.KeyHash))
+	if k.AllTenants && len(k.TenantIDs) > 0 {
+		return errors.New("store: an API key with access to all tenants has no list of tenants")
+	}
+	got, err := scanAPIKey(q.db.QueryRow(ctx, `INSERT INTO api_keys (id, name, role, tenant_ids, all_tenants, key_hash)
+		VALUES ($1,$2,$3,$4,$5,$6) RETURNING `+apiKeyCols, k.ID, k.Name, k.Role, nz(k.TenantIDs), k.AllTenants, k.KeyHash))
 	if err != nil {
 		return err
 	}
