@@ -6,6 +6,9 @@
   token: OathID revokes the session and records the cause code
   `refresh_token_reuse`. The status is `200`, as before. A used refresh token of a
   revoked session, for example after a sign-out, records nothing.
+- A used code of a revoked session records no risk decision, for each cause of the
+  revocation. This is the rule of a used refresh token. Before this change, a used
+  code after a sign-out recorded the cause code `authorization_code_reuse`.
 - An issue of a refresh token and a revocation of refresh tokens occur one after the
   other. Thus a revocation also revokes a refresh token that a refresh or an exchange
   of an authorization code issues at the same time. This applies to these

@@ -151,8 +151,11 @@ func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = p.d.Store.Tx(ctx, func(q *store.Q) error {
-		// The lock order of lockGrant: the session row before the refresh token row.
-		// A revocation issues no token, thus it does not lock the client row.
+		// The lock order of lockGrant: the session row, the shared lock of the client
+		// and then the refresh token rows. A change of the client (the exclusive lock)
+		// changes the refresh tokens of the client in the order of their rows. Without
+		// the client lock, the change can wait for a token row of this revocation. At
+		// the same time, this revocation can wait for an older token row of the change.
 		rt, err := q.GetRefreshTokenByHashNoLock(ctx, t.ID, id.Hash(token))
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
@@ -172,6 +175,9 @@ func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
+		if err := q.LockClientTokensShared(ctx, t.ID, c.ID); err != nil {
+			return err
+		}
 		rt, err = q.GetRefreshTokenByHash(ctx, t.ID, id.Hash(token))
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
@@ -179,6 +185,7 @@ func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		runTestHook("revoke.locked")
 		now := p.now().UTC()
 		if reusedRefreshToken(rt, sess) {
 			return p.refreshReuse(ctx, q, t, rt, sess, httpx.ClientIP(r), now)

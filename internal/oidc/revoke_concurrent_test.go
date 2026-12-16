@@ -1332,3 +1332,186 @@ func TestCodeExchangeScopeRemovalAndReturn(t *testing.T) {
 		t.Fatalf("the refresh token keeps the removed scope: %v", got)
 	}
 }
+
+// stages holds token requests at some stages. Each stage stops its first request
+// until its release channel is closed.
+type stages struct {
+	mu      sync.Mutex
+	stopped map[string]chan struct{}
+	release map[string]chan struct{}
+	done    map[string]bool
+	restore func()
+}
+
+func holdStages(names ...string) *stages {
+	st := &stages{stopped: map[string]chan struct{}{}, release: map[string]chan struct{}{}, done: map[string]bool{}}
+	for _, n := range names {
+		st.stopped[n], st.release[n] = make(chan struct{}), make(chan struct{})
+	}
+	st.restore = oidc.SetTestHook(func(s string) {
+		st.mu.Lock()
+		stop, ok := st.stopped[s]
+		first := ok && !st.done[s]
+		if first {
+			st.done[s] = true
+		}
+		st.mu.Unlock()
+		if first {
+			close(stop)
+			<-st.release[s]
+		}
+	})
+	return st
+}
+
+// waitLocks waits until n connections wait for a lock.
+func waitLocks(t *testing.T, e *env, n int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(e.ctx, 30*time.Second)
+	defer cancel()
+	for {
+		var waiting int
+		if err := e.s.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatalf("%d connections do not wait for a lock: %v", n, err)
+		}
+		if waiting >= n {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("%d connections do not wait for a lock", n)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+// rotated gives a refresh token of the SPA client after one rotation. The first
+// token of the chain is used and not revoked: it is an older row of the grant.
+func (e *env) rotated(t *testing.T, email string) (string, *store.Session) {
+	t.Helper()
+	_, sess, cookie := e.signIn(email, "Conc")
+	rt1 := e.codeTokens(cookie, "openid offline_access")["refresh_token"].(string)
+	r := e.spaRefresh(rt1)
+	mustOK(t, "rotation", r)
+	return r.body["refresh_token"].(string), sess
+}
+
+// TestRevokeEndpointAndClientDeletion: an administrator deletes the client while the
+// revocation endpoint revokes a grant. The deletion revokes the refresh tokens of the
+// client in the order of their rows. The revocation takes the client lock before its
+// token rows, thus the two do not wait for each other.
+func TestRevokeEndpointAndClientDeletion(t *testing.T) {
+	e := newEnv(t)
+	rt, _ := e.rotated(t, "conc30@example.com")
+	ri, rr := concurrent(t, e, "revoke.locked", func() result { return e.spaRevoke(rt) }, func() result {
+		return e.tx(func(q *store.Q) error {
+			if err := q.LockClientTokens(e.ctx, e.ten.ID, spaClient); err != nil {
+				return err
+			}
+			_, err := q.RevokeClientTokens(e.ctx, e.ten.ID, spaClient, time.Now().UTC())
+			return err
+		})
+	})
+	mustOK(t, "revoke endpoint", ri)
+	mustOK(t, "revocation of the tokens of the client", rr)
+}
+
+// TestRevokeEndpointAndConsentRevocation: the person revokes the consent while the
+// revocation endpoint revokes a grant of the same client.
+func TestRevokeEndpointAndConsentRevocation(t *testing.T) {
+	e := newEnv(t)
+	e.addThirdParty()
+	ident, _, cookie := e.signIn("conc31@example.com", "Conc")
+	e.grantConsent(ident.ID, store.DefaultConsentPolicyVersion, "openid", "offline_access")
+	rt1 := e.thirdTokens(t, cookie)["refresh_token"].(string)
+	r := e.send("/oauth2/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt1}, "client_id": {thirdClient}}, "", "")
+	mustOK(t, "rotation", r)
+	rt2 := r.body["refresh_token"].(string)
+	ri, rr := concurrent(t, e, "revoke.locked", func() result {
+		return e.send("/oauth2/revoke", url.Values{"token": {rt2}, "client_id": {thirdClient}}, "", "")
+	}, func() result { return e.revokeThirdConsent(ident.ID) })
+	mustOK(t, "revoke endpoint", ri)
+	mustOK(t, "consent revocation", rr)
+}
+
+// TestCodeReplayAndClientDeletion: a used code comes back while an administrator
+// deletes the client. The deletion locks the refresh tokens and then removes the
+// codes of the client. The response to the used code locks the session and the
+// refresh tokens after the transaction of the code. Thus the two do not wait for
+// each other.
+func TestCodeReplayAndClientDeletion(t *testing.T) {
+	e := newEnv(t)
+	_, sess, cookie := e.signIn("conc32@example.com", "Conc")
+	verifier, challenge := pkce()
+	code := e.authorize(cookie, "openid offline_access", challenge)
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {spaRedirect},
+		"client_id": {spaClient}, "code_verifier": {verifier}}
+	mustOK(t, "exchange", e.send("/oauth2/token", form, "", ""))
+	ri, rr := concurrent(t, e, "code.replay_locked", func() result { return e.send("/oauth2/token", form, "", "") }, func() result {
+		return e.tx(func(q *store.Q) error {
+			if err := q.LockClientTokens(e.ctx, e.ten.ID, spaClient); err != nil {
+				return err
+			}
+			_, err := q.RevokeClientTokens(e.ctx, e.ten.ID, spaClient, time.Now().UTC())
+			return err
+		})
+	})
+	if ri.err != nil || ri.status != http.StatusBadRequest || ri.body["error"] != "invalid_grant" {
+		t.Fatalf("used code: %d %v %v", ri.status, ri.body, ri.err)
+	}
+	mustOK(t, "deletion of the codes and tokens of the client", rr)
+	got, err := e.s.Q().GetSession(e.ctx, e.ten.ID, sess.ID)
+	if err != nil || got.RevokeCause == nil || *got.RevokeCause != session.CauseCodeReuse {
+		t.Fatalf("the session is not revoked for the reuse: %+v %v", got, err)
+	}
+}
+
+// TestCodeReplayClientChangeAndRefresh: three requests run at the same time. A used
+// code comes back, a refresh of the same session runs, and an administrator changes
+// the scopes of the client:
+//   - The response to the used code holds the code row.
+//   - The refresh holds the session row.
+//   - The change holds the client lock and waits for the code row.
+//
+// The response to the used code locks the session after the transaction of the code.
+// Thus the three do not wait for each other.
+func TestCodeReplayClientChangeAndRefresh(t *testing.T) {
+	e := newEnv(t)
+	_, sess, cookie := e.signIn("conc33@example.com", "Conc")
+	verifier, challenge := pkce()
+	code := e.authorize(cookie, "openid email offline_access", challenge)
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {spaRedirect},
+		"client_id": {spaClient}, "code_verifier": {verifier}}
+	first := e.send("/oauth2/token", form, "", "")
+	mustOK(t, "exchange", first)
+	rt1 := first.body["refresh_token"].(string)
+
+	st := holdStages("code.replay_locked", "grant.session_locked")
+	defer st.restore()
+	replay, refresh, change := make(chan result, 1), make(chan result, 1), make(chan result, 1)
+	go func() { replay <- e.send("/oauth2/token", form, "", "") }()
+	<-st.stopped["code.replay_locked"]
+	go func() { refresh <- e.spaRefresh(rt1) }()
+	<-st.stopped["grant.session_locked"]
+	go func() { change <- e.changeScopes(withoutEmail...) }()
+	waitLocks(t, e, 1) // The change waits for the code row.
+	close(st.release["grant.session_locked"])
+	waitLocks(t, e, 2) // The refresh waits for the client lock.
+	close(st.release["code.replay_locked"])
+	rp, rc, rf := <-replay, <-change, <-refresh
+	if rp.err != nil || rp.status != http.StatusBadRequest || rp.body["error"] != "invalid_grant" {
+		t.Fatalf("used code: %d %v %v", rp.status, rp.body, rp.err)
+	}
+	mustOK(t, "change of the scopes", rc)
+	if rf.err != nil || (rf.status != http.StatusOK && rf.body["error"] != "invalid_grant") {
+		t.Fatalf("refresh: %d %v %v", rf.status, rf.body, rf.err)
+	}
+	got, err := e.s.Q().GetSession(e.ctx, e.ten.ID, sess.ID)
+	if err != nil || got.RevokeCause == nil || *got.RevokeCause != session.CauseCodeReuse {
+		t.Fatalf("the session is not revoked for the reuse: %+v %v", got, err)
+	}
+	if rf.status == http.StatusOK {
+		e.revokedToken(t, "refresh token of the refresh", rf.body["refresh_token"].(string), e.spaRefresh)
+	}
+}

@@ -349,8 +349,48 @@ func TestConsentEndToEnd(t *testing.T) {
 	if b := ns["revoke_consent="+partnerClient]; b == nil || b["group"] != "consent" {
 		t.Fatalf("revoke button: %v", ns)
 	}
-	if st, _ := settings.submit("settings", map[string]any{"revoke_consent": "cli_unknown"}); st != http.StatusBadRequest {
-		t.Fatalf("revoke an unknown consent: %d", st)
+	// A client without a consent: the request gets 400 and does not take the
+	// exclusive lock of the client. Thus it does not wait for a token issue that
+	// holds the shared lock.
+	unknownLocked, unknownRelease, unknownHeld := make(chan error, 1), make(chan struct{}), make(chan error, 1)
+	go func() {
+		unknownHeld <- e.s.Tx(t.Context(), func(q *store.Q) error {
+			err := q.LockClientTokensShared(t.Context(), e.tn.ID, "cli_unknown")
+			unknownLocked <- err
+			<-unknownRelease
+			return err
+		})
+	}()
+	if err := <-unknownLocked; err != nil {
+		t.Fatal(err)
+	}
+	unknownDone := make(chan int, 1)
+	go func() {
+		st, _ := settings.submit("settings", map[string]any{"revoke_consent": "cli_unknown"})
+		unknownDone <- st
+	}()
+	for st := -1; st == -1; {
+		select {
+		case st = <-unknownDone:
+			if st != http.StatusBadRequest {
+				t.Fatalf("revoke an unknown consent: %d", st)
+			}
+		case <-time.After(5 * time.Millisecond):
+			var waiting int
+			if err := e.s.Pool().QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if waiting > 0 {
+				close(unknownRelease)
+				<-unknownDone
+				t.Fatal("the revocation of an unknown consent waits for the lock of the client")
+			}
+		}
+	}
+	close(unknownRelease)
+	if err := <-unknownHeld; err != nil {
+		t.Fatal(err)
 	}
 	// The revocation takes the exclusive lock of the tokens of the client. Thus it
 	// waits for a token issue of the client that holds the shared lock, and it

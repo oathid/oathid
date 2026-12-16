@@ -118,7 +118,7 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 	if req.CodeVerifier == "" {
 		return nil, oidc.ErrInvalidRequest().WithDescription("code_verifier is missing")
 	}
-	var ar *store.AuthRequest
+	var ar, replayed *store.AuthRequest
 	var refusal error
 	now := p.now()
 	err = p.d.Store.Tx(ctx, func(q *store.Q) error {
@@ -132,10 +132,16 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 		}
 		if !a.Done {
 			// A used code. Only the client of the code with its verifier can make
-			// the revocation, and only in the time of the used code.
+			// the revocation, and only in the time of the used code. This
+			// transaction holds the row of the code and only records that the code
+			// came back. The revocation locks the session row and the refresh token
+			// rows, thus it runs after this transaction (codeReuse). The cause:
+			//   - A change of the client locks the rows of its codes after its client lock.
+			//   - A refresh locks the session row before the client lock.
+			runTestHook("code.replay_locked")
 			refusal = invalidGrant("the code is not valid")
 			if now.Before(a.ExpiresAt) && codeCheck(a, c, req) == nil {
-				return p.codeReuse(ctx, q, t, a, httpx.ClientIP(r))
+				replayed = a
 			}
 			return nil
 		}
@@ -169,6 +175,13 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 	})
 	if err != nil {
 		return nil, err
+	}
+	if replayed != nil {
+		if err := p.d.Store.Tx(ctx, func(q *store.Q) error {
+			return p.codeReuse(ctx, q, t, replayed, httpx.ClientIP(r))
+		}); err != nil {
+			return nil, err
+		}
 	}
 	if refusal != nil {
 		return nil, refusal
@@ -300,8 +313,8 @@ func codeCheck(a *store.AuthRequest, c *store.Client, req oidc.AccessTokenReques
 
 // codeReuse handles a used code that came back. It revokes the session of the
 // code with its refresh tokens: the refresh tokens of the code and their
-// rotations are in that session. It records the risk decision. Call it in a
-// transaction.
+// rotations are in that session. It records the risk decision. Call it in its own
+// transaction, after the transaction that holds the row of the code.
 func (p *Provider) codeReuse(ctx context.Context, q *store.Q, t *store.Tenant, a *store.AuthRequest, ip string) error {
 	in := risk.Input{IP: ip}
 	if a.Subject != nil {
@@ -318,17 +331,14 @@ func (p *Provider) codeReuse(ctx context.Context, q *store.Q, t *store.Tenant, a
 		return err
 	}
 	in.SessionID = sess.ID
-	switch {
-	case sess.RevokedAt == nil:
-		if err := p.d.Sessions.Revoke(ctx, q, t.ID, sess, session.CauseCodeReuse, []string{risk.CauseCodeReuse}); err != nil {
-			return err
-		}
-	case sess.RevokeCause != nil && *sess.RevokeCause == session.CauseCodeReuse:
-		// One decision for each reuse incident.
+	if sess.RevokedAt != nil {
+		// A session that is revoked, for each cause, gets no revocation and no
+		// decision, as in refreshReuse. One reuse incident gives one decision.
 		return nil
 	}
-	// A session that a sign-out or an administrator revoked gets no revocation,
-	// but the decision records the reuse.
+	if err := p.d.Sessions.Revoke(ctx, q, t.ID, sess, session.CauseCodeReuse, []string{risk.CauseCodeReuse}); err != nil {
+		return err
+	}
 	if p.d.Risk == nil {
 		return nil
 	}
@@ -599,6 +609,7 @@ func lockGrant(ctx context.Context, q *store.Q, t *store.Tenant, c, prepared *st
 		} else if err != nil {
 			return nil, err
 		}
+		runTestHook("grant.session_locked")
 	}
 	if err := q.LockClientTokensShared(ctx, t.ID, c.ID); err != nil {
 		return nil, err
