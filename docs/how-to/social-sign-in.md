@@ -226,8 +226,11 @@ is not in `OATHID_OUTBOUND_ALLOWED_NETWORKS`. Outside the dev role, OathID uses
 
 The browser and OathID must get to the issuer of the upstream tenant at the same URL.
 In this example, OathID listens on port 8080, and the stack publishes the same port.
-Thus `http://localhost:8080` is OathID for the browser and in the container. The
-upstream calls then go to the loopback address.
+Thus `http://127.0.0.1:8080` is OathID for the browser and in the container. The
+upstream calls then go to the loopback address. The upstream tenant uses the host
+`127.0.0.1`, not `localhost`. The dev tenant has the domain `localhost:8000`, and a
+host of a tenant with a domain serves only that tenant. Browsers do not separate
+cookies by port.
 
 1. Add this file as `deploy/compose.social.yaml`. It changes the service `oathid` of
    `deploy/compose.yaml`:
@@ -265,7 +268,7 @@ upstream calls then go to the loopback address.
    curl -X POST "$ADMIN/admin/v1/tenants" \
      -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
      -d '{"slug": "upstream", "name": "Upstream",
-          "issuer": "http://localhost:8080/t/upstream",
+          "issuer": "http://127.0.0.1:8080/t/upstream",
           "ui_url": "<the UI of the upstream tenant>"}'
    ```
 
@@ -279,7 +282,7 @@ upstream calls then go to the loopback address.
      -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
      -d '{"type": "oidc", "name": "Upstream", "enabled": true,
           "client_id": "pending", "client_secret": "pending",
-          "issuer": "http://localhost:8080/t/upstream",
+          "issuer": "http://127.0.0.1:8080/t/upstream",
           "trust_email_verified": true}'
    ```
 

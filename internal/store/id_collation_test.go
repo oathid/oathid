@@ -357,8 +357,10 @@ func seedMixed(t *testing.T, s *store.Store) {
 		}
 	}
 	for _, m := range mixedIDs {
+		// The host of an issuer is in lower case (the host rules of the store).
+		host := strings.ToLower(m) + ".example.com"
 		must(q.CreateTenant(ctx, &store.Tenant{ID: "ten_" + m, Slug: "s-" + m, Name: m,
-			Issuer: "https://" + m + ".example.com", UIURL: "https://" + m + ".example.com/ui"}))
+			Issuer: "https://" + host, UIURL: "https://" + host + "/ui"}))
 		// The INSERT of the previous release: it names no column of a subsequent migration.
 		_, err := s.Pool().Exec(ctx, `INSERT INTO api_keys (id, name, role, key_hash) VALUES ($1, $2, 'owner', $3)`,
 			"key_"+m, m, id.Hash(m))

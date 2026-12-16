@@ -5,6 +5,7 @@ package tenant
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -16,6 +17,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/oathid/oathid/internal/hostname"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/store"
 )
@@ -77,13 +79,15 @@ func ValidDomain(d string) bool {
 	return err == nil && u.Host == d && u.Hostname() != ""
 }
 
-// Resolver finds the tenant of a public request: first from the host, then from the
-// "/t/{slug}" prefix of the path. If FallbackSlug is set, a request that matches no
-// tenant gets that tenant (dev only).
+// Resolver finds the tenant of a public request: from the "/t/{slug}" prefix of the
+// path, then from the host. If FallbackSlug is set, a request that matches no tenant
+// gets that tenant (dev only). Resolve gives the host rules.
 //
-// The request gives the keys of the cache. Thus the cache has limits:
+// The keys of the cache are "slug:" and a slug, and "host:" and a canonical host
+// without the port. The request gives the keys. Thus the cache has limits:
 //   - A slug or a host that is not valid gets no lookup and no entry.
-//   - byKey has only tenants that exist.
+//   - byKey has only tenants that exist: the tenant of a slug, or the tenant with a
+//     domain that has a host (store.HostOwner).
 //   - misses and oldMisses have the keys without a tenant, each at most maxMisses/2.
 //     If misses is full, it becomes oldMisses, and the keys of oldMisses go away.
 //   - Each lookup that writes to the cache removes the expired entries, at most one
@@ -280,13 +284,49 @@ func (r *Resolver) sweep(now time.Time) {
 
 // Resolve finds the tenant of the request. It returns the tenant and the path
 // without the "/t/{slug}" prefix.
+//
+// A host of a tenant with a domain is the host of its domain or of its issuer, and
+// it serves only that tenant: the cookies of a browser on that host belong to it.
+// The comparison uses the canonical host without the port (hostname.Canonical),
+// because browsers do not separate cookies by port. Thus such a host does not serve
+// the "/t/{slug}" path of a different tenant or the fallback tenant. The domain of
+// a tenant, with its port, serves that tenant.
 func (r *Resolver) Resolve(req *http.Request) (*store.Tenant, string, error) {
 	ctx := req.Context()
 	q := r.Store.Q()
-	host := strings.ToLower(req.Host)
 	path := req.URL.Path
-	// A slug or a host that is not valid cannot be the key of a tenant. It gets no
-	// lookup, no query and no cache entry.
+	// A Host header that is not a host name serves no tenant. A slug or a host that
+	// is not valid cannot be the key of a tenant. It gets no lookup, no query and no
+	// cache entry.
+	host, domain := hostname.Canonical(req.Host), hostname.CanonicalPort(req.Host)
+	if host == "" || domain == "" {
+		return nil, path, nil
+	}
+	var holder *store.Tenant
+	held := false
+	// holderOf returns the tenant with a domain that has the host (store.HostOwner),
+	// or nil. The lookup occurs one time for each request.
+	holderOf := func() (*store.Tenant, error) {
+		if !held {
+			o, err := r.lookup(ctx, "host:"+host, func(ctx context.Context) (*store.Tenant, error) { return q.HostOwner(ctx, host) })
+			if err != nil {
+				return nil, err
+			}
+			holder, held = o, true
+		}
+		return holder, nil
+	}
+	// served tells if the host serves the tenant t of a "/t/{slug}" path or the
+	// fallback tenant: no different tenant with a domain has the host.
+	served := func(t *store.Tenant) (bool, error) {
+		if hostname.URLHost(t.Issuer) == host {
+			// The host rules of the store give the host of the issuer of t to no
+			// different tenant with a domain.
+			return true, nil
+		}
+		o, err := holderOf()
+		return o == nil || o.ID == t.ID, err
+	}
 	rest, prefixed := strings.CutPrefix(path, "/t/")
 	slug, tail, _ := strings.Cut(rest, "/")
 	if prefixed && ValidSlug(slug) {
@@ -294,21 +334,23 @@ func (r *Resolver) Resolve(req *http.Request) (*store.Tenant, string, error) {
 		if err != nil {
 			return nil, "", err
 		}
-		if t != nil && t.Domain == nil {
-			return t, "/" + tail, nil
-		}
-		if t != nil && issuerHasPrefix(t.Issuer) {
-			return t, "/" + tail, nil
+		if t != nil && (t.Domain == nil || issuerHasPrefix(t.Issuer)) {
+			ok, err := served(t)
+			if err != nil {
+				return nil, "", err
+			}
+			if ok {
+				return t, "/" + tail, nil
+			}
 		}
 	}
-	if ValidDomain(host) {
-		t, err := r.lookup(ctx, "host:"+host, func(ctx context.Context) (*store.Tenant, error) { return q.GetTenantByDomain(ctx, host) })
-		if err != nil {
-			return nil, "", err
-		}
-		if t != nil {
-			return t, path, nil
-		}
+	o, err := holderOf()
+	if err != nil {
+		return nil, "", err
+	}
+	// The store keeps each domain in the canonical form (hostname.CanonicalPort).
+	if o != nil && o.Domain != nil && *o.Domain == requestDomain(domain, o.Issuer) {
+		return o, path, nil
 	}
 	if r.FallbackSlug != "" {
 		t, err := r.lookup(ctx, "slug:"+r.FallbackSlug, func(ctx context.Context) (*store.Tenant, error) {
@@ -318,10 +360,35 @@ func (r *Resolver) Resolve(req *http.Request) (*store.Tenant, string, error) {
 			return nil, "", err
 		}
 		if t != nil {
-			return t, path, nil
+			ok, err := served(t)
+			if err != nil {
+				return nil, "", err
+			}
+			if ok {
+				return t, path, nil
+			}
 		}
 	}
 	return nil, path, nil
+}
+
+// requestDomain returns the domain form of the request host for a tenant with the
+// issuer issuer: without the port if the port is the default port of the scheme of
+// the issuer. A stored domain does not have that port, but a proxy can send it in
+// the Host header.
+func requestDomain(domain, issuer string) string {
+	h, port, err := net.SplitHostPort(domain)
+	if err != nil {
+		return domain
+	}
+	u, err := url.Parse(issuer)
+	if err != nil || port != hostname.DefaultPort(u.Scheme) {
+		return domain
+	}
+	if strings.Contains(h, ":") {
+		return "[" + h + "]"
+	}
+	return h
 }
 
 func issuerHasPrefix(issuer string) bool {
@@ -470,10 +537,13 @@ func (r *Resolver) CORS(next http.Handler) http.Handler {
 func Secure(t *store.Tenant) bool { return strings.HasPrefix(t.Issuer, "https://") }
 
 // CookieName returns the name of a cookie for the tenant: "__Host-" and the base name
-// with an https issuer, else the base name. A tenant with the "/t/{slug}" prefix
-// shares its host with other tenants, thus its cookie names also have the slug.
+// with an https issuer, else the base name. The resolver can serve a tenant without
+// a domain, or a tenant with the "/t/{slug}" prefix, on a host that other tenants
+// share. Thus the cookie names of such a tenant also have the slug. A tenant with a
+// domain and an issuer without that prefix operates only on its domain, which no
+// different tenant has.
 func CookieName(t *store.Tenant, base string) string {
-	if issuerHasPrefix(t.Issuer) {
+	if t.Domain == nil || issuerHasPrefix(t.Issuer) {
 		base += "_" + t.Slug
 	}
 	if Secure(t) {

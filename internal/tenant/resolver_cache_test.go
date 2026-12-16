@@ -119,7 +119,7 @@ func TestResolverRefusedKeysMakeNoQuery(t *testing.T) {
 	if _, err := resolve(r, "unknown.example", "/v1/flows"); err == nil {
 		t.Fatal("a valid host does not make a query: the test cannot see a query")
 	}
-	if _, err := resolve(r, "", "/t/unknown/v1/flows"); err == nil {
+	if _, err := resolve(r, "id.example.net", "/t/unknown/v1/flows"); err == nil {
 		t.Fatal("a valid slug does not make a query: the test cannot see a query")
 	}
 	for _, slug := range refusedSlugs {
@@ -217,7 +217,7 @@ func TestResolverCacheBounds(t *testing.T) {
 func TestResolverMissBecomesTenant(t *testing.T) {
 	e := newCacheEnv(t)
 	r, clk := newTestResolver(e.s)
-	if got, err := resolve(r, "", "/t/newco/v1/flows"); got != nil || err != nil {
+	if got, err := resolve(r, "id.example.net", "/t/newco/v1/flows"); got != nil || err != nil {
 		t.Fatalf("newco before the tenant: %v %v", got, err)
 	}
 	if got, err := resolve(r, "hostco.example.net", "/v1/flows"); got != nil || err != nil {
@@ -236,15 +236,15 @@ func TestResolverMissBecomesTenant(t *testing.T) {
 		t.Fatalf("hostco after the time of the cache: %v %v", got, err)
 	}
 	// Invalidate removes the misses.
-	if _, err := resolve(r, "", "/t/newco2/v1/flows"); err != nil {
+	if _, err := resolve(r, "id.example.net", "/t/newco2/v1/flows"); err != nil {
 		t.Fatal(err)
 	}
 	e.create(t, &store.Tenant{Slug: "newco2", Name: "NewCo 2", Issuer: "https://id.example.net/t/newco2", UIURL: "https://id.example.net/t/newco2"})
 	r.Invalidate()
-	if got, err := resolve(r, "", "/t/newco2/v1/flows"); err != nil || got == nil || got.Slug != "newco2" {
+	if got, err := resolve(r, "id.example.net", "/t/newco2/v1/flows"); err != nil || got == nil || got.Slug != "newco2" {
 		t.Fatalf("newco2 after Invalidate: %v %v", got, err)
 	}
-	if got, err := resolve(r, "", "/t/newco/v1/flows"); err != nil || got == nil || got.Slug != "newco" {
+	if got, err := resolve(r, "id.example.net", "/t/newco/v1/flows"); err != nil || got == nil || got.Slug != "newco" {
 		t.Fatalf("newco: %v %v", got, err)
 	}
 }
@@ -397,11 +397,11 @@ func TestResolverHitReloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := r.Loads()
-	if got, _ := resolve(r, "", "/t/acme/v1/flows"); got == nil || got.Name != "Acme" || r.Loads() != before {
+	if got, _ := resolve(r, "id.example.net", "/t/acme/v1/flows"); got == nil || got.Name != "Acme" || r.Loads() != before {
 		t.Fatalf("acme in the time of the cache: %v, %d loads", got, r.Loads()-before)
 	}
 	clk.add(cacheTTL)
-	if got, err := resolve(r, "", "/t/acme/v1/flows"); err != nil || got == nil || got.Name != "Acme 2" || r.Loads() != before+1 {
+	if got, err := resolve(r, "id.example.net", "/t/acme/v1/flows"); err != nil || got == nil || got.Name != "Acme 2" || r.Loads() != before+1 {
 		t.Fatalf("acme after the time of the cache: %v %v, %d loads", got, err, r.Loads()-before)
 	}
 }
@@ -442,12 +442,15 @@ func TestResolverLoadBeforeInvalidate(t *testing.T) {
 		want   func(r *Resolver, dev *store.Tenant) bool
 	}{
 		{"tenant", "lookup.loaded",
-			func(r *Resolver, dev *store.Tenant) any { got, _ := resolve(r, "", "/t/newco/v1/flows"); return got },
+			func(r *Resolver, dev *store.Tenant) any {
+				got, _ := resolve(r, "id.example.net", "/t/newco/v1/flows")
+				return got
+			},
 			func(t *testing.T, e *cacheEnv) {
 				e.create(t, &store.Tenant{Slug: "newco", Name: "NewCo", Issuer: "https://id.example.net/t/newco", UIURL: "https://id.example.net/t/newco"})
 			},
 			func(r *Resolver, dev *store.Tenant) bool {
-				got, _ := resolve(r, "", "/t/newco/v1/flows")
+				got, _ := resolve(r, "id.example.net", "/t/newco/v1/flows")
 				return got != nil
 			}},
 		{"origins", "origins.loaded",
@@ -521,7 +524,7 @@ func TestResolverOneLoadForConcurrentCalls(t *testing.T) {
 		stage string
 		call  func(r *Resolver, dev *store.Tenant)
 	}{
-		{"tenant", "lookup.loaded", func(r *Resolver, dev *store.Tenant) { _, _ = resolve(r, "", "/t/flight/v1/flows") }},
+		{"tenant", "lookup.loaded", func(r *Resolver, dev *store.Tenant) { _, _ = resolve(r, "id.example.net", "/t/acme/v1/flows") }},
 		{"origins", "origins.loaded", func(r *Resolver, dev *store.Tenant) { r.AllowedOrigin(ctx, dev, "https://flight.example") }},
 		{"native apps", "apps.loaded", func(r *Resolver, dev *store.Tenant) { _, _ = r.NativeApps(ctx, dev) }},
 	} {
@@ -600,7 +603,7 @@ func TestResolverLoadAfterCancel(t *testing.T) {
 	}
 	testHook.Store(nil)
 	// The load continues: this request waits for it or reads the cache.
-	if got, err := resolve(r, "", "/t/acme/v1/flows"); err != nil || got == nil || got.Slug != "acme" || r.Loads() != before+1 {
+	if got, err := resolve(r, "id.example.net", "/t/acme/v1/flows"); err != nil || got == nil || got.Slug != "acme" || r.Loads() != before+1 {
 		t.Fatalf("acme after the stopped request: %v %v, %d loads, want acme and 1 load", got, err, r.Loads()-before)
 	}
 }
@@ -614,7 +617,7 @@ func TestResolverNewLoadAfterInvalidate(t *testing.T) {
 	stopped, release := holdLoad(t, "lookup.loaded")
 	first := make(chan *store.Tenant, 1)
 	go func() {
-		got, _ := resolve(r, "", "/t/newco/v1/flows")
+		got, _ := resolve(r, "id.example.net", "/t/newco/v1/flows")
 		first <- got
 	}()
 	<-stopped
@@ -622,7 +625,7 @@ func TestResolverNewLoadAfterInvalidate(t *testing.T) {
 	r.Invalidate()
 	second := make(chan *store.Tenant, 1)
 	go func() {
-		got, _ := resolve(r, "", "/t/newco/v1/flows")
+		got, _ := resolve(r, "id.example.net", "/t/newco/v1/flows")
 		second <- got
 	}()
 	select {

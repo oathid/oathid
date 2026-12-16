@@ -25,6 +25,7 @@ import (
 	"github.com/oathid/oathid/internal/events"
 	"github.com/oathid/oathid/internal/flow"
 	"github.com/oathid/oathid/internal/hooks"
+	"github.com/oathid/oathid/internal/hostname"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/importer"
@@ -213,9 +214,9 @@ func (a *App) logTenantWarnings(ctx context.Context) {
 }
 
 // logDomainWarnings writes a warning for each tenant with a domain that the resolver
-// does not look up. Such a domain is not valid or not in lower case. The Admin API
-// stores neither, but a different version of Go can parse a domain in a different
-// way.
+// does not look up. Such a domain is not in the canonical form
+// (hostname.CanonicalPort). The store writes only that form, but a different
+// version of Go or of the IDNA code can give a different form.
 func logDomainWarnings(ctx context.Context, q *store.Q) {
 	cursor := ""
 	for ctx.Err() == nil {
@@ -225,8 +226,8 @@ func logDomainWarnings(ctx context.Context, q *store.Q) {
 			return
 		}
 		for _, t := range ts {
-			if t.Domain != nil && (!tenant.ValidDomain(*t.Domain) || *t.Domain != strings.ToLower(*t.Domain)) {
-				slog.WarnContext(ctx, "the domain of the tenant is not a valid host in lower case: the tenant resolver does not find the tenant by its host",
+			if t.Domain != nil && hostname.CanonicalPort(*t.Domain) != *t.Domain {
+				slog.WarnContext(ctx, "the domain of the tenant is not in the canonical form: the tenant resolver does not find the tenant by its host",
 					"tenant", t.ID, "domain", *t.Domain)
 			}
 		}

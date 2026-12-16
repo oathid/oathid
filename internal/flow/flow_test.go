@@ -64,7 +64,8 @@ func newHarnessTrusting(t *testing.T, trusted []netip.Prefix) *harness {
 	mk := storetest.MasterKey(t)
 	km := keys.NewManager(s, mk)
 	ctx := context.Background()
-	ten := &store.Tenant{Slug: "acme", Name: "Acme", Issuer: "http://localhost:8000", UIURL: "http://localhost:8000"}
+	domain := "localhost:8000"
+	ten := &store.Tenant{Slug: "acme", Name: "Acme", Domain: &domain, Issuer: "http://localhost:8000", UIURL: "http://localhost:8000"}
 	err := s.Tx(ctx, func(q *store.Q) error {
 		if err := tenant.Create(ctx, q, km, ten); err != nil {
 			return err

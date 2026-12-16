@@ -131,14 +131,14 @@ func TestPublicHandlerLoads(t *testing.T) {
 }
 
 // TestStartLogsInvalidDomain: at the start, the server writes a warning for each
-// tenant with a domain that the resolver does not look up: a domain that is not
-// valid or not in lower case. The tenant with the domain is after the first page of
-// the tenants.
+// tenant with a domain that the resolver does not look up: a domain that is not in
+// the canonical form. The tenant with the domain is after the first page of the
+// tenants.
 func TestStartLogsInvalidDomain(t *testing.T) {
 	e := newE2E(t)
-	if _, err := e.s.Pool().Exec(context.Background(), `INSERT INTO tenants (id, slug, name, issuer, ui_url)
+	if _, err := e.s.Pool().Exec(context.Background(), `INSERT INTO tenants (id, slug, name, issuer, issuer_host, ui_url)
 		SELECT 'tnt_page_' || lpad(g::text, 4, '0'), 'page-' || g, 'Page ' || g, 'https://id.example.net/t/page-' || g,
-		'https://id.example.net/t/page-' || g FROM generate_series(1, 250) AS g`); err != nil {
+		'id.example.net', 'https://id.example.net/t/page-' || g FROM generate_series(1, 250) AS g`); err != nil {
 		t.Fatal(err)
 	}
 	const last = "tnt_page_0250"
@@ -151,12 +151,12 @@ func TestStartLogsInvalidDomain(t *testing.T) {
 		e.app.logTenantWarnings(context.Background())
 		return buf.String()
 	}
-	const warning = "the domain of the tenant is not a valid host in lower case"
+	const warning = "the domain of the tenant is not in the canonical form"
 	if l := logs(); strings.Contains(l, warning) {
 		t.Fatalf("a warning for a valid domain:\n%s", l)
 	}
-	for _, domain := range []string{"bad host:8000", "ID.Example.net"} {
-		if _, err := e.s.Pool().Exec(context.Background(), `UPDATE tenants SET domain = $1 WHERE id = 'tnt_page_0250'`, domain); err != nil {
+	for _, domain := range []string{"bad host:8000", "ID.Example.net", "id.example.net.:08443", "127.1"} {
+		if _, err := e.s.Pool().Exec(context.Background(), `UPDATE tenants SET domain = $1, domain_host = 'page.example' WHERE id = 'tnt_page_0250'`, domain); err != nil {
 			t.Fatal(err)
 		}
 		if l := logs(); !strings.Contains(l, warning) || !strings.Contains(l, `"tenant":"`+last) {

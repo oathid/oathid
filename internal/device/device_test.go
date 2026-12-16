@@ -17,19 +17,25 @@ import (
 
 // TestCookieAttributes makes sure of the name and the attributes of the device cookie.
 // The tenant cookie rules apply: the "__Host-" prefix and Secure with an https
-// issuer, and the slug of a path tenant. The other attributes are HttpOnly,
-// SameSite=Lax, Path=/ and a lifetime of 365 days.
+// issuer, and the slug of a tenant without a domain or with the "/t/{slug}" path.
+// The other attributes are HttpOnly, SameSite=Lax, Path=/ and a lifetime of 365
+// days.
 func TestCookieAttributes(t *testing.T) {
 	cases := []struct {
-		issuer, name string
-		secure       bool
+		domain, issuer, name string
+		secure               bool
 	}{
-		{"https://id.example.com", "__Host-oathid_device", true},
-		{"https://id.example.com/t/acme", "__Host-oathid_device_acme", true},
-		{"http://localhost:8000", "oathid_device", false},
+		{"id.example.com", "https://id.example.com", "__Host-oathid_device", true},
+		{"", "https://id.example.com/t/acme", "__Host-oathid_device_acme", true},
+		{"localhost:8000", "http://localhost:8000", "oathid_device", false},
+		// A tenant without a domain can operate on a shared host: the slug.
+		{"", "http://localhost:8000", "oathid_device_acme", false},
 	}
 	for _, c := range cases {
 		ten := &store.Tenant{Slug: "acme", Issuer: c.issuer}
+		if c.domain != "" {
+			ten.Domain = &c.domain
+		}
 		w := httptest.NewRecorder()
 		device.SetCookie(w, ten, "dvc_1.secret", time.Now().Add(device.Lifetime))
 		cookies := w.Result().Cookies()

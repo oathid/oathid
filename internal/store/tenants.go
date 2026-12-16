@@ -31,15 +31,17 @@ func (q *Q) CreateTenant(ctx context.Context, t *Tenant) error {
 	if err != nil {
 		return err
 	}
-	row := q.db.QueryRow(ctx, `INSERT INTO tenants (id, slug, name, domain, issuer, ui_url, settings)
-		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+tenantCols,
-		t.ID, t.Slug, t.Name, t.Domain, t.Issuer, t.UIURL, settings)
-	got, err := scanTenant(row)
-	if err != nil {
-		return err
-	}
-	*t = *got
-	return nil
+	return q.writeTenant(ctx, t, nil, func(q *Q, h hostsOfTenant) error {
+		row := q.db.QueryRow(ctx, `INSERT INTO tenants (id, slug, name, domain, domain_host, issuer, issuer_host, ui_url, settings)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+tenantCols,
+			t.ID, t.Slug, t.Name, h.domain, h.domainHost, t.Issuer, h.issuerHost, t.UIURL, settings)
+		got, err := scanTenant(row)
+		if err != nil {
+			return err
+		}
+		*t = *got
+		return nil
+	})
 }
 
 // GetTenant reads a tenant by ID.
@@ -99,9 +101,36 @@ func (q *Q) GetTenantBySlug(ctx context.Context, slug string) (*Tenant, error) {
 	return scanTenant(q.db.QueryRow(ctx, `SELECT `+tenantCols+` FROM tenants WHERE slug = $1`, slug))
 }
 
-// GetTenantByDomain reads a tenant by its domain (host and optional port).
-func (q *Q) GetTenantByDomain(ctx context.Context, domain string) (*Tenant, error) {
-	return scanTenant(q.db.QueryRow(ctx, `SELECT `+tenantCols+` FROM tenants WHERE domain = $1`, domain))
+// HostOwner returns the tenant with a domain that has the canonical host host
+// (hostname.Canonical) as the host of its domain or of its issuer. The ports are
+// not part of the comparison. The host rules give each host to at most one such
+// tenant (checkTenantHosts). It returns ErrNotFound if no tenant with a domain has
+// the host.
+func (q *Q) HostOwner(ctx context.Context, host string) (*Tenant, error) {
+	rows, err := q.db.Query(ctx, `SELECT `+tenantCols+` FROM tenants
+		WHERE domain_host IS NOT NULL AND (domain_host = $1 OR issuer_host = $1) ORDER BY id LIMIT 2`, host)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Tenant
+	for rows.Next() {
+		t, err := scanTenant(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	switch len(out) {
+	case 0:
+		return nil, ErrNotFound
+	case 1:
+		return out[0], nil
+	}
+	return nil, fmt.Errorf("store: the tenants %s and %s with a domain have the host %s", out[0].ID, out[1].ID, host)
 }
 
 // ListTenants lists tenants in the sequence of their IDs.
@@ -138,20 +167,23 @@ func (q *Q) UpdateTenant(ctx context.Context, t *Tenant, expectedVersion int) er
 	if err != nil {
 		return err
 	}
-	row := q.db.QueryRow(ctx, `UPDATE tenants SET name = $2, domain = $3, issuer = $4, ui_url = $5, settings = $6,
-		version = version + 1, updated_at = now() WHERE id = $1 AND version = $7 RETURNING `+tenantCols,
-		t.ID, t.Name, t.Domain, t.Issuer, t.UIURL, settings, expectedVersion)
-	got, err := scanTenant(row)
-	if err == ErrNotFound {
-		if _, err2 := q.GetTenant(ctx, t.ID); err2 == nil {
-			return ErrVersion
+	return q.writeTenant(ctx, t, &expectedVersion, func(q *Q, h hostsOfTenant) error {
+		row := q.db.QueryRow(ctx, `UPDATE tenants SET name = $2, domain = $3, domain_host = $8, issuer = $4,
+			issuer_host = $9, ui_url = $5, settings = $6, version = version + 1, updated_at = now()
+			WHERE id = $1 AND version = $7 RETURNING `+tenantCols,
+			t.ID, t.Name, h.domain, t.Issuer, t.UIURL, settings, expectedVersion, h.domainHost, h.issuerHost)
+		got, err := scanTenant(row)
+		if err == ErrNotFound {
+			if _, err2 := q.GetTenant(ctx, t.ID); err2 == nil {
+				return ErrVersion
+			}
 		}
-	}
-	if err != nil {
-		return err
-	}
-	*t = *got
-	return nil
+		if err != nil {
+			return err
+		}
+		*t = *got
+		return nil
+	})
 }
 
 // DeleteTenant removes a tenant and all its data.

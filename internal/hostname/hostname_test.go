@@ -1,0 +1,83 @@
+package hostname_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/oathid/oathid/internal/hostname"
+)
+
+// TestCanonical: the canonical host is in lower case, in the IDNA ASCII form,
+// without a dot at the end and without the port. CanonicalPort keeps the port.
+func TestCanonical(t *testing.T) {
+	cases := []struct{ in, host, hostPort string }{
+		{"alpha.example.com", "alpha.example.com", "alpha.example.com"},
+		{"ALPHA.Example.COM.", "alpha.example.com", "alpha.example.com"},
+		{"alpha.example.com:8443", "alpha.example.com", "alpha.example.com:8443"},
+		{"alpha.example.com.:8443", "alpha.example.com", "alpha.example.com:8443"},
+		{"Bücher.example", "xn--bcher-kva.example", "xn--bcher-kva.example"},
+		{"XN--BCHER-KVA.EXAMPLE.", "xn--bcher-kva.example", "xn--bcher-kva.example"},
+		{"bücher.example:9000", "xn--bcher-kva.example", "xn--bcher-kva.example:9000"},
+		{"127.0.0.1:8080", "127.0.0.1", "127.0.0.1:8080"},
+		{"[::1]:8080", "::1", "[::1]:8080"},
+		{"[::1]", "::1", "[::1]"},
+		{"localhost:8000", "localhost", "localhost:8000"},
+		{"alpha.example.com:08443", "alpha.example.com", "alpha.example.com:8443"},
+		{"alpha.example.com:0", "", ""},
+		{"alpha.example.com:65536", "", ""},
+		{"alpha.example.com:+80", "", ""},
+		{"", "", ""},
+		{".", "", ""},
+		{"a/b", "", ""},
+		{"host:port", "", ""},
+		{"xn--zz-invalid--.example", "", ""},
+		{"a..example.com", "", ""},
+		{"-bad-.example.com", "", ""},
+		{"bad-.example.com", "", ""},
+		{"oathid_app:8080", "oathid_app", "oathid_app:8080"},
+		// A label with "xn--" must be punycode that IDNA accepts.
+		{"xn--a.example", "", ""},
+		{"XN--A.example", "", ""},
+		{"xn--.example", "", ""},
+		// The ASCII form of a Unicode host obeys the rules of an ASCII host name.
+		{"ü..example", "", ""},
+		{"ü." + strings.Repeat("a", 64) + ".example", "", ""},
+		{"ü." + strings.Repeat("a", 63) + ".example", "xn--tda." + strings.Repeat("a", 63) + ".example", "xn--tda." + strings.Repeat("a", 63) + ".example"},
+		{"a!b.example.com", "", ""},
+		// IPv6: each spelling of one address has one canonical form. A zone is not
+		// permitted. An IPv4-mapped address stays an IPv6 address.
+		{"[0:0:0:0:0:0:0:1]:8443", "::1", "[::1]:8443"},
+		{"[0000::0001]", "::1", "[::1]"},
+		{"[2001:DB8::1]", "2001:db8::1", "[2001:db8::1]"},
+		{"[fe80::1%25en0]:8443", "", ""},
+		{"[::ffff:127.0.0.1]", "::ffff:127.0.0.1", "[::ffff:127.0.0.1]"},
+		// A host that ends in a number is an IPv4 address in the dotted decimal form,
+		// or it is not permitted. A browser reads the other forms as IPv4 addresses.
+		{"127.0.0.1.", "127.0.0.1", "127.0.0.1"},
+		{"127.0.0.1.:8080", "127.0.0.1", "127.0.0.1:8080"},
+		{"127.1", "", ""},
+		{"2130706433", "", ""},
+		{"0x7f.0.0.1", "", ""},
+		{"0X7F000001", "", ""},
+		{"0177.0.0.1", "", ""},
+		{"127.0.0.01", "", ""},
+		{"999.1.1.1", "", ""},
+		{"alpha.example.123", "", ""},
+		{"alpha.0x", "", ""},
+		{"１２７.０.０.１", "127.0.0.1", "127.0.0.1"},
+		{"１２７.１", "", ""},
+		{"alpha.0x1g", "alpha.0x1g", "alpha.0x1g"},
+		{"1.alpha.example", "1.alpha.example", "1.alpha.example"},
+	}
+	for _, c := range cases {
+		if got := hostname.Canonical(c.in); got != c.host {
+			t.Errorf("Canonical(%q) = %q, want %q", c.in, got, c.host)
+		}
+		if got := hostname.CanonicalPort(c.in); got != c.hostPort {
+			t.Errorf("CanonicalPort(%q) = %q, want %q", c.in, got, c.hostPort)
+		}
+	}
+	if got := hostname.URLHost("https://ALPHA.example.com.:8443/t/x"); got != "alpha.example.com" {
+		t.Errorf("URLHost = %q", got)
+	}
+}
