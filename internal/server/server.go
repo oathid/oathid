@@ -128,6 +128,9 @@ func New(cfg config.Config, s *store.Store, km *keys.Manager) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("OATHID_OUTBOUND_ALLOWED_NETWORKS: %w", err)
 	}
+	for _, w := range policy.Warnings() {
+		slog.Warn(w)
+	}
 	// A binary with an incorrect configuration schema of a module does not start.
 	if err := modconfig.CheckSchemas(); err != nil {
 		return nil, err

@@ -82,7 +82,7 @@ func TestClientRefusesRedirects(t *testing.T) {
 		want   error
 	}{
 		{"https://127.0.0.2:" + strings.Split(srv.Listener.Addr().String(), ":")[1] + "/", outbound.ErrBlockedAddress},
-		{"https://169.254.169.254/latest/meta-data/", outbound.ErrBlockedAddress},
+		{"https://192.0.2.10/", outbound.ErrBlockedAddress}, // documentation range: no real destination
 		{"https://[::1]/", outbound.ErrBlockedAddress},
 		{"http://127.0.0.1/", ErrNotHTTPS},
 	} {
@@ -144,7 +144,7 @@ func TestDialRefusesPrivateAddress(t *testing.T) {
 			t.Errorf("a dial to %s gave %v, want outbound.ErrBlockedAddress", addr, err)
 		}
 	}
-	for _, addr := range []string{"10.0.0.1:389", "[fd00::1]:2775", "169.254.169.254:80"} {
+	for _, addr := range []string{"10.0.0.1:389", "[fd00::1]:2775", "192.0.2.10:80"} {
 		if _, err := (Config{}).DialContext(ctx, "tcp", addr); !errors.Is(err, outbound.ErrBlockedAddress) {
 			t.Errorf("a dial to %s gave %v, want outbound.ErrBlockedAddress", addr, err)
 		}
@@ -162,26 +162,29 @@ func TestDialRefusesPrivateAddress(t *testing.T) {
 	c.Close()
 }
 
-// The connections of the upstream client and of DialContext (the connections, the
-// HTTP clients and the connections of the modules, SMPP and LDAP) use the outbound
+// The dialer of the upstream client and of DialContext (the connections, the HTTP
+// clients and the connections of the modules, SMPP and LDAP) applies the outbound
 // rule: a metadata address of a cloud stays blocked, also with all networks
-// permitted.
+// permitted. The test calls the Control function of the dialer and makes no
+// connection: a failure on a runner of a cloud does not reach its metadata service.
 func TestMetadataBlockedWithAllNetworksPermitted(t *testing.T) {
 	everything, err := outbound.Parse("0.0.0.0/0, ::/0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Policy: everything, AllowHTTP: true}
-	ctx := context.Background()
+	d := Config{Policy: everything, AllowHTTP: true}.Dialer()
 	for _, addr := range []string{"169.254.169.254:80", "[fd00:ec2::254]:80", "100.100.100.200:80", "[64:ff9b::a9fe:a9fe]:80"} {
-		if c, err := cfg.DialContext(ctx, "tcp", addr); !errors.Is(err, outbound.ErrBlockedAddress) {
-			if c != nil {
-				c.Close()
-			}
-			t.Errorf("a dial to %s gave %v, want ErrBlockedAddress", addr, err)
+		if err := d.Control("tcp", addr, nil); !errors.Is(err, outbound.ErrBlockedAddress) {
+			t.Errorf("the dialer control of %s gave %v, want ErrBlockedAddress", addr, err)
 		}
 	}
-	if err := get(NewClient(cfg), "http://169.254.169.254/latest/meta-data/"); !errors.Is(err, outbound.ErrBlockedAddress) {
-		t.Errorf("a request to the metadata address gave %v, want ErrBlockedAddress", err)
+}
+
+// The transport of the client has no proxy: a proxy would get the connection in
+// place of the server, and the dialer could not examine the address of the server.
+func TestClientHasNoProxy(t *testing.T) {
+	tr := NewClient(Config{}).Transport.(schemeCheck).next.(*http.Transport)
+	if tr.Proxy != nil {
+		t.Fatal("the transport of the client has a proxy")
 	}
 }

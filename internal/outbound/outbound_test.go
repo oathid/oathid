@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -25,6 +26,12 @@ func TestBlockedByDefault(t *testing.T) {
 		{"0.0.0.0", true},
 		{"255.255.255.255", true},
 		{"224.0.0.1", true},
+		{"192.0.0.1", true},     // IETF protocol assignments
+		{"0.0.0.1", true},       // "this network"
+		{"2001:10::1", true},    // ORCHID
+		{"4000::1", true},       // IPv6 outside the global unicast range
+		{"1::1", true},          // IPv6 outside the global unicast range
+		{"e000::1", true},       // IPv6 outside the global unicast range
 		{"192.0.2.10", true},    // documentation
 		{"198.51.100.10", true}, // documentation
 		{"203.0.113.10", true},  // documentation
@@ -105,13 +112,31 @@ func TestMetadataAlwaysBlocked(t *testing.T) {
 	}
 	for _, s := range []string{"169.254.169.254", "fd00:ec2::254", "169.254.170.2", "100.100.100.200", "192.0.0.192",
 		"168.63.129.16", "fd20:ce::254", "::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1",
-		"::ffff:0:a9fe:a9fe", "64:ff9b:1:a9fe:a9:fe00::"} {
+		"::ffff:0:a9fe:a9fe", "fd00:a9fe:a9fe::1", "fd00:c1::a9fe:a9fe"} {
+		if !everything.Blocked(netip.MustParseAddr(s)) {
+			t.Errorf("Blocked(%s) = false with all networks permitted", s)
+		}
+	}
+	// 169.254.169.254 in each layout of the local-use NAT64 prefix. Only the IPv4
+	// address of that layout is a metadata address.
+	for _, s := range []string{
+		"64:ff9b:1:a9fe:a9:fe00::",   // /48
+		"64:ff9b:1:a9:fe:a9fe::",     // /56
+		"64:ff9b:1:0:a9:fea9:fe00:0", // /64
+		"64:ff9b:1::a9fe:a9fe",       // /96
+	} {
+		if !everything.Blocked(netip.MustParseAddr(s)) {
+			t.Errorf("Blocked(%s) = false with all networks permitted", s)
+		}
+	}
+	// The link-local ranges stay blocked too.
+	for _, s := range []string{"169.254.169.1", "169.254.0.1", "fe80::1", "fe80::a9fe:a9fe"} {
 		if !everything.Blocked(netip.MustParseAddr(s)) {
 			t.Errorf("Blocked(%s) = false with all networks permitted", s)
 		}
 	}
 	// A different address of the same networks is permitted.
-	for _, s := range []string{"169.254.169.1", "100.100.100.1", "10.0.0.1", "::1"} {
+	for _, s := range []string{"100.100.100.1", "10.0.0.1", "::1", "fd00:a9fe:a9fe::2"} {
 		if everything.Blocked(netip.MustParseAddr(s)) {
 			t.Errorf("Blocked(%s) = true with all networks permitted", s)
 		}
@@ -119,11 +144,11 @@ func TestMetadataAlwaysBlocked(t *testing.T) {
 }
 
 func TestParseNetworks(t *testing.T) {
-	got, err := ParseNetworks(" 10.1.2.3/8,fd00::/8  192.168.0.0/24 10.9.8.7 fd00::1")
+	got, err := ParseNetworks(" 10.0.0.0/8,fd00::/8  192.168.0.0/24 10.9.8.7 fd00::1 ::ffff:172.16.0.0/108 ::ffff:10.1.2.3")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"10.0.0.0/8", "fd00::/8", "192.168.0.0/24", "10.9.8.7/32", "fd00::1/128"}
+	want := []string{"10.0.0.0/8", "fd00::/8", "192.168.0.0/24", "10.9.8.7/32", "fd00::1/128", "172.16.0.0/12", "10.1.2.3/32"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -135,7 +160,8 @@ func TestParseNetworks(t *testing.T) {
 	if got, err := ParseNetworks(""); err != nil || len(got) != 0 {
 		t.Errorf("empty list: %v, %v", got, err)
 	}
-	for _, bad := range []string{"10.0.0.256", "example.com/8", "10.0.0.0/33", "example.com", "fe80::1%en0"} {
+	for _, bad := range []string{"10.0.0.256", "example.com/8", "10.0.0.0/33", "example.com", "fe80::1%en0",
+		"10.1.2.3/8", "fd00::1/8", "::ffff:10.0.0.0/88"} {
 		if _, err := ParseNetworks(bad); err == nil {
 			t.Errorf("ParseNetworks(%q) gave no error", bad)
 		}
@@ -225,4 +251,95 @@ func TestConcurrentUse(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+// The local-use NAT64 prefix (RFC 8215) can have each prefix length of RFC 6052.
+// The rule examines the IPv4 address of each layout: a metadata address stays
+// blocked, also with 64:ff9b:1::/96 or ::/0 permitted.
+func TestLocalNAT64Layouts(t *testing.T) {
+	for _, allowed := range []string{"64:ff9b:1::/96", "64:ff9b:1::/64", "::/0"} {
+		p, err := Parse(allowed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []string{
+			"64:ff9b:1::a9fe:a9fe",       // /96 layout of 169.254.169.254
+			"64:ff9b:1:0:a9:fea9:fe00:0", // /64 layout of 169.254.169.254
+			"64:ff9b:1:a9fe:a9:fe00::",   // /48 layout of 169.254.169.254
+			"64:ff9b:1::7f00:1",          // /96 layout of 127.0.0.1
+			"64:ff9b:1:0:a:0:100:0",      // /64 layout of 10.0.0.1
+		} {
+			if !p.Blocked(netip.MustParseAddr(s)) {
+				t.Errorf("with %s permitted: Blocked(%s) = false", allowed, s)
+			}
+		}
+	}
+}
+
+// With ::/0 permitted, an address of the local-use NAT64 prefix passes only if the
+// IPv4 address of each layout is permitted.
+func TestLocalNAT64EachLayoutMustBePermitted(t *testing.T) {
+	all6, _ := Parse("::/0")
+	// 10.8.8.8 at the /48 layout. The other layouts give 8.8.8.8.
+	if !all6.Blocked(netip.MustParseAddr("64:ff9b:1:a08:8:808:808:808")) {
+		t.Error("10.8.8.8 at the /48 layout is not blocked")
+	}
+	// 8.8.8.8 at each layout.
+	if all6.Blocked(netip.MustParseAddr("64:ff9b:1:808:8:808:808:808")) {
+		t.Error("8.8.8.8 at each layout is blocked")
+	}
+}
+
+// A permitted IPv6 network does not skip the examination of an IPv4 address in an
+// IPv6 address: the IPv4 address must be permitted too.
+func TestEmbeddedIPv4InPermittedIPv6(t *testing.T) {
+	all6, _ := Parse("::/0")
+	for _, s := range []string{"64:ff9b::7f00:1", "64:ff9b::a00:1", "2002:a00:1::1", "::7f00:1", "::ffff:0:a00:1"} {
+		if !all6.Blocked(netip.MustParseAddr(s)) {
+			t.Errorf("with ::/0 permitted: Blocked(%s) = false", s)
+		}
+	}
+	for _, s := range []string{"64:ff9b::808:808", "2002:808:808::1", "4000::1"} {
+		if all6.Blocked(netip.MustParseAddr(s)) {
+			t.Errorf("with ::/0 permitted: Blocked(%s) = true", s)
+		}
+	}
+	both, _ := Parse("::/0, 10.0.0.0/8")
+	if both.Blocked(netip.MustParseAddr("64:ff9b::a00:1")) {
+		t.Error("NAT64 of a permitted IPv4 address is blocked")
+	}
+	ula, _ := Parse("fd00:1::/64")
+	if ula.Blocked(netip.MustParseAddr("fd00:1::5")) {
+		t.Error("a permitted network outside the global unicast range is blocked")
+	}
+}
+
+func TestWarnings(t *testing.T) {
+	for _, c := range []struct {
+		list string
+		want []string
+	}{
+		{"", nil},
+		{"10.0.0.0/8, fd00:1::/64", nil},
+		{"0.0.0.0/0", []string{"very wide", "loopback"}},
+		{"::/0", []string{"very wide", "loopback"}},
+		{"127.0.0.1", []string{"loopback"}},
+		{"::1", []string{"loopback"}},
+		{"128.0.0.0/2", []string{"very wide"}},
+	} {
+		p, err := Parse(c.list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := p.Warnings()
+		if len(got) != len(c.want) {
+			t.Errorf("%q: warnings %q, want %d", c.list, got, len(c.want))
+			continue
+		}
+		for i, w := range c.want {
+			if !strings.Contains(got[i], w) {
+				t.Errorf("%q: warning %q, want %q", c.list, got[i], w)
+			}
+		}
+	}
 }

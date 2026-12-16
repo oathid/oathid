@@ -108,7 +108,9 @@ func TestBeforeTokenStripsRegisteredClaims(t *testing.T) {
 
 func TestOutboundClientRefusesMetadataAndRedirects(t *testing.T) {
 	c := OutboundClient(testPolicy, 2*time.Second)
-	if _, err := c.Get("http://169.254.169.254/latest/meta-data/"); !errors.Is(err, outbound.ErrBlockedAddress) {
+	// The dialer control, without a connection: a failure on a runner of a cloud
+	// does not reach its metadata service.
+	if err := testPolicy.Dialer(0).Control("tcp4", "169.254.169.254:80", nil); !errors.Is(err, outbound.ErrBlockedAddress) {
 		t.Fatalf("link-local: err %v", err)
 	}
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
@@ -143,6 +145,11 @@ func TestHookOutboundRule(t *testing.T) {
 	defer srv.Close()
 	everything := outbound.New([]netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")})
 	private := outbound.New([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")})
+	// A metadata address with all networks permitted: the dialer control, without a
+	// connection.
+	if err := everything.Dialer(0).Control("tcp4", "169.254.169.254:80", nil); !errors.Is(err, outbound.ErrBlockedAddress) {
+		t.Fatalf("metadata address with all networks permitted: %v", err)
+	}
 	for _, tt := range []struct {
 		name   string
 		url    string
@@ -153,7 +160,6 @@ func TestHookOutboundRule(t *testing.T) {
 		{"a DNS name of a loopback address by default", strings.Replace(srv.URL, "127.0.0.1", "localhost", 1), nil, false},
 		{"private address by default", "http://10.255.255.1:9/hook", nil, false},
 		{"private address of a different permitted network", "http://192.168.255.1:9/hook", private, false},
-		{"metadata address with all networks permitted", "http://169.254.169.254/latest/meta-data/", everything, false},
 		{"loopback with a permitted network", srv.URL, testPolicy, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -175,5 +181,15 @@ func TestHookOutboundRule(t *testing.T) {
 				t.Fatalf("the outbound client: %v", err)
 			}
 		})
+	}
+}
+
+// The transport of the outbound client has no proxy: a proxy would get the
+// connection in place of the destination, and the dialer could not examine the
+// address of the destination.
+func TestOutboundClientHasNoProxy(t *testing.T) {
+	tr := OutboundClient(nil, time.Second).Transport.(tracingTransport).next.(*http.Transport)
+	if tr.Proxy != nil {
+		t.Fatal("the transport of the outbound client has a proxy")
 	}
 }

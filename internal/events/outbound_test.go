@@ -2,6 +2,7 @@ package events_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -33,7 +34,12 @@ func TestWebhookOutboundRule(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
+	// A metadata address with all networks permitted: the dialer control of the
+	// policy of the worker, without a connection.
 	everything := outbound.New([]netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")})
+	if err := everything.Dialer(0).Control("tcp4", "169.254.169.254:80", nil); !errors.Is(err, outbound.ErrBlockedAddress) {
+		t.Fatalf("metadata address with all networks permitted: %v", err)
+	}
 	for _, tt := range []struct {
 		name      string
 		url       string
@@ -42,7 +48,6 @@ func TestWebhookOutboundRule(t *testing.T) {
 	}{
 		{"loopback by default", srv.URL, nil, false},
 		{"private address by default", "http://10.255.255.1:9/hook", nil, false},
-		{"metadata address with all networks permitted", "http://169.254.169.254/latest/meta-data/", everything, false},
 		{"loopback with a permitted network", srv.URL, loopbackPolicy, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
