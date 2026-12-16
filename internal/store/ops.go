@@ -49,24 +49,35 @@ const auditFilter = `($2 = '' OR id < $2) AND ($3 = '' OR actor_id = $3) AND ($4
 	AND ($5 = '' OR action = $5) AND ($6::timestamptz IS NULL OR time >= $6) AND ($7::timestamptz IS NULL OR time < $7)
 	ORDER BY id DESC LIMIT $8`
 
-// auditOwnEvents are the events with the tenant ID $1.
-const auditOwnEvents = `SELECT tenant_id, id, time, action, actor_type, actor_id, target_type, target_id, cause_codes,
-	details, ip_address, trace_id FROM audit_events WHERE tenant_id = $1 AND ` + auditFilter
-
-// keyEventActions are the actions of the key events of auditKeyEvents.
+// keyEventActions are the actions of the key events.
 var keyEventActions = []string{"api_key.created", "api_key.revoked"}
 
-// auditKeyEvents are the events of the install with an action of keyEventActions
-// and a target of allTenantKeys, for the list of the tenant $1. The tenant must
-// exist. Each event has the tenant ID $1, as a copy in the tenant has. Its details
-// have only the member role, as a copy has: they never name a tenant. It has the
-// actor of the install record, thus the staff of the tenant see which key made the
-// key. It has no IP address and no trace ID: these values of an operator of the
-// install are not data of the tenant.
+// keyEvent selects the key events: the events with an action of keyEventActions and
+// a target of the type api_key.
+var keyEvent = `target_type = 'api_key' AND action IN ('` + strings.Join(keyEventActions, "', '") + `')`
+
+// auditOwnEvents are the events with the tenant ID $1. In the list of a tenant, a
+// key event has no IP address and no trace ID, as an event of auditKeyEvents has.
+// The key events of a tenant are the copies of the key events of a key with a list
+// of tenants (writeKeyEvent in the package admin). The read changes no row. Thus
+// the copies from before this rule also have no IP address and no trace ID in the
+// list of a tenant. The list of the install (the tenant ID "") gives the values of
+// each row. The CASE expressions do not change the plan.
+var auditOwnEvents = `SELECT tenant_id, id, time, action, actor_type, actor_id, target_type, target_id, cause_codes,
+	details, CASE WHEN $1::text <> '' AND ` + keyEvent + ` THEN NULL ELSE ip_address END AS ip_address,
+	CASE WHEN $1::text <> '' AND ` + keyEvent + ` THEN NULL ELSE trace_id END AS trace_id
+	FROM audit_events WHERE tenant_id = $1 AND ` + auditFilter
+
+// auditKeyEvents are the key events of the install with a target of allTenantKeys,
+// for the list of the tenant $1. The tenant must exist. Each event has the tenant ID
+// $1, as a copy in the tenant has. Its details have only the member role, as a copy
+// has: they never name a tenant. It has the actor of the install record, thus the
+// staff of the tenant see which key made the key. It has no IP address and no trace
+// ID: these values of an operator of the install are not data of the tenant.
 var auditKeyEvents = `SELECT $1, id, time, action, actor_type, actor_id, target_type, target_id,
 	cause_codes, CASE WHEN details ? 'role' THEN jsonb_build_object('role', details->'role') ELSE '{}'::jsonb END,
-	NULL::text, NULL::text FROM audit_events WHERE tenant_id = '' AND target_type = 'api_key'
-	AND action IN ('` + strings.Join(keyEventActions, "', '") + `') AND target_id = ANY (ARRAY(` + allTenantKeys + `))
+	NULL::text, NULL::text FROM audit_events WHERE tenant_id = '' AND ` + keyEvent + `
+	AND target_id = ANY (ARRAY(` + allTenantKeys + `))
 	AND EXISTS (SELECT 1 FROM tenants WHERE id = $1) AND ` + auditFilter
 
 // keyEventsCanMatch tells if a key event of auditKeyEvents can match the filter: its
@@ -86,6 +97,8 @@ func keyEventsCanMatch(f AuditFilter) bool {
 // key. The filters and the cursor apply to the two parts in one query. Each part
 // gives at most one page in the order of the IDs, and the merge of the two parts
 // gives the page. If keyEventsCanMatch is false, the query has only the first part.
+// In the list of a tenant, each key event of the two parts has no IP address and no
+// trace ID.
 func (q *Q) ListAuditEvents(ctx context.Context, tenantID string, f AuditFilter, p Page) ([]*AuditEvent, string, error) {
 	p = p.Norm()
 	cursor := p.Cursor
