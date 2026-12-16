@@ -9,6 +9,32 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-12-16
+
+### Changed
+
+- The public and admin listeners refuse a request if its request line and headers
+  are larger than 68 KiB. This is the limit of 64 KiB and a buffer of 4 KiB in Go.
+  The status is `431`. Before this change, the limit was approximately 1 MiB. A
+  client with very large headers, for example many large cookies, gets `431`.
+- The public and admin listeners close a keep-alive connection after 120 seconds
+  without a request. Before this change, such a connection stayed open. A proxy with
+  a longer keep-alive time can send a request on a connection that OathID closes.
+  Set the keep-alive time of the proxy to less than 120 seconds.
+
+### Security
+
+- The tenant resolver of the public listener keeps only limited data in its cache:
+  - A host or a `/t/{slug}` path segment that is not valid for a tenant gets no
+    database query and no cache entry. The rules are the rules of the Admin API.
+  - A host or a slug without a tenant stays in the cache for 10 seconds. The cache
+    keeps a maximum of 1024 of these entries.
+  - The resolver removes the expired entries.
+  - Concurrent requests for the same host or slug make one database query.
+- At the start, OathID writes a warning for each tenant with a domain that is not a
+  valid host in lower case. The tenant resolver does not find such a tenant by its
+  host.
+
 ## [0.34.0] - 2026-12-16
 
 ### Changed
@@ -1330,7 +1356,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.34.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.34.1...HEAD
+[0.34.1]: https://github.com/oathid/oathid/compare/v0.34.0...v0.34.1
 [0.34.0]: https://github.com/oathid/oathid/compare/v0.33.13...v0.34.0
 [0.33.13]: https://github.com/oathid/oathid/compare/v0.33.12...v0.33.13
 [0.33.12]: https://github.com/oathid/oathid/compare/v0.33.11...v0.33.12
