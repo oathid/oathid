@@ -141,7 +141,7 @@ func (k *grantKit) want(name string, got []string, scopes ...string) {
 // noCounts makes sure that the audit details have no count of changed grants.
 func (k *grantKit) noCounts(name string, details map[string]any) {
 	k.t.Helper()
-	for _, key := range []string{"tokens_scope_reduced", "codes_scope_reduced", "consents_reduced"} {
+	for _, key := range []string{"tokens_scope_reduced", "codes_scope_reduced", "consents_reduced", "consents_revoked"} {
 		if details[key] != nil {
 			k.t.Fatalf("%s: audit details %v", name, details)
 		}
@@ -176,6 +176,9 @@ func TestClientScopeChangeLimitsGrants(t *testing.T) {
 
 	active, subset := k.token(tid, ident, cid, "active", all...), k.token(tid, ident, cid, "active", "openid", "offline_access")
 	expired := k.token(tid, ident, cid, "expired", all...)
+	// Duplicates, not in the sequence of the alphabet: the change keeps the sequence
+	// and each scope one time.
+	dup := k.token(tid, ident, cid, "active", "openid", "email", "offline_access", "openid")
 	used, gone := k.token(tid, ident, cid, "used", all...), k.token(tid, ident, cid, "revoked", all...)
 	pending, expiredCode := k.code(tid, cid, "pending", "openid", "email"), k.code(tid, cid, "expired", "openid", "email")
 	usedCode, offlineCode := k.code(tid, cid, "used", "openid", "email"), k.code(tid, cid, "pending", "openid", "offline_access")
@@ -203,12 +206,14 @@ func TestClientScopeChangeLimitsGrants(t *testing.T) {
 
 	// The removal of email and profile.
 	details = k.patch(tid, cid, map[string]any{"scopes": []string{"openid", "offline_access"}})
-	if details["tokens_scope_reduced"] != float64(2) || details["codes_scope_reduced"] != float64(2) ||
-		details["consents_reduced"] != float64(2) || details["tokens_revoked"] != nil || details["revoke_causes"] != nil {
+	if details["tokens_scope_reduced"] != float64(3) || details["codes_scope_reduced"] != float64(2) ||
+		details["consents_reduced"] != float64(1) || details["consents_revoked"] != float64(1) ||
+		details["tokens_revoked"] != nil || details["revoke_causes"] != nil {
 		t.Fatalf("removal of email: audit details %v", details)
 	}
 	k.want("active token", k.tokenOf(tid, active).Scopes, "openid", "offline_access")
 	k.want("expired token", k.tokenOf(tid, expired).Scopes, "openid", "offline_access")
+	k.want("token with duplicates", k.tokenOf(tid, dup).Scopes, "openid", "offline_access")
 	k.want("token with the remaining scopes", k.tokenOf(tid, subset).Scopes, "openid", "offline_access")
 	k.want("used token", k.tokenOf(tid, used).Scopes, all...)
 	k.want("revoked token", k.tokenOf(tid, gone).Scopes, all...)
@@ -244,7 +249,7 @@ func TestClientScopeChangeLimitsGrants(t *testing.T) {
 	k.consent(tid, ident5, cid, "openid", "email")
 	details = k.patch(tid, cid, map[string]any{"scopes": all})
 	if details["tokens_scope_reduced"] != float64(1) || details["codes_scope_reduced"] != float64(1) ||
-		details["consents_reduced"] != float64(1) {
+		details["consents_reduced"] != float64(1) || details["consents_revoked"] != nil {
 		t.Fatalf("new grant of email: audit details %v", details)
 	}
 	k.want("token from the removal time", k.tokenOf(tid, early).Scopes, "openid", "offline_access")
@@ -259,12 +264,12 @@ func TestClientScopeChangeLimitsGrants(t *testing.T) {
 	// The codes stay, and the pending codes lose offline_access.
 	details = k.patch(tid, cid, map[string]any{"scopes": []string{"openid", "email"}})
 	causes, _ := details["revoke_causes"].([]any)
-	if details["tokens_revoked"] != float64(5) || len(causes) != 1 || causes[0] != "refresh_token_grant_removed" ||
+	if details["tokens_revoked"] != float64(6) || len(causes) != 1 || causes[0] != "refresh_token_grant_removed" ||
 		details["tokens_scope_reduced"] != nil || details["codes_scope_reduced"] != float64(1) ||
-		details["consents_reduced"] != float64(1) {
+		details["consents_reduced"] != float64(1) || details["consents_revoked"] != nil {
 		t.Fatalf("removal of offline_access: audit details %v", details)
 	}
-	for _, rt := range []string{active, subset, expired, used, early} {
+	for _, rt := range []string{active, subset, expired, used, early, dup} {
 		if k.tokenOf(tid, rt).RevokedAt == nil {
 			t.Fatalf("the removal of offline_access did not revoke the token %s", rt)
 		}

@@ -65,6 +65,17 @@ func TestConsentStepNodes(t *testing.T) {
 	h := newHarness(t)
 	ident := h.createIdentity("nodes@example.com")
 	s, tok := h.newSession(ident.ID, "test", "192.0.2.1")
+	// The step shows only the scopes that the client has. Thus the client gets the
+	// requested scopes.
+	ctx := context.Background()
+	c, err := h.s.Q().GetClient(ctx, h.ten.ID, "cli_third")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Scopes = []string{"openid", "profile", "phone", "orders:read"}
+	if err := h.s.Q().UpdateClient(ctx, c, c.Version); err != nil {
+		t.Fatal(err)
+	}
 	b, flowID := h.startConsent(s, tok, "openid", "profile", "phone", "orders:read")
 	name, nodes := stepOf(t, b.do("GET", "/v1/flows/"+flowID, nil, nil))
 	if name != "consent" || len(nodes) != 7 {

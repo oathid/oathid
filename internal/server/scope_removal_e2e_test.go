@@ -337,3 +337,84 @@ func TestScopeAddBackLimitsEarlierGrantsEndToEnd(t *testing.T) {
 	}
 	expectConsentStep(t, run.get(), []string{"openid", "email"})
 }
+
+// TestConsentStepShowsCurrentScopesEndToEnd: the consent step shows only the
+// requested scopes that the client has at each render. This also applies to the
+// consent flow of a session, which starts at the consent step. A denial records
+// these scopes. A consent
+// for the remaining scopes covers a request after a removal: the flow then has no
+// consent step. After the deletion of the client, the step shows no scope.
+func TestConsentStepShowsCurrentScopesEndToEnd(t *testing.T) {
+	e := newE2E(t)
+	e.addPartner()
+	version := 1
+	setScopes := func(scopes ...string) {
+		t.Helper()
+		hdr := map[string]string{"Authorization": "Bearer " + devKey, "If-Match": `"v` + strconv.Itoa(version) + `"`}
+		var patched map[string]any
+		if st := e.jsonDo("PATCH", e.adm.URL+"/admin/v1/tenants/"+e.tn.ID+"/clients/"+partnerClient,
+			map[string]any{"scopes": scopes}, hdr, &patched); st != http.StatusOK {
+			t.Fatalf("PATCH the scopes %v: %d %v", scopes, st, patched)
+		}
+		version++
+	}
+	// A consent for openid.
+	run, loc := e.partnerAuthorize("openid", "st-a")
+	if run.flowID == "" {
+		t.Fatalf("authorize without a session: location %s", loc)
+	}
+	expectConsentStep(t, run.signIn("ada@example.com"), []string{"openid"})
+	st, f := run.submit("consent", map[string]any{"action": "accept"})
+	if st != http.StatusOK {
+		t.Fatalf("accept: %d %v", st, f)
+	}
+	run.tokens(run.code(f))
+
+	// With the session, the consent flow starts at the consent step. A removal while
+	// the step is open: a new read of the flow shows only openid.
+	if run, loc = e.partnerAuthorize("openid email", "st-b"); run.flowID == "" {
+		t.Fatalf("authorize with the session: location %s", loc)
+	}
+	expectConsentStep(t, run.get(), []string{"openid", "email"})
+	setScopes("openid", "profile", "offline_access")
+	expectConsentStep(t, run.get(), []string{"openid"})
+	if st, f = run.submit("consent", map[string]any{"action": "deny"}); st != http.StatusOK {
+		t.Fatalf("deny: %d %v", st, f)
+	}
+	var audits struct {
+		Data []struct {
+			Details map[string]any `json:"details"`
+		} `json:"data"`
+	}
+	if st := e.jsonDo("GET", e.adm.URL+"/admin/v1/tenants/"+e.tn.ID+"/audit-events?action=consent.denied", nil,
+		map[string]string{"Authorization": "Bearer " + devKey}, &audits); st != http.StatusOK || len(audits.Data) == 0 {
+		t.Fatalf("audit events consent.denied: %d %+v", st, audits)
+	}
+	if got, _ := audits.Data[0].Details["scopes"].([]any); len(got) != 1 || got[0] != "openid" {
+		t.Fatalf("scopes of the event consent.denied: %v", audits.Data[0].Details)
+	}
+
+	// The client loses email before the consent step of a sign-in. The consent for
+	// openid covers the remaining scopes: no consent step, and a code for openid.
+	setScopes("openid", "email", "profile", "offline_access")
+	e.newBrowser()
+	if run, loc = e.partnerAuthorize("openid email", "st-c"); run.flowID == "" {
+		t.Fatalf("authorize without a session: location %s", loc)
+	}
+	setScopes("openid", "profile", "offline_access")
+	if tok := run.tokens(run.code(run.signIn("ada@example.com"))); tok["scope"] != "openid" {
+		t.Fatalf("tokens without a consent step: %v", tok)
+	}
+
+	// The client is deleted while the consent step is open: the step shows no scope.
+	if run, loc = e.partnerAuthorize("openid profile", "st-d"); run.flowID == "" {
+		t.Fatalf("authorize with the session: location %s", loc)
+	}
+	expectConsentStep(t, run.get(), []string{"openid", "profile"})
+	resp, body := e.do("DELETE", e.adm.URL+"/admin/v1/tenants/"+e.tn.ID+"/clients/"+partnerClient, nil,
+		map[string]string{"Authorization": "Bearer " + devKey})
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete the client: %d %s", resp.StatusCode, body)
+	}
+	expectConsentStep(t, run.get(), nil)
+}

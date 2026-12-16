@@ -18,6 +18,6 @@
   `refresh_token_grant_removed`.
 - A refresh with a `scope` parameter ignores a scope that the client does not have.
 - The audit event `client.updated` records `tokens_scope_reduced`,
-  `codes_scope_reduced` and `consents_reduced`. These are the counts of the changed
-  refresh tokens, codes and consents. Each count is in the event only if it is more
-  than 0.
+  `codes_scope_reduced`, `consents_reduced` and `consents_revoked`. These are the
+  counts of the changed refresh tokens and codes, of the consents that keep a scope,
+  and of the revoked consents. Each count is in the event only if it is more than 0.

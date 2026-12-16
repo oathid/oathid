@@ -361,16 +361,17 @@ paths:
           client lose each scope that the client loses or gets. While the client does
           not have a scope, no grant can hold it correctly. Thus a scope that the
           client gets again does not come back through an earlier grant.
-        - A consent without scopes is revoked. The next authorization request with a
-          scope that the consent lost shows the consent step.
+        - A consent without scopes is revoked. For a client without the first-party
+          flag, the next authorization request with a scope that the consent lost
+          shows the consent step.
         - If the client has the grant `refresh_token`, a removal of `offline_access`
           revokes the refresh tokens of the client. The cause is
           `refresh_token_grant_removed`. The codes stay, and the pending codes lose
           `offline_access`.
 
         The audit event `client.updated` records `tokens_scope_reduced`,
-        `codes_scope_reduced` and `consents_reduced`, each only if the count is more
-        than 0.
+        `codes_scope_reduced`, `consents_reduced` (the consents that keep a scope) and
+        `consents_revoked`, each only if the count is more than 0.
       parameters:
         - $ref: '#/components/parameters/IfMatch'
       requestBody:

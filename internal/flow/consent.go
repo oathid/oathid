@@ -35,6 +35,12 @@ type ConsentRequest struct {
 	// Granted and Denied tell the decision of the person.
 	Granted bool `json:"granted,omitempty"`
 	Denied  bool `json:"denied,omitempty"`
+	// shown are the scopes that the consent step shows: the requested scopes that
+	// the client has at the time of the render. The view of the step sets them
+	// before each render, and viewed tells that it did. The flow does not store
+	// them.
+	shown  []string
+	viewed bool
 }
 
 // StartConsentFlow starts a browser sign_in flow at the consent step for the
@@ -191,7 +197,7 @@ func (o *op) denyConsent() error {
 	}
 	if err := audit.Write(o.ctx, o.q, o.t.ID, audit.Entry{
 		Action: "consent.denied", TargetType: "client", TargetID: o.f.ClientID, Actor: o.consentActor(),
-		Details: map[string]any{"identity_id": nilIfEmpty(o.d.IdentityID), "scopes": nonNilList(cr.Scopes)},
+		Details: map[string]any{"identity_id": nilIfEmpty(o.d.IdentityID), "scopes": nonNilList(c.KeepScopes(cr.Scopes))},
 	}); err != nil {
 		return err
 	}

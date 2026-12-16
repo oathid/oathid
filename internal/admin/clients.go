@@ -552,8 +552,9 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 //     of the tokens applies. For a client without the first-party flag, the next
 //     authorization request with a scope of the drop set shows the consent step.
 //
-// The function writes three counts to details, each only if it is more than 0:
-// tokens_scope_reduced, codes_scope_reduced and consents_reduced.
+// The function writes four counts to details, each only if it is more than 0:
+// tokens_scope_reduced, codes_scope_reduced, consents_reduced (the consents that
+// keep a scope) and consents_revoked.
 func applyScopeChange(ctx context.Context, q *store.Q, tid, cid string, from, to []string, details map[string]any) error {
 	var drop []string
 	for _, s := range from {
@@ -582,11 +583,15 @@ func applyScopeChange(ctx context.Context, q *store.Q, tid, cid string, from, to
 	if n > 0 {
 		details["codes_scope_reduced"] = n
 	}
-	if n, err = q.RemoveConsentScopes(ctx, tid, cid, drop); err != nil {
+	reduced, revoked, err := q.RemoveConsentScopes(ctx, tid, cid, drop)
+	if err != nil {
 		return err
 	}
-	if n > 0 {
-		details["consents_reduced"] = n
+	if reduced > 0 {
+		details["consents_reduced"] = reduced
+	}
+	if revoked > 0 {
+		details["consents_revoked"] = revoked
 	}
 	return nil
 }
