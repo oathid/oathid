@@ -4,11 +4,30 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
+	"time"
 	"unicode"
 
+	"github.com/oathid/oathid/ext/directory"
 	"github.com/oathid/oathid/internal/store"
 )
+
+// ModuleDirectory is the value of the member module of a migrate_credential hook
+// that does the check of the password with a bind to the directory module of the
+// tenant (record 0032, item 71).
+const ModuleDirectory = "directory"
+
+// Directories gives the directory module of a tenant. connectors.Set implements it.
+type Directories interface {
+	// TenantDirectory returns the directory module of the tenant and the request
+	// for its calls.
+	TenantDirectory(tenantID string, modules map[string]string, configs map[string]json.RawMessage) (directory.Directory, directory.Request, error)
+}
+
+// SetDirectories sets the directory modules for the migrate_credential hooks with
+// the module directory. Call it before the first hook call.
+func (c *Client) SetDirectories(d Directories) { c.directories = d }
 
 // The actions of a migrate_credential result.
 const (
@@ -62,6 +81,7 @@ var (
 	errNoIdentity          = errors.New("the result has the action migrate, but no identity")
 	errNoRequestIdentifier = errors.New("the identifiers of the result do not contain the identifier of the request")
 	errDuplicateIdentifier = errors.New("the identifiers of the result contain one identifier two times")
+	errNoDirectories       = errors.New("hooks: the migrate_credential hook names a module that this process does not have")
 )
 
 // MigrateCredential calls the migrate_credential hook for a password sign-in with an
@@ -76,10 +96,15 @@ var (
 //   - Identifiers that contain one identifier two times
 //
 // If the tenant has no migrate_credential hook, the result is the action not_found.
+// A hook with the module directory does the check with the directory module of the
+// tenant (migrateDirectory).
 func (c *Client) MigrateCredential(ctx context.Context, t *store.Tenant, r MigrateRequest) (MigrateResult, error) {
 	hc := t.Settings.Hooks.MigrateCredential
-	if hc == nil || hc.URL == "" {
+	if !hc.Configured() {
 		return MigrateResult{Action: NotFoundAction}, nil
+	}
+	if hc.URL == "" {
+		return c.migrateDirectory(ctx, t, hc, r)
 	}
 	if !c.dev && !strings.HasPrefix(hc.URL, "https://") {
 		logFailure(ctx, MigrateCredentialHook, t.ID, errNotHTTPS)
@@ -126,6 +151,70 @@ func (c *Client) MigrateCredential(ctx context.Context, t *store.Tenant, r Migra
 		}
 	}
 	return res, nil
+}
+
+// migrateDirectory does the check of the password with a bind to the directory
+// module of the tenant, in place of a hook call (record 0032, items 41 and 71):
+//   - The password is correct: the action migrate with the traits of the account.
+//     The identifier of the request stays unverified: the directory does not prove
+//     that the person owns the address.
+//   - The password is not correct: the action reject.
+//   - The directory has no account with the identifier: the action not_found.
+//   - A different error: the failure policy of the hook.
+//
+// The timeout, the failure policy and the circuit breaker of the hook apply. The
+// breaker does not count the first three results. It also does not count
+// directory.ErrAmbiguous (more than one account has the identifier): the person
+// selects the identifier, thus a count would let a person open the breaker of the
+// tenant. That error gives the failure policy and a warning in the log. No log line
+// contains the identifier or the password.
+func (c *Client) migrateDirectory(ctx context.Context, t *store.Tenant, hc *store.HookConfig, r MigrateRequest) (MigrateResult, error) {
+	if hc.Module != ModuleDirectory || c.directories == nil {
+		logFailure(ctx, MigrateCredentialHook, t.ID, errNoDirectories)
+		return MigrateFailure(t)
+	}
+	ok, trial := c.breakers.allow(t.ID, MigrateCredentialHook)
+	if !ok {
+		logFailure(ctx, MigrateCredentialHook, t.ID, errOpen)
+		return MigrateFailure(t)
+	}
+	timeout := time.Duration(hc.TimeoutMS) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	acct, err := c.authenticate(cctx, t, r)
+	cancel()
+	failure := err
+	if errors.Is(err, directory.ErrNoAccount) || errors.Is(err, directory.ErrWrongPassword) || errors.Is(err, directory.ErrAmbiguous) {
+		failure = nil
+	}
+	c.breakers.done(t.ID, MigrateCredentialHook, trial, outcomeOf(ctx, failure))
+	switch {
+	case err == nil:
+		return MigrateResult{Action: MigrateAction, Traits: acct.Traits,
+			Identifiers: []MigratedIdentifier{{Type: r.IdentifierType, Value: r.IdentifierValue}}}, nil
+	case errors.Is(err, directory.ErrNoAccount):
+		return MigrateResult{Action: NotFoundAction}, nil
+	case errors.Is(err, directory.ErrWrongPassword):
+		return MigrateResult{Action: RejectAction}, nil
+	case errors.Is(err, directory.ErrAmbiguous):
+		slog.WarnContext(ctx, "migrate_credential: more than one account of the directory has the identifier: correct the directory or login_attribute",
+			"tenant", t.ID)
+		return MigrateFailure(t)
+	}
+	logFailure(ctx, MigrateCredentialHook, t.ID, err)
+	return MigrateFailure(t)
+}
+
+// authenticate does the check of the password with the directory module of the
+// tenant.
+func (c *Client) authenticate(ctx context.Context, t *store.Tenant, r MigrateRequest) (directory.Account, error) {
+	d, req, err := c.directories.TenantDirectory(t.ID, t.Settings.Modules, t.Settings.ModuleConfig)
+	if err != nil {
+		return directory.Account{}, err
+	}
+	return d.Authenticate(ctx, req, r.IdentifierValue, r.Password)
 }
 
 // MigrateFailure returns the result of the failure policy of the migrate_credential

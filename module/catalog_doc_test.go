@@ -51,6 +51,7 @@ func TestCatalogPage(t *testing.T) {
 		"email.Sender/v1":           "github.com/oathid/oathid/ext/email",
 		"sms.Sender/v1":             "github.com/oathid/oathid/ext/sms",
 		"social.Provider/v1":        "github.com/oathid/oathid/ext/social",
+		"directory.Directory/v1":    "github.com/oathid/oathid/ext/directory",
 	}
 	for _, i := range module.Interfaces() {
 		status := "Current"

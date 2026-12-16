@@ -42,7 +42,7 @@ import (
 // version is necessary for a module, an older core does not have its variable. Then
 // the Go compiler stops the build of the binary with this message:
 //
-//	undefined: module.CoreAPIv1_4
+//	undefined: module.CoreAPIv1_5
 //
 // In a new major version of the core API, the core removes the variables of the
 // previous major version. Then the build of a module for the previous major version
@@ -70,10 +70,13 @@ var (
 	// tenant. These are the member "x-oathid-host" of a configuration schema, and
 	// the methods TenantHTTPClient and Dial of Context.
 	CoreAPIv1_3 = APIVersion{major: 1, minor: 3}
+	// CoreAPIv1_4 is the core API version 1.4: the interface
+	// directory.Directory/v1.
+	CoreAPIv1_4 = APIVersion{major: 1, minor: 4}
 )
 
 // CoreAPI returns the newest core API version of this core.
-func CoreAPI() APIVersion { return CoreAPIv1_3 }
+func CoreAPI() APIVersion { return CoreAPIv1_4 }
 
 // Major returns the major version.
 func (v APIVersion) Major() int { return v.major }

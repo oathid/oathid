@@ -81,7 +81,8 @@ type HookSettings struct {
 	BeforeToken        *HookConfig `json:"before_token,omitempty"`
 	// MigrateCredential moves an account of an earlier store at its first sign-in
 	// with a password (issue #43). Its request contains the password, thus its URL
-	// uses https.
+	// uses https. In place of a URL, the module "directory" does the check of the
+	// password with a bind to the directory module of the tenant (issue #38).
 	MigrateCredential *HookConfig `json:"migrate_credential,omitempty"`
 }
 
@@ -91,7 +92,14 @@ type HookConfig struct {
 	TimeoutMS     int    `json:"timeout_ms,omitempty"`
 	FailurePolicy string `json:"failure_policy,omitempty"`
 	Secret        string `json:"secret,omitempty"`
+	// Module is "directory" for a migrate_credential hook without a URL: OathID
+	// does the check of the password with the directory module of the tenant. It
+	// is empty for a hook with a URL.
+	Module string `json:"module,omitempty"`
 }
+
+// Configured tells if the hook has a URL or a module.
+func (h *HookConfig) Configured() bool { return h != nil && (h.URL != "" || h.Module != "") }
 
 // The default lifetimes.
 const (

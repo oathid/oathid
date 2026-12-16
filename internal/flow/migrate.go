@@ -25,7 +25,8 @@ import (
 //     unknown, as for each sign-in (record 0032, item 12).
 //   - At the submit of the password, the risk engine evaluates the submit first.
 //     Then the hook gets the identifier and the password, if the identifier is not
-//     in the store. The call occurs before the transaction of the submit. Thus no
+//     in the store. A hook with the module directory does the check with a bind to
+//     the directory module of the tenant, with the same results (hooks package). The call occurs before the transaction of the submit. Thus no
 //     transaction and no lock of a row waits for the hook.
 //   - migrate: OathID makes the identity from the traits of the result, with an
 //     Argon2id hash of the password. Then the sign-in continues, and the
@@ -53,10 +54,10 @@ type migrateCall struct {
 	err             error
 }
 
-// migrateConfigured tells if the tenant has a migrate_credential hook.
+// migrateConfigured tells if the tenant has a migrate_credential hook: a URL, or the
+// module directory (record 0032, item 71).
 func (e *Engine) migrateConfigured(t *store.Tenant) bool {
-	hc := t.Settings.Hooks.MigrateCredential
-	return hc != nil && hc.URL != "" && e.d.Hooks != nil
+	return t.Settings.Hooks.MigrateCredential.Configured() && e.d.Hooks != nil
 }
 
 // migrateHook tells if the flow calls the migrate_credential hook for an unknown

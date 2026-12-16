@@ -128,3 +128,13 @@ the traits or the hash of the second line.
 | `identifier_taken` | A different identity has the identifier. |
 | `invalid` | The identity schema does not accept the traits. |
 | `invalid_data` | The database does not accept a value of the line, for example the character U+0000 in a trait. |
+
+## Import the accounts of a directory
+
+A tenant with a directory module (the slot `directory`) can import the accounts of its
+directory without a file. Send the JSON body `{"source": "directory"}` with
+`Content-Type: application/json` in place of the NDJSON body. OathID reads the accounts
+and makes one line for each account, without a password hash. Then the same job, the
+same rules and the same line errors apply. No identifier has the verified state.
+[Connect to LDAP and Active Directory](ldap-directory.md) gives the configuration and
+the procedure.

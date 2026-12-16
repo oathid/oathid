@@ -247,3 +247,32 @@ func schemaError(err error, props map[string]bool) *lineError {
 	}
 	return fieldErr(f.Code, field)
 }
+
+// DirectoryLine makes the import line of an account of a directory (record 0032,
+// item 71). The line has the traits of the account and an identifier for each
+// identifier trait of the schema (props) that has a text value. Each identifier is
+// unverified: the directory does not prove that the person owns the address. The
+// line has no credentials: a directory gives no password hashes. The worker applies
+// the rules of each line to the line. A line that is longer than MaxLine gets no
+// data, thus the error line_too_long.
+func DirectoryLine(props []identity.Property, traits json.RawMessage) []byte {
+	var values map[string]any
+	if json.Unmarshal(traits, &values) != nil || values == nil {
+		values = map[string]any{}
+		traits = json.RawMessage("{}")
+	}
+	ids := []map[string]any{}
+	for _, p := range props {
+		if p.Identifier == "" {
+			continue
+		}
+		if v, ok := values[p.Name].(string); ok && v != "" {
+			ids = append(ids, map[string]any{"type": p.Identifier, "value": v, "verified": false})
+		}
+	}
+	line, err := json.Marshal(map[string]any{"traits": traits, "identifiers": ids})
+	if err != nil || len(line) > MaxLine {
+		return nil
+	}
+	return line
+}

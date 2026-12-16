@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/oathid/oathid/ext/audit"
+	"github.com/oathid/oathid/ext/directory"
 	"github.com/oathid/oathid/ext/email"
 	"github.com/oathid/oathid/ext/intelligence"
 	"github.com/oathid/oathid/ext/keys"
@@ -86,6 +87,12 @@ var (
 	SocialProviderV1 = define[social.Provider](InterfaceInfo{
 		ID: "social.Provider/v1", Since: CoreAPIv1_1,
 	})
+	// DirectoryV1 is directory.Directory/v1: a directory module reads the accounts
+	// of a directory, for example LDAP or Active Directory, and does a check of the
+	// password of an account. The slot has no built-in module.
+	DirectoryV1 = define[directory.Directory](InterfaceInfo{
+		ID: "directory.Directory/v1", Slot: SlotDirectory, Since: CoreAPIv1_4,
+	})
 )
 
 // The slots: the members of settings.modules of a tenant.
@@ -96,6 +103,8 @@ const (
 	SlotEmailSender = "email.sender"
 	// SlotSMSProvider selects the SMS sender of the tenant.
 	SlotSMSProvider = "sms.provider"
+	// SlotDirectory selects the directory of the tenant.
+	SlotDirectory = "directory"
 )
 
 var (

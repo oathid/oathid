@@ -72,6 +72,9 @@ type Client struct {
 	breakers *breakers
 	// dev is the dev role: the migrate_credential hook can then use an http URL.
 	dev bool
+	// directories gives the directory module of a tenant for a
+	// migrate_credential hook with the module directory.
+	directories Directories
 }
 
 // New makes a hook client.
