@@ -61,6 +61,9 @@ func tenantHosts(t *Tenant) (hostsOfTenant, error) {
 				Detail: "the domain has the default port of the scheme of the issuer: remove the port"}
 		}
 		dh := hostname.Canonical(d)
+		if dh == "" {
+			return h, &HostError{Field: "domain", Code: "invalid", Detail: "the domain is a host and an optional port"}
+		}
 		h.domain, h.domainHost = &d, &dh
 	}
 	h.issuerHost = hostname.URLHost(t.Issuer)

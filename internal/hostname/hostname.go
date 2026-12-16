@@ -88,10 +88,14 @@ func splitHostPort(hostport string) (host, port string, ok bool) {
 		return ip.String(), port, true
 	}
 	host = strings.TrimSuffix(host, ".")
-	if host == "" || len(host) > 253 || strings.ContainsAny(host, "/?#@[]: \t") {
+	// The length limit of the ASCII form applies to ASCII input here. For Unicode
+	// input, the check of the ASCII form below applies: a valid IDN can have more
+	// UTF-8 bytes than its ASCII form.
+	ascii := isASCII(host)
+	if host == "" || ascii && len(host) > 253 || strings.ContainsAny(host, "/?#@[]: \t") {
 		return "", "", false
 	}
-	if isASCII(host) && !strings.Contains(strings.ToLower(host), "xn--") {
+	if ascii && !strings.Contains(strings.ToLower(host), "xn--") {
 		host = strings.ToLower(host)
 		if !validLabels(host) {
 			return "", "", false
@@ -104,6 +108,11 @@ func splitHostPort(hostport string) (host, port string, ok bool) {
 		// The ASCII form obeys the rules of an ASCII host name: IDNA does not
 		// refuse an empty label or a long label.
 		host = strings.ToLower(strings.TrimSuffix(a, "."))
+		// Some Unicode input gives an ASCII form that the IDNA rules refuse. The
+		// result must be stable: the ASCII form of the result is the same value.
+		if b, err := idna.Lookup.ToASCII(host); err != nil || b != host {
+			return "", "", false
+		}
 		if len(host) > 253 || !validLabels(host) {
 			return "", "", false
 		}

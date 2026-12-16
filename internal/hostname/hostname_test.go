@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/net/idna"
+
 	"github.com/oathid/oathid/internal/hostname"
 )
 
@@ -44,6 +46,13 @@ func TestCanonical(t *testing.T) {
 		{"ü." + strings.Repeat("a", 64) + ".example", "", ""},
 		{"ü." + strings.Repeat("a", 63) + ".example", "xn--tda." + strings.Repeat("a", 63) + ".example", "xn--tda." + strings.Repeat("a", 63) + ".example"},
 		{"a!b.example.com", "", ""},
+		// Some Unicode input has an ASCII form that the IDNA rules refuse.
+		{"ℶA", "", ""},
+		{"ℶa.example", "", ""},
+		{"a.ℶA.example:8443", "", ""},
+		// The limit of 253 bytes applies to the ASCII form. A valid IDN can have more
+		// UTF-8 bytes than its ASCII form.
+		{strings.Repeat("ü.", 40) + "example", "", ""},
 		// IPv6: each spelling of one address has one canonical form. A zone is not
 		// permitted. An IPv4-mapped address stays an IPv6 address.
 		{"[0:0:0:0:0:0:0:1]:8443", "::1", "[::1]:8443"},
@@ -79,5 +88,27 @@ func TestCanonical(t *testing.T) {
 	}
 	if got := hostname.URLHost("https://ALPHA.example.com.:8443/t/x"); got != "alpha.example.com" {
 		t.Errorf("URLHost = %q", got)
+	}
+}
+
+// TestCanonicalLongIDN: the limit of 253 bytes applies to the ASCII form of a Unicode
+// host name. A valid IDN can have more than 253 UTF-8 bytes and an ASCII form of 253
+// bytes or less.
+func TestCanonicalLongIDN(t *testing.T) {
+	label := strings.Repeat("é", 50)
+	in := strings.Join([]string{label, label, label, label}, ".")
+	if len(in) <= 253 {
+		t.Fatalf("the test host has %d bytes, want more than 253", len(in))
+	}
+	want, err := idna.Lookup.ToASCII(in)
+	if err != nil || len(want) > 253 {
+		t.Fatalf("ASCII form: %q %v", want, err)
+	}
+	if got := hostname.Canonical(in); got != want {
+		t.Errorf("Canonical(long IDN) = %q, want %q", got, want)
+	}
+	// ASCII input over 253 bytes stays refused.
+	if got := hostname.Canonical(strings.Repeat("a.", 127) + "a"); got != "" {
+		t.Errorf("Canonical(255 ASCII bytes) = %q, want empty", got)
 	}
 }
