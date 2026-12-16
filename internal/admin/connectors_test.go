@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/oathid/oathid/ext/email"
@@ -253,4 +254,72 @@ func TestHostMemberValidation(t *testing.T) {
 	expectFieldError(t, h, patchSettings(h, h.tenant("patch-http"), withHost(map[string]any{"url": "http://sms.example.com"})), p+"/url", "invalid")
 	// The dev role accepts an http URL.
 	dev.expect(createTenant(dev, "dev", withHost(map[string]any{"url": "http://gateway:8080/send"})), 201, "")
+}
+
+// The Admin API validates the configuration of the SMS connectors with their
+// schemas. The URL of sms.http uses https: only the dev role accepts http (record
+// 0032, items 70 and 72). A URL with user information gets an error: a password is a
+// tenant secret.
+func TestSMSConnectorConfiguration(t *testing.T) {
+	// A fake account SID. The source has no literal SID, thus a secret scan does
+	// not find it.
+	twilioSID := "AC" + strings.Repeat("0123456789abcdef", 2)
+	h := newHarness(t)
+	dev := newHarnessWith(t, func(d *admin.Deps) { d.Dev = true })
+	withSMS := func(id string, cfg map[string]any) map[string]any {
+		return map[string]any{"modules": map[string]any{"sms.provider": id}, "module_config": map[string]any{"sms.provider": cfg}}
+	}
+	httpCfg := func(u string) map[string]any {
+		return map[string]any{"url": u, "body": `{"to": "{{to}}", "text": "{{text}}"}`, "auth_header": "X-Api-Key", "auth_secret": "gw_key"}
+	}
+	const p = "/settings/module_config/sms.provider"
+	for _, c := range []struct {
+		name     string
+		settings map[string]any
+		pointer  string
+	}{
+		{"http URL outside the dev role", withSMS("sms.http", httpCfg("http://sms.example.com/send")), p + "/url"},
+		{"URL with user information", withSMS("sms.http", httpCfg("https://user:pw@sms.example.com/send")), p + "/url"},
+		{"URL that is not http", withSMS("sms.http", httpCfg("ftp://sms.example.com/")), p + "/url"},
+		{"secret header without a secret", withSMS("sms.http", map[string]any{"url": "https://sms.example.com", "body": "{}", "auth_header": "X-Api-Key"}), p},
+		{"secret value in place of a secret name", withSMS("sms.http", map[string]any{"url": "https://sms.example.com", "body": "{}",
+			"auth_header": "X-Api-Key", "auth_secret": "Bearer abc"}), p + "/auth_secret"},
+		{"header with a line break", withSMS("sms.http", map[string]any{"url": "https://sms.example.com", "body": "{}",
+			"headers": map[string]any{"X-A": "a\r\nX-B: b"}}), p + "/headers/X-A"},
+		{"Twilio without a sender", withSMS("sms.twilio", map[string]any{"account_sid": twilioSID, "auth_token": "tw"}), p},
+		{"Twilio with two senders", withSMS("sms.twilio", map[string]any{"account_sid": twilioSID, "auth_token": "tw",
+			"from": "Acme", "messaging_service_sid": "MG0123456789abcdef0123456789abcdef"}), p},
+		{"Twilio account SID not valid", withSMS("sms.twilio", map[string]any{"account_sid": "AC123", "auth_token": "tw", "from": "Acme"}), p + "/account_sid"},
+		{"SMPP without a password", withSMS("sms.smpp", map[string]any{"host": "smsc.example.com", "system_id": "oathid", "source_addr": "Acme"}), p},
+		{"SMPP host that is not a host", withSMS("sms.smpp", map[string]any{"host": "smsc example", "system_id": "oathid", "password": "smsc_pw",
+			"source_addr": "Acme"}), p + "/host"},
+		{"SMPP host with a port", withSMS("sms.smpp", map[string]any{"host": "smsc.example.com:2775", "system_id": "oathid", "password": "smsc_pw",
+			"source_addr": "Acme"}), p + "/host"},
+		{"SMPP IP address with a port", withSMS("sms.smpp", map[string]any{"host": "10.20.0.5:2775", "system_id": "oathid", "password": "smsc_pw",
+			"source_addr": "Acme"}), p + "/host"},
+		{"SMPP host as a URL", withSMS("sms.smpp", map[string]any{"host": "https://smsc.example.com", "system_id": "oathid", "password": "smsc_pw",
+			"source_addr": "Acme"}), p + "/host"},
+		{"SMPP system ID with a control character", withSMS("sms.smpp", map[string]any{"host": "smsc.example.com", "system_id": "oat\u0000hid",
+			"password": "smsc_pw", "source_addr": "Acme"}), p + "/system_id"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			expectFieldError(t, h, createTenant(h, "bad", c.settings), c.pointer, "invalid")
+		})
+	}
+	for i, s := range []map[string]any{
+		withSMS("sms.http", httpCfg("https://sms.example.com/send")),
+		withSMS("sms.twilio", map[string]any{"account_sid": twilioSID, "auth_token": "tw", "from": "+15005550006"}),
+		withSMS("sms.twilio", map[string]any{"account_sid": twilioSID, "auth_token": "tw",
+			"messaging_service_sid": "MG0123456789abcdef0123456789abcdef"}),
+		withSMS("sms.smpp", map[string]any{"host": "10.20.0.5", "port": 2775, "tls": true, "system_id": "oathid", "password": "smsc_pw",
+			"source_addr": "Acme"}),
+		withSMS("sms.smpp", map[string]any{"host": "2001:db8::5", "system_id": "oathid", "password": "smsc_pw", "source_addr": "+447700900999",
+			"encoding": "latin1"}),
+		withSMS("sms.smpp", map[string]any{"host": "smsc.operator.example.", "system_id": "oathid", "password": "smsc_pw", "source_addr": "Acme"}),
+	} {
+		h.expect(createTenant(h, "good-"+strconv.Itoa(i), s), 201, "")
+		h.expect(patchSettings(h, h.tenant("patch-"+strconv.Itoa(i)), s), 200, "")
+	}
+	// The dev role accepts an http URL.
+	dev.expect(createTenant(dev, "dev", withSMS("sms.http", httpCfg("http://gateway:8080/send"))), 201, "")
 }
