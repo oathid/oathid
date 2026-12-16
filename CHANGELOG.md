@@ -9,6 +9,20 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.33.13] - 2026-12-16
+
+### Changed
+
+- `oathid build` with `GOTOOLCHAIN=local` needs Go 1.27.5 or a newer version, the
+  version of the `go` line of the OathID release.
+
+### Security
+
+- OathID builds with Go 1.27.5, golang.org/x/net v0.64.0 and golang.org/x/crypto
+  v0.60.0. These versions contain the corrections of the public Go advisories
+  GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and
+  GO-2026-7052.
+
 ## [0.33.12] - 2026-12-16
 
 ### Security
@@ -1304,7 +1318,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.12...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.13...HEAD
+[0.33.13]: https://github.com/oathid/oathid/compare/v0.33.12...v0.33.13
 [0.33.12]: https://github.com/oathid/oathid/compare/v0.33.11...v0.33.12
 [0.33.11]: https://github.com/oathid/oathid/compare/v0.33.10...v0.33.11
 [0.33.10]: https://github.com/oathid/oathid/compare/v0.33.9...v0.33.10
