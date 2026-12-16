@@ -183,9 +183,12 @@ maintainer adds these items in one pull request:
 
 - A footer `Release-As: X.Y.Z` in the message of a commit. `X.Y.Z` must be the next minor
   version of the last tag: `0.(m+1).0` before 1.0, `X.(m+1).0` from 1.0. The footer makes
-  a release also for a commit of the type `docs` or `chore`. A different value stops the
-  release workflow and the CI with an error. A footer in a commit before the last tag
-  has no effect. `scripts/release/next-version.sh` applies these rules.
+  a release also for a commit of the type `docs` or `chore`. A footer with a version that
+  is not above the last tag belongs to a release that exists. Such a footer has no effect,
+  and the script gives a warning. Each other value stops the release workflow and the CI
+  with an error. Examples are a patch version and the minor version after the next one.
+  A footer in a commit before the last tag has no effect.
+  `scripts/release/next-version.sh` applies these rules.
 - The file `docs/releases/vX.Y.Z.md`. Its first line is a level-1 heading, for example
   `# v0.34.0: Preview 3`. This heading is the title of the GitHub release. The text after
   the heading comes before the section of the version in the release notes. Without
@@ -194,9 +197,10 @@ maintainer adds these items in one pull request:
   without a fragment.
 
 The CI of the pull request compares the footer with the last tag of `main`. It also makes
-sure that the next release has a fragment. If a different release gets the version of the
-footer before the merge, a footer in history blocks each subsequent release. Thus
-merge the pull request directly after its CI passes.
+sure that the next release has a fragment. A different release can get the version of the
+footer before the merge. Then the footer has no effect, and the release of the summary
+does not occur. Add a new commit with the next minor version in its footer, and rename
+the summary file to that version.
 
 ## Changelog
 

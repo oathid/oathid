@@ -68,8 +68,9 @@ jobs:
         run: scripts/release/next-version_test.sh
       - name: Tests of the release summary script
         run: scripts/release/summary_test.sh
-      # A Release-As footer that is not the next minor version stops
-      # next-version.sh with an error. The checkout of a pull request is its
+      # A Release-As footer above the last tag that is not the next minor
+      # version stops next-version.sh with an error. A footer that is not above
+      # the last tag gives only a warning. The checkout of a pull request is its
       # merge into main, thus the check uses the last tag of main. The release
       # workflow makes no release without a fragment: a docs commit with a
       # Release-As footer must add one.

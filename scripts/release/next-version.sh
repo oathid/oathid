@@ -18,12 +18,16 @@
 # A "Release-As: X.Y.Z" footer in a commit since the last tag gives the
 # version X.Y.Z, also for a commit of the type docs or chore. X.Y.Z must be
 # the next minor version of the last tag: 0.(m+1).0 before 1.0, X.(m+1).0
-# from 1.0 (v0.1.0 without a tag). A footer with a different value stops the
-# script with an error on stderr and exit status 1. A breaking change from 1.0
-# with such a footer also stops the script. A footer in a commit before the
-# last tag has no effect. Merge commits do not count. Only a git trailer
-# counts as a footer: a line of the last paragraph of the message. The name of
-# the footer is not case sensitive.
+# from 1.0 (v0.1.0 without a tag). A footer with a version that is not above
+# the last tag (the same version or a lower one) belongs to a release that
+# exists. Such a footer has no effect, and the script writes a warning on
+# stderr. Each other value stops the script with an error on stderr and exit
+# status 1. Examples are a patch version, a major version, the minor version
+# after the next one and a value that is not a version. A breaking change from
+# 1.0 with a valid footer also stops the script. A footer in a commit before the last tag has no
+# effect. Merge commits do not count. Only a git trailer counts as a footer: a
+# line of the last paragraph of the message. The name of the footer is not case
+# sensitive.
 set -eu
 ref=${1:-HEAD}
 
@@ -84,15 +88,30 @@ release_as=""
 tab=$(printf '\t')
 footers=$(git log --no-merges --format='%H%x09%(trailers:key=Release-As,separator=%x09)' "$range")
 # footer <commit> <trailer>: a Release-As footer must give the next minor
-# version.
+# version. A footer with a version that is not above the last tag belongs to a
+# release that exists. Such a footer has no effect: the script writes a
+# warning.
 footer() {
   value=$(printf '%s\n' "${2#*:}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
-  if [ "$value" != "$next_minor" ]; then
-    echo "next-version: the footer \"Release-As: $value\" of commit $1 is not valid." >&2
-    echo "  Release-As must give the next minor version of the last tag ${last:-(none)}: $next_minor." >&2
-    exit 1
+  if [ "$value" = "$next_minor" ]; then
+    release_as=$value
+    return
   fi
-  release_as=$value
+  if [ -n "$last" ] && printf '%s\n' "$value" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+    f_major=${value%%.*}
+    f_rest=${value#*.}
+    f_minor=${f_rest%%.*}
+    f_patch=${f_rest#*.}
+    if [ "$f_major" -lt "$major" ] ||
+      { [ "$f_major" -eq "$major" ] && [ "$f_minor" -lt "$minor" ]; } ||
+      { [ "$f_major" -eq "$major" ] && [ "$f_minor" -eq "$minor" ] && [ "$f_patch" -le "$patch" ]; }; then
+      echo "next-version: warning: the footer \"Release-As: $value\" of commit $1 is not above the last tag $last. It has no effect." >&2
+      return
+    fi
+  fi
+  echo "next-version: the footer \"Release-As: $value\" of commit $1 is not valid." >&2
+  echo "  Release-As must give the next minor version of the last tag ${last:-(none)}: $next_minor." >&2
+  exit 1
 }
 set -f
 while IFS= read -r record; do
