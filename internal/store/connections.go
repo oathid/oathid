@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -172,4 +173,18 @@ func (q *Q) HasConnectionAccounts(ctx context.Context, tenantID, connectionID st
 	err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM connection_accounts WHERE tenant_id = $1 AND connection_id = $2)`,
 		tenantID, connectionID).Scan(&has)
 	return has, err
+}
+
+// ---- SAML 2.0 assertions
+
+// UseSAMLAssertion records the ID of an assertion of the connection until its
+// expiry. It returns false if the connection used the ID before: a replay.
+func (q *Q) UseSAMLAssertion(ctx context.Context, tenantID, connectionID, assertionID string, expires time.Time) (bool, error) {
+	tag, err := q.db.Exec(ctx, `INSERT INTO saml_assertions (tenant_id, connection_id, assertion_id, expires_at)
+		VALUES ($1, $2, $3, $4) ON CONFLICT (tenant_id, connection_id, assertion_id) DO NOTHING`,
+		tenantID, connectionID, assertionID, expires)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
 }

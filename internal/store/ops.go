@@ -429,11 +429,12 @@ var expiredRows = []cleanupStmt{
 	{"refresh_tokens", `tenant_id = $1 AND expires_at < $2::timestamptz - interval '1 day'`},
 	{"outbox", `tenant_id = $1 AND (delivered_at < $2::timestamptz - interval '7 days' OR failed_at < $2::timestamptz - interval '7 days')`},
 	{"client_assertions", `tenant_id = $1 AND expires_at < $2::timestamptz`},
+	{"saml_assertions", `tenant_id = $1 AND expires_at < $2::timestamptz`},
 	{"devices", `tenant_id = $1 AND (expires_at < $2::timestamptz - interval '1 day' OR revoked_at < $2::timestamptz - interval '1 day')`},
 }
 
-// DeleteExpired removes the expired flows, auth requests, refresh tokens and risk
-// signals of a tenant, and the devices that expired or were revoked more than one
+// DeleteExpired removes the expired flows, auth requests, refresh tokens, risk
+// signals and used assertion IDs of a tenant, and the devices that expired or were revoked more than one
 // day ago. The worker calls it on the pool, not in a transaction. It deletes in
 // batches (deleteBatches). An error of one table does not stop the other tables:
 // DeleteExpired returns all errors. When the context ends, it stops and adds the

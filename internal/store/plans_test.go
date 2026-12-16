@@ -84,6 +84,7 @@ var planUses = []planUse{
 	{sql: `SELECT ctid FROM refresh_tokens WHERE`, indexes: []string{"refresh_tokens_expiry_idx"}, customOnly: true},
 	{sql: `SELECT ctid FROM outbox WHERE`, indexes: []string{"outbox_delivered_idx", "outbox_failed_idx"}, customOnly: true},
 	{sql: `SELECT ctid FROM client_assertions WHERE`, indexes: []string{"client_assertions_expiry_idx"}, customOnly: true},
+	{sql: `SELECT ctid FROM saml_assertions WHERE`, indexes: []string{"saml_assertions_expiry_idx"}, customOnly: true},
 	{sql: `SELECT ctid FROM devices WHERE`, indexes: []string{"devices_expiry_idx", "devices_revoked_idx"}, customOnly: true},
 	{sql: `SELECT ctid FROM idempotency_keys WHERE`, indexes: []string{"idempotency_keys_created_idx"}, customOnly: true},
 }
@@ -482,6 +483,11 @@ func seedPlanData(t *testing.T, ctx context.Context, s *store.Store) {
 			SELECT $1, ` + idn + `, $1 || '_cli', 'sign-in', '1' FROM generate_series(0, $2 - 1) g`,
 		`INSERT INTO client_assertions (tenant_id, client_id, jti, expires_at)
 			SELECT $1, $1 || '_cli', 'jti_' || g,
+				CASE WHEN g % 100 = 0 THEN now() - interval '1 hour' ELSE now() + interval '5 minutes' END
+			FROM generate_series(0, $2 - 1) g`,
+		`INSERT INTO connections (tenant_id, id, type, name) SELECT $1, $1 || '_con', 'saml', 'IdP' WHERE $2::int > 0`,
+		`INSERT INTO saml_assertions (tenant_id, connection_id, assertion_id, expires_at)
+			SELECT $1, $1 || '_con', 'id-' || g,
 				CASE WHEN g % 100 = 0 THEN now() - interval '1 hour' ELSE now() + interval '5 minutes' END
 			FROM generate_series(0, $2 - 1) g`,
 	}

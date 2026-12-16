@@ -43,6 +43,12 @@ func SocialModule(connectionType string) string {
 	return ""
 }
 
+// Upstream tells if OathID supports connections of the type: oidc, oauth2 (the
+// social modules) or saml (SAML).
+func Upstream(connectionType string) bool {
+	return SocialModule(connectionType) != "" || connectionType == TypeSAML
+}
+
 // SocialConfig is the configuration of one connection for the modules social.oidc
 // and social.oauth2: the value of social.Connection.Config. The core makes it from
 // the connection and its preset (ConfigFor). It contains secrets: do not write it
@@ -477,20 +483,32 @@ func (c *cache) put(u string, e cacheEntry) {
 	c.entries[u] = e
 }
 
-// get returns the document of the URL. It reads the document again if the cache
-// has no copy, or if the copy is older than maxAge.
+// get returns the JSON document of the URL. It reads the document again if the
+// cache has no copy, or if the copy is older than maxAge.
 func (c *cache) get(ctx context.Context, hc *http.Client, u string, maxAge time.Duration) ([]byte, time.Time, error) {
+	return c.getWith(ctx, u, maxAge, func(ctx context.Context, u string) ([]byte, error) {
+		var raw json.RawMessage
+		if err := getJSON(ctx, hc, u, "", nil, &raw); err != nil {
+			return nil, err
+		}
+		return raw, nil
+	})
+}
+
+// getWith returns the document of the URL. If the cache has no copy, or if the copy
+// is older than maxAge, fetch reads the document again.
+func (c *cache) getWith(ctx context.Context, u string, maxAge time.Duration, fetch func(ctx context.Context, u string) ([]byte, error)) ([]byte, time.Time, error) {
 	c.mu.Lock()
 	e, ok := c.entries[u]
 	c.mu.Unlock()
 	if ok && c.now().Sub(e.at) < maxAge {
 		return e.body, e.at, nil
 	}
-	var raw json.RawMessage
-	if err := getJSON(ctx, hc, u, "", nil, &raw); err != nil {
+	body, err := fetch(ctx, u)
+	if err != nil {
 		return nil, time.Time{}, err
 	}
-	e = cacheEntry{body: raw, at: c.now()}
+	e = cacheEntry{body: body, at: c.now()}
 	c.mu.Lock()
 	c.put(u, e)
 	c.mu.Unlock()
