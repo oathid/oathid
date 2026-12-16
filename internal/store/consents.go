@@ -125,19 +125,17 @@ func (q *Q) DeleteConsentCodes(ctx context.Context, tenantID, identityID, client
 	return err
 }
 
-// RemoveConsentScopes removes the scopes removed from the active consents of the
-// client, after a removal of these scopes from the client. Thus a new grant of a
-// scope to the client shows the consent step again. A consent that loses all its
-// scopes is revoked: the row stays as the record. The database clock gives
+// RemoveConsentScopes removes the scopes drop from the active consents of the client.
+// The Admin API calls it when the client loses or gets these scopes. Thus a scope
+// that the client gets again shows the consent step again. A consent that loses all
+// its scopes is revoked: the row stays as the record. The database clock gives
 // updated_at and revoked_at. It does not revoke tokens. It returns the count of the
 // changed consents.
-func (q *Q) RemoveConsentScopes(ctx context.Context, tenantID, clientID string, removed []string) (int64, error) {
-	tag, err := q.db.Exec(ctx, `UPDATE consents SET
-		scopes = ARRAY(SELECT s FROM unnest(scopes) WITH ORDINALITY AS u(s, n) WHERE s <> ALL($3::text[])
-			GROUP BY s ORDER BY min(n)),
+func (q *Q) RemoveConsentScopes(ctx context.Context, tenantID, clientID string, drop []string) (int64, error) {
+	tag, err := q.db.Exec(ctx, `UPDATE consents SET scopes = `+dropScopesSQL+`,
 		revoked_at = CASE WHEN scopes <@ $3::text[] THEN now() END, updated_at = now()
 		WHERE tenant_id = $1 AND client_id = $2 AND revoked_at IS NULL AND scopes && $3::text[]`,
-		tenantID, clientID, nz(removed))
+		tenantID, clientID, nz(drop))
 	if err != nil {
 		return 0, err
 	}

@@ -88,33 +88,34 @@ func (q *Q) DeleteClientCodes(ctx context.Context, tenantID, clientID string, re
 	return tag.RowsAffected(), nil
 }
 
-// keepScopesSQL is the new value of a scopes column: the scopes that are also in
-// the parameter $3, in their sequence and without duplicates. This is the rule of
-// Client.KeepScopes when $3 is the result of KeepScopes for the client scopes.
-const keepScopesSQL = `ARRAY(SELECT s FROM unnest(scopes) WITH ORDINALITY AS u(s, n) WHERE s = ANY($3::text[])
+// dropScopesSQL is the new value of a scopes column: the scopes that are not in the
+// parameter $3, in their sequence and without duplicates.
+const dropScopesSQL = `ARRAY(SELECT s FROM unnest(scopes) WITH ORDINALITY AS u(s, n) WHERE s <> ALL($3::text[])
 	GROUP BY s ORDER BY min(n))`
 
-// LimitRefreshTokenScopes removes from the active refresh tokens of the client the
-// scopes that are not in keep. An active refresh token is not used, not revoked
-// and not expired. The other refresh tokens give no new tokens, thus their rows
-// stay as the record of the issue. It returns the count of the changed refresh
+// RemoveRefreshTokenScopes removes the scopes drop from the active refresh tokens of
+// the client. An active refresh token is not used and not revoked. The used and
+// revoked refresh tokens give no new tokens, thus their rows stay as the record of
+// the issue. The function also changes expired refresh tokens: such a change costs
+// little and has no clock difference. It returns the count of the changed refresh
 // tokens.
-func (q *Q) LimitRefreshTokenScopes(ctx context.Context, tenantID, clientID string, keep []string) (int64, error) {
-	tag, err := q.db.Exec(ctx, `UPDATE refresh_tokens SET scopes = `+keepScopesSQL+` WHERE tenant_id = $1
-		AND client_id = $2 AND revoked_at IS NULL AND used_at IS NULL AND expires_at > now()
-		AND NOT (scopes <@ $3::text[])`, tenantID, clientID, nz(keep))
+func (q *Q) RemoveRefreshTokenScopes(ctx context.Context, tenantID, clientID string, drop []string) (int64, error) {
+	tag, err := q.db.Exec(ctx, `UPDATE refresh_tokens SET scopes = `+dropScopesSQL+` WHERE tenant_id = $1
+		AND client_id = $2 AND revoked_at IS NULL AND used_at IS NULL AND scopes && $3::text[]`,
+		tenantID, clientID, nz(drop))
 	if err != nil {
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
 }
 
-// LimitCodeScopes removes the scopes that are not in keep from the pending codes of
-// the client. A pending code is not exchanged (done) and not expired. The used codes
-// give no tokens and stay. It returns the count of the changed codes.
-func (q *Q) LimitCodeScopes(ctx context.Context, tenantID, clientID string, keep []string) (int64, error) {
-	tag, err := q.db.Exec(ctx, `UPDATE auth_requests SET scopes = `+keepScopesSQL+` WHERE tenant_id = $1
-		AND client_id = $2 AND done AND expires_at > now() AND NOT (scopes <@ $3::text[])`, tenantID, clientID, nz(keep))
+// RemoveCodeScopes removes the scopes drop from the pending codes of the client. A
+// pending code is not exchanged (done). The used codes give no tokens and stay: the
+// token endpoint must find a used code that comes back. The function also changes
+// expired codes. It returns the count of the changed codes.
+func (q *Q) RemoveCodeScopes(ctx context.Context, tenantID, clientID string, drop []string) (int64, error) {
+	tag, err := q.db.Exec(ctx, `UPDATE auth_requests SET scopes = `+dropScopesSQL+` WHERE tenant_id = $1
+		AND client_id = $2 AND done AND scopes && $3::text[]`, tenantID, clientID, nz(drop))
 	if err != nil {
 		return 0, err
 	}
@@ -271,12 +272,24 @@ func (q *Q) LockSigningKeys(ctx context.Context, tenantID string) error {
 //   - A client loses the right to get the tokens of a person.
 //   - A client can send its tokens with less client authentication.
 func (q *Q) RevokeClientTokens(ctx context.Context, tenantID, clientID string, at time.Time) (int64, error) {
-	tag, err := q.db.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $3 WHERE tenant_id = $1 AND client_id = $2
-		AND revoked_at IS NULL`, tenantID, clientID, at)
+	n, err := q.RevokeRefreshTokensOfClient(ctx, tenantID, clientID, at)
 	if err != nil {
 		return 0, err
 	}
 	if _, err := q.db.Exec(ctx, `DELETE FROM auth_requests WHERE tenant_id = $1 AND client_id = $2`, tenantID, clientID); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// RevokeRefreshTokensOfClient revokes the refresh tokens of all identities for a
+// client and keeps its auth requests. It returns the count of the refresh tokens
+// that it revoked. RevokeClientTokens calls it. The Admin API also calls it alone
+// when the client loses the scope offline_access.
+func (q *Q) RevokeRefreshTokensOfClient(ctx context.Context, tenantID, clientID string, at time.Time) (int64, error) {
+	tag, err := q.db.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $3 WHERE tenant_id = $1 AND client_id = $2
+		AND revoked_at IS NULL`, tenantID, clientID, at)
+	if err != nil {
 		return 0, err
 	}
 	return tag.RowsAffected(), nil

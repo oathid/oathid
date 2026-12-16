@@ -166,7 +166,9 @@ func TestScopeRemovalNeedsConsentAgainEndToEnd(t *testing.T) {
 // then stores only the scopes that the client has. After the client gets the scope
 // again, the next authorization request with that scope shows the consent step. If
 // the client has none of the requested scopes at the accept, no consent is stored,
-// and the client gets invalid_scope.
+// and the client gets invalid_scope. The event consent.granted records the stored
+// scopes. A removal before the consent step: the step shows only the scopes that the
+// client has, or the flow has no consent step.
 func TestScopeRemovalDuringConsentStepEndToEnd(t *testing.T) {
 	e := newE2E(t)
 	e.addPartner()
@@ -233,12 +235,105 @@ func TestScopeRemovalDuringConsentStepEndToEnd(t *testing.T) {
 	if got := consentScopes(); !slices.Equal(got, []string{"openid"}) {
 		t.Fatalf("consent after the removal of email: %v", got)
 	}
+	var audits struct {
+		Data []struct {
+			Details map[string]any `json:"details"`
+		} `json:"data"`
+	}
+	if st := e.jsonDo("GET", e.adm.URL+"/admin/v1/tenants/"+e.tn.ID+"/audit-events?action=consent.granted", nil,
+		map[string]string{"Authorization": "Bearer " + devKey}, &audits); st != http.StatusOK || len(audits.Data) == 0 {
+		t.Fatalf("audit events consent.granted: %d %+v", st, audits)
+	}
+	if got, _ := audits.Data[0].Details["scopes"].([]any); len(got) != 1 || got[0] != "openid" {
+		t.Fatalf("scopes of the event consent.granted: %v", audits.Data[0].Details)
+	}
 	if tok := run.tokens(run.code(f)); tok["scope"] != "openid" {
 		t.Fatalf("tokens after the removal of email: %v", tok)
 	}
 	setScopes("openid", "email", "profile", "offline_access")
 	if run, loc = e.partnerAuthorize("openid email", "st-c"); run.flowID == "" {
 		t.Fatalf("no consent step after a new grant of email: location %s", loc)
+	}
+	expectConsentStep(t, run.get(), []string{"openid", "email"})
+
+	// A removal before the consent step, in a sign-in of a different person: the
+	// step shows only the scopes that the client has.
+	e.newBrowser()
+	if run, loc = e.partnerAuthorize("openid email", "st-d"); run.flowID == "" {
+		t.Fatalf("authorize without a session: location %s", loc)
+	}
+	setScopes("openid", "profile", "offline_access")
+	expectConsentStep(t, run.signIn("grace@example.com"), []string{"openid"})
+	// Without a remaining scope, the flow has no consent step, and the client gets
+	// invalid_scope.
+	setScopes("openid", "email", "profile", "offline_access")
+	e.newBrowser()
+	if run, loc = e.partnerAuthorize("email", "st-e"); run.flowID == "" {
+		t.Fatalf("authorize without a session: location %s", loc)
+	}
+	setScopes("openid", "profile", "offline_access")
+	f = run.signIn("linus@example.com")
+	resp, body = e.do("GET", e.local(run.redirectOf(f)), nil, nil)
+	if cb, err := url.Parse(resp.Header.Get("Location")); resp.StatusCode != http.StatusFound || err != nil ||
+		!strings.HasPrefix(cb.String(), partnerRedirect+"?") || cb.Query().Get("error") != "invalid_scope" {
+		t.Fatalf("authorize without a remaining scope before the consent step: %d %s %s", resp.StatusCode,
+			resp.Header.Get("Location"), body)
+	}
+}
+
+// TestScopeAddBackLimitsEarlierGrantsEndToEnd: a consent and a refresh token hold a
+// scope that the client does not have, for example from before this rule. The test
+// stores them directly. When the client gets the scope again, they lose it. A
+// refresh then gives tokens without the scope. The person sees the consent step for
+// the scope.
+func TestScopeAddBackLimitsEarlierGrantsEndToEnd(t *testing.T) {
+	e := newE2E(t)
+	e.addPartner()
+	ctx := context.Background()
+	hdr := func(v int) map[string]string {
+		return map[string]string{"Authorization": "Bearer " + devKey, "If-Match": `"v` + strconv.Itoa(v) + `"`}
+	}
+	clientURL := e.adm.URL + "/admin/v1/tenants/" + e.tn.ID + "/clients/" + partnerClient
+	if st := e.jsonDo("PATCH", clientURL, map[string]any{"scopes": []string{"openid", "profile", "offline_access"}}, hdr(1), nil); st != http.StatusOK {
+		t.Fatalf("PATCH without email: %d", st)
+	}
+	run, loc := e.partnerAuthorize("openid offline_access", "st-a")
+	if run.flowID == "" {
+		t.Fatalf("authorize without a session: location %s", loc)
+	}
+	expectConsentStep(t, run.signIn("ada@example.com"), []string{"openid", "offline_access"})
+	st, f := run.submit("consent", map[string]any{"action": "accept"})
+	if st != http.StatusOK {
+		t.Fatalf("accept: %d %v", st, f)
+	}
+	rt, _ := run.tokens(run.code(f))["refresh_token"].(string)
+	if rt == "" {
+		t.Fatal("no refresh token")
+	}
+	// The earlier grants: email in the consent and in the refresh token.
+	for _, q := range []string{
+		`UPDATE consents SET scopes = '{openid,email,offline_access}' WHERE tenant_id = $1 AND client_id = $2`,
+		`UPDATE refresh_tokens SET scopes = '{openid,email,offline_access}' WHERE tenant_id = $1 AND client_id = $2 AND revoked_at IS NULL AND used_at IS NULL`,
+	} {
+		if tag, err := e.s.Pool().Exec(ctx, q, e.tn.ID, partnerClient); err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("store an earlier grant: %v %v", tag, err)
+		}
+	}
+
+	if st := e.jsonDo("PATCH", clientURL, map[string]any{"scopes": []string{"openid", "email", "profile", "offline_access"}}, hdr(2), nil); st != http.StatusOK {
+		t.Fatalf("PATCH with email: %d", st)
+	}
+	stored, err := e.s.Q().GetRefreshTokenByHash(ctx, e.tn.ID, id.Hash(rt))
+	if err != nil || !slices.Equal(stored.Scopes, []string{"openid", "offline_access"}) {
+		t.Fatalf("refresh token after the new grant of email: %+v %v", stored, err)
+	}
+	var tok map[string]any
+	if st := e.form(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt}, "client_id": {partnerClient}}, &tok); st != http.StatusOK ||
+		tok["scope"] != "openid offline_access" {
+		t.Fatalf("refresh after the new grant of email: %d %v", st, tok)
+	}
+	if run, loc = e.partnerAuthorize("openid email", "st-b"); run.flowID == "" {
+		t.Fatalf("no consent step after the new grant of email: location %s", loc)
 	}
 	expectConsentStep(t, run.get(), []string{"openid", "email"})
 }

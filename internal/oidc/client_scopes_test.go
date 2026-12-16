@@ -108,9 +108,10 @@ func TestRefreshAppliesClientScopes(t *testing.T) {
 
 // TestRefreshScopeParameter examines the scope parameter of a refresh (RFC 6749
 // section 6). A request for fewer scopes gives tokens for these scopes, and the new
-// refresh token keeps the full grant. A scope outside the grant gives invalid_scope.
-// The tokens get only the requested scopes that the client has. If the client has
-// none of them, the refresh gives invalid_scope.
+// refresh token keeps the full grant. A scope of the client outside the grant gives
+// invalid_scope. The tokens get only the requested scopes that the client has, also
+// when the refresh token does not have a lost scope. If the client has none of them,
+// the refresh gives invalid_scope.
 func TestRefreshScopeParameter(t *testing.T) {
 	e := newEnv(t)
 	_, _, cookie := e.signIn("ada@example.com", "Ada Lovelace")
@@ -131,10 +132,18 @@ func TestRefreshScopeParameter(t *testing.T) {
 		t.Fatalf("stored scopes after a refresh for fewer scopes = %v", got)
 	}
 
-	// A scope outside the grant.
+	// A scope of the client outside the grant: invalid_scope. A scope that the
+	// client does not have is ignored.
+	e.setScopes(spaClient, "openid", "profile", "email", "offline_access", "address")
 	if st, body := e.refreshAs(spaClient, rt, "openid address"); st != http.StatusBadRequest || body["error"] != "invalid_scope" {
 		t.Fatalf("refresh for a scope outside the grant: %d %v", st, body)
 	}
+	e.setScopes(spaClient, "openid", "profile", "email", "offline_access")
+	st, body = e.refreshAs(spaClient, rt, "openid address")
+	if st != http.StatusOK || body["scope"] != "openid" {
+		t.Fatalf("refresh for a scope that the client does not have: %d %v", st, body)
+	}
+	rt = body["refresh_token"].(string)
 	// Only scopes of the grant that the client lost: invalid_scope. A refused
 	// refresh does not use the refresh token.
 	e.setScopes(spaClient, "openid", "profile", "offline_access")
@@ -152,8 +161,15 @@ func TestRefreshScopeParameter(t *testing.T) {
 	if at["scope"] != "openid" || idt["email"] != nil {
 		t.Fatalf("access token %v, ID token %v", at, idt)
 	}
-	if got := e.storedScopes(body["refresh_token"].(string)); !slices.Equal(got, []string{"openid", "profile", "offline_access"}) {
+	rt = body["refresh_token"].(string)
+	if got := e.storedScopes(rt); !slices.Equal(got, []string{"openid", "profile", "offline_access"}) {
 		t.Fatalf("stored scopes after the removal = %v", got)
+	}
+	// The refresh token does not have the lost scope: the request ignores it before
+	// the check against the refresh token.
+	st, body = e.refreshAs(spaClient, rt, "openid email")
+	if st != http.StatusOK || body["scope"] != "openid" {
+		t.Fatalf("refresh for a lost scope that the refresh token does not have: %d %v", st, body)
 	}
 }
 

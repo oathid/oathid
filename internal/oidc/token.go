@@ -338,18 +338,19 @@ func (p *Provider) refreshGrant(ctx context.Context, r *http.Request, t *store.T
 			return invalidGrant("the client does not have the scope offline_access")
 		}
 		// A request for fewer scopes gets only the requested scopes that the client
-		// has, as an authorization request (RFC 6749 section 3.3). A scope outside
-		// the refresh token gives invalid_scope (RFC 6749 section 6).
+		// has, as an authorization request (RFC 6749 section 3.3). The refresh token
+		// can be without a scope that the client lost: a change of the client scopes
+		// removes it. Thus a scope that the client does not have is ignored before
+		// the check. A scope of the client outside the refresh token gives
+		// invalid_scope (RFC 6749 section 6).
 		scopes := granted
 		if len(req.Scopes) > 0 {
 			scopes = nil
-			for _, s := range req.Scopes {
-				if !slices.Contains(rt.Scopes, s) {
+			for _, s := range c.KeepScopes(req.Scopes) {
+				if !slices.Contains(granted, s) {
 					return oidc.ErrInvalidScope().WithDescription("the scope is not a scope of the refresh token")
 				}
-				if slices.Contains(granted, s) && !slices.Contains(scopes, s) {
-					scopes = append(scopes, s)
-				}
+				scopes = append(scopes, s)
 			}
 			if len(scopes) == 0 {
 				return oidc.ErrInvalidScope().WithDescription("the client does not have the requested scopes")

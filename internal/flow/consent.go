@@ -83,12 +83,21 @@ func (o *op) askConsent() (bool, error) {
 	if c.FirstParty {
 		return false, nil
 	}
+	// An administrator can remove scopes from the client after the start of the flow.
+	// The consent step shows and examines only the requested scopes that the client
+	// has. Without such a scope, the flow has no consent step, and the authorization
+	// request then gives invalid_scope to the client.
+	scopes := c.KeepScopes(cr.Scopes)
+	if len(scopes) == 0 {
+		return false, nil
+	}
 	if !cr.Force {
-		covered, err := o.q.ConsentCovers(o.ctx, o.t.ID, o.d.IdentityID, c, cr.Scopes)
+		covered, err := o.q.ConsentCovers(o.ctx, o.t.ID, o.d.IdentityID, c, scopes)
 		if err != nil || covered {
 			return false, err
 		}
 	}
+	cr.Scopes = scopes
 	next := stepConsent
 	o.f.Step = &next
 	o.dirty = true
