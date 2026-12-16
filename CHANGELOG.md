@@ -9,6 +9,25 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-16
+
+### Changed
+
+- The outbox worker stops a delivery after 30 seconds and records a failed attempt. An
+  email or SMS module must stop `Send` when its context ends.
+- If the OathID process stops unexpectedly, the outbox entries that its worker claimed
+  are due again after 65 seconds or less.
+- If the delivery of a message starts before the deletion of the identity, the message
+  can go out up to 30 seconds after the deletion.
+- Without `OATHID_SMTP_URL` outside the dev role, the worker examines each email that it
+  keeps in the outbox again after 10 minutes. After a change of the configuration, the
+  worker sends these emails in 10 minutes or less.
+
+### Security
+
+- The outbox worker delivers the emails, the SMS messages and the webhooks outside its
+  claim transaction. Thus the deletion of an identity does not wait for a delivery.
+
 ## [0.36.0] - 2026-12-16
 
 ### Changed
@@ -1430,7 +1449,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/oathid/oathid/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/oathid/oathid/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/oathid/oathid/compare/v0.34.1...v0.35.0
 [0.34.1]: https://github.com/oathid/oathid/compare/v0.34.0...v0.34.1
