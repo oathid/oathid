@@ -120,7 +120,7 @@ func TestMigrationEarlierRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := s.Migrate(ctx)
-	expectRefused(t, "earlier release", err, "no checksum", "0001_init.sql", "0015_api_key_all_tenants.sql")
+	expectRefused(t, "earlier release", err, "no checksum", "0001_init.sql", "0014_saml_assertions.sql")
 	if n := migrationCount(t, ctx, s); n != before {
 		t.Fatalf("schema_migrations has %d rows, want %d", n, before)
 	}
@@ -129,9 +129,9 @@ func TestMigrationEarlierRelease(t *testing.T) {
 	expectRefused(t, "earlier release, second start", err, "no checksum", "0001_init.sql")
 
 	s = storetest.New(t)
-	if _, err := s.Pool().Exec(ctx, `UPDATE schema_migrations SET checksum = NULL WHERE version = '0003_id_collation'`); err != nil {
+	if _, err := s.Pool().Exec(ctx, `UPDATE schema_migrations SET checksum = NULL WHERE version = '0006_devices'`); err != nil {
 		t.Fatal(err)
 	}
 	_, err = s.Migrate(ctx)
-	expectRefused(t, "row without a checksum", err, "no checksum (applied by an earlier release): 0003_id_collation.sql")
+	expectRefused(t, "row without a checksum", err, "no checksum (applied by an earlier release): 0006_devices.sql")
 }

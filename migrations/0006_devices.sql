@@ -32,3 +32,8 @@ CREATE TABLE devices (
     FOREIGN KEY (tenant_id, identity_id) REFERENCES identities (tenant_id, id) ON DELETE CASCADE
 );
 CREATE INDEX devices_identity_idx ON devices (tenant_id, identity_id, id);
+-- The cleanup (DeleteExpired): the expired devices and the revoked devices of each
+-- batch.
+CREATE INDEX devices_expiry_idx ON devices (tenant_id, expires_at);
+CREATE INDEX devices_revoked_idx ON devices (tenant_id, revoked_at)
+    WHERE revoked_at IS NOT NULL;

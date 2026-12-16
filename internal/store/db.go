@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
 	"strings"
 
@@ -94,7 +95,7 @@ func (s *Store) Migrate(ctx context.Context) ([]string, error) {
 }
 
 // MigrateTo applies the migrations that are not applied, from the first migration
-// to the migration with the number last (for example "0002"). If last is empty, it
+// to the migration with the number last (for example "0004"). If last is empty, it
 // applies all migrations. Tests use it to make the schema of a previous release.
 func (s *Store) MigrateTo(ctx context.Context, last string) ([]string, error) {
 	return s.migrateFS(ctx, migrations.FS, last)
@@ -168,13 +169,6 @@ func (s *Store) migrateFS(ctx context.Context, fsys fs.FS, last string) ([]strin
 		if err != nil {
 			return applied, err
 		}
-		if noTransaction(sql) {
-			if err := applyWithoutTx(ctx, conn, name, string(sql), sums[version]); err != nil {
-				return applied, err
-			}
-			applied = append(applied, version)
-			continue
-		}
 		err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, string(sql)); err != nil {
 				return fmt.Errorf("migration %s: %w", name, err)
@@ -209,6 +203,13 @@ func checksums(fsys fs.FS, names []string) (map[string]string, error) {
 const recreateDatabase = "Before release 1.0, a fix can change a migration file, and no upgrade path " +
 	"applies such a change to a database. Make a new database, and then start OathID again"
 
+// removedMigrations are the versions of the migration files that a release removed.
+// Before release 1.0, a fix changes the file that made the table. The first release
+// after 0.34.0 put the changes of six such files into the files that made the
+// tables, and removed the six files.
+var removedMigrations = []string{"0002_client_assertions", "0003_id_collation", "0008_erasure_indexes",
+	"0009_identifier_origin", "0011_identifier_verified_index", "0015_api_key_all_tenants"}
+
 // newerRelease is the action of the operator for an applied migration without a file.
 const newerRelease = "If a newer release of OathID applied the file, run that release or a newer one, " +
 	"and do not remove the database"
@@ -218,8 +219,8 @@ const newerRelease = "If a newer release of OathID applied the file, run that re
 // (sums). It refuses the database with ErrMigrationsChanged in these cases:
 //
 //   - The file of an applied migration changed.
-//   - An applied migration has no file, for example a file that a subsequent
-//     release removed.
+//   - A release removed the file of an applied migration (removedMigrations).
+//   - An applied migration has no file, for example the file of a newer release.
 //   - An applied migration has no checksum: a release before the checksums applied
 //     it. The runner cannot know if the file changed after that release, thus it
 //     does not trust the file.
@@ -232,7 +233,7 @@ func verifyApplied(ctx context.Context, conn *pgxpool.Conn, sums map[string]stri
 	if err != nil {
 		return err
 	}
-	var changed, noFile, noChecksum []string
+	var changed, removed, noFile, noChecksum []string
 	for rows.Next() {
 		var version string
 		var sum *string
@@ -242,6 +243,8 @@ func verifyApplied(ctx context.Context, conn *pgxpool.Conn, sums map[string]stri
 		}
 		want, ok := sums[version]
 		switch {
+		case !ok && slices.Contains(removedMigrations, version):
+			removed = append(removed, version+".sql")
 		case !ok:
 			noFile = append(noFile, version+".sql")
 		case sum == nil:
@@ -260,6 +263,7 @@ func verifyApplied(ctx context.Context, conn *pgxpool.Conn, sums map[string]stri
 		files []string
 	}{
 		{"the file changed", changed},
+		{"removed file", removed},
 		{"no file", noFile},
 		{"no checksum (applied by an earlier release)", noChecksum},
 	} {
@@ -277,8 +281,8 @@ func verifyApplied(ctx context.Context, conn *pgxpool.Conn, sums map[string]stri
 	return fmt.Errorf("%w: %s. %s", ErrMigrationsChanged, strings.Join(causes, "; "), action)
 }
 
-// migrationNumber returns the number of a migration file: "0002" for
-// "0002_client_assertions.sql".
+// migrationNumber returns the number of a migration file: "0004" for
+// "0004_session_methods.sql".
 func migrationNumber(name string) string {
 	n, _, _ := strings.Cut(strings.TrimSuffix(name, ".sql"), "_")
 	return n

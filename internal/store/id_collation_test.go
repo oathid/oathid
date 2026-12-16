@@ -3,7 +3,6 @@ package store_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,23 +10,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/storetest"
 )
-
-// previousSchema is the number of the last migration of the previous release
-// (release 0.16.0 has the migrations 0001 to 0008). The lists of this release must
-// give the same order on the schema of the previous release and on the schema of
-// all migrations (record 0025).
-const previousSchema = "0008"
-
-// beforeIDCollation is the number of the last migration before migration 0003, the
-// schema of release 0.1.0. On this schema the text ID columns have the default
-// collation of the database. The tests of migration 0003 start on this schema.
-const beforeIDCollation = "0002"
 
 // mixedIDs are ID suffixes. Their order in a linguistic collation (glibc
 // en_US.utf8, ICU "und") is not their byte order ("C").
@@ -52,18 +39,8 @@ type list struct {
 	newestFirst bool
 	// want is the IDs of seedMixed in the order of the list.
 	want []string
-	// since is the first migration that adds a column that the query names. The
-	// code of release N runs only on schema N (the migration job runs before the
-	// rolling restart), and the deployment needs only N-1 code on schema N. Thus a
-	// list with a later column does not run on the previous schema.
-	since string
 	// page reads one page of one item after the cursor.
 	page func(ctx context.Context, q *store.Q, cursor string) (ids []string, next string, err error)
-}
-
-// onSchema tells if the query of the list can run on the schema.
-func (l list) onSchema(schema string) bool {
-	return schema == "latest" || l.since == "" || l.since <= schema
 }
 
 // lists returns each list that orders by a text ID.
@@ -85,12 +62,12 @@ func lists() []list {
 				l, err := q.ListTenantIDs(ctx)
 				return l, "", err
 			}},
-		{name: "ListAPIKeys", index: "api_keys_pkey", since: "0015", want: byteOrder("key_", mixedIDs, false),
+		{name: "ListAPIKeys", index: "api_keys_pkey", want: byteOrder("key_", mixedIDs, false),
 			page: func(ctx context.Context, q *store.Q, c string) ([]string, string, error) {
 				l, next, err := q.ListAPIKeys(ctx, p(c))
 				return idsOf(l, func(v *store.APIKey) string { return v.ID }), next, err
 			}},
-		{name: "ListClients", index: "clients_pkey", since: "0007", want: byteOrder("cli_", mixedIDs, false),
+		{name: "ListClients", index: "clients_pkey", want: byteOrder("cli_", mixedIDs, false),
 			page: func(ctx context.Context, q *store.Q, c string) ([]string, string, error) {
 				l, next, err := q.ListClients(ctx, mixedTenant, p(c))
 				return idsOf(l, func(v *store.Client) string { return v.ID }), next, err
@@ -105,12 +82,12 @@ func lists() []list {
 				l, next, err := q.ListThemes(ctx, mixedTenant, p(c))
 				return idsOf(l, func(v *store.Theme) string { return v.ID }), next, err
 			}},
-		{name: "ListIdentities", index: "identities_pkey", since: "0009", want: byteOrder("idn_", mixedIDs, false),
+		{name: "ListIdentities", index: "identities_pkey", want: byteOrder("idn_", mixedIDs, false),
 			page: func(ctx context.Context, q *store.Q, c string) ([]string, string, error) {
 				l, next, err := q.ListIdentities(ctx, mixedTenant, store.IdentityFilter{}, p(c))
 				return idsOf(l, func(v *store.Identity) string { return v.ID }), next, err
 			}},
-		{name: "ListIdentities/identifier", index: "identities_pkey", since: "0009", want: []string{mixedIdentity},
+		{name: "ListIdentities/identifier", index: "identities_pkey", want: []string{mixedIdentity},
 			page: func(ctx context.Context, q *store.Q, c string) ([]string, string, error) {
 				f := store.IdentityFilter{IdentifierType: "email", IdentifierValue: mixedEmail}
 				l, next, err := q.ListIdentities(ctx, mixedTenant, f, p(c))
@@ -121,12 +98,12 @@ func lists() []list {
 				l, next, err := q.ListWebhooks(ctx, mixedTenant, p(c))
 				return idsOf(l, func(v *store.Webhook) string { return v.ID }), next, err
 			}},
-		{name: "ListSessions", index: "sessions_pkey", newestFirst: true, since: "0004", want: byteOrder("ses_", mixedIDs, true),
+		{name: "ListSessions", index: "sessions_pkey", newestFirst: true, want: byteOrder("ses_", mixedIDs, true),
 			page: func(ctx context.Context, q *store.Q, c string) ([]string, string, error) {
 				l, next, err := q.ListSessions(ctx, mixedTenant, mixedIdentity, false, p(c))
 				return idsOf(l, func(v *store.Session) string { return v.ID }), next, err
 			}},
-		{name: "ListAuditEvents", index: "audit_events_pkey", newestFirst: true, since: "0015", want: byteOrder("aud_", mixedIDs, true),
+		{name: "ListAuditEvents", index: "audit_events_pkey", newestFirst: true, want: byteOrder("aud_", mixedIDs, true),
 			page: func(ctx context.Context, q *store.Q, c string) ([]string, string, error) {
 				l, next, err := q.ListAuditEvents(ctx, mixedTenant, store.AuditFilter{}, p(c))
 				return idsOf(l, func(v *store.AuditEvent) string { return v.ID }), next, err
@@ -138,7 +115,7 @@ func lists() []list {
 				l, next, err := q.ListAuditEvents(ctx, "", store.AuditFilter{}, p(c))
 				return idsOf(l, func(v *store.AuditEvent) string { return v.ID }), next, err
 			}},
-		{name: "ListDevices", index: "devices_identity_idx", newestFirst: true, since: "0006", want: byteOrder("dev_", mixedIDs, true),
+		{name: "ListDevices", index: "devices_identity_idx", newestFirst: true, want: byteOrder("dev_", mixedIDs, true),
 			page: func(ctx context.Context, q *store.Q, c string) ([]string, string, error) {
 				l, next, err := q.ListDevices(ctx, mixedTenant, mixedIdentity, time.Now(), p(c))
 				return idsOf(l, func(v *store.Device) string { return v.ID }), next, err
@@ -146,16 +123,15 @@ func lists() []list {
 	}
 }
 
-// TestListsOnPreviousAndCurrentSchema runs the list queries of this release on the
-// schema of the previous release and then on the schema of all migrations. The
-// database has a linguistic default collation. The queries have no explicit
-// collation on the text ID columns: they use the collation "C" of the columns. On the
-// two schemas, the cursor pages must give each ID one time, in byte order.
-func TestListsOnPreviousAndCurrentSchema(t *testing.T) {
+// TestListsGiveByteOrder runs the list queries on a database with a linguistic
+// default collation. The queries have no explicit collation on the text ID columns:
+// they use the collation "C" of the columns. The cursor pages must give each ID one
+// time, in byte order.
+func TestListsGiveByteOrder(t *testing.T) {
 	for _, collation := range linguistic {
 		t.Run(collation, func(t *testing.T) {
 			ctx := context.Background()
-			s := storetest.NewWith(t, storetest.Options{Collation: collation, MigrateTo: previousSchema})
+			s := storetest.NewWith(t, storetest.Options{Collation: collation})
 			seedMixed(t, s)
 
 			// The test data can find a fault: in the default collation of the
@@ -167,42 +143,26 @@ func TestListsOnPreviousAndCurrentSchema(t *testing.T) {
 						table, collation)
 				}
 			}
-
-			checkSchema := func(schema string) {
-				t.Helper()
-				for _, l := range lists() {
-					if !l.onSchema(schema) {
-						continue
-					}
-					if got := readPages(t, ctx, s.Q(), l); !slices.Equal(got, l.want) {
-						t.Errorf("schema %s, %s: pages give %v, want %v", schema, l.name, got, l.want)
-					}
-				}
-				// The column itself has the collation "C".
-				for _, table := range orderedTables {
-					if !idOrderIsByteOrder(t, s, table, "") {
-						t.Errorf("schema %s: ORDER BY id of %s does not give the byte order", schema, table)
-					}
+			for _, l := range lists() {
+				if got := readPages(t, ctx, s.Q(), l); !slices.Equal(got, l.want) {
+					t.Errorf("%s: pages give %v, want %v", l.name, got, l.want)
 				}
 			}
-
-			checkSchema(previousSchema)
-			if _, err := s.Migrate(ctx); err != nil {
-				t.Fatalf("migrate the populated database: %v", err)
+			// The column itself has the collation "C".
+			for _, table := range orderedTables {
+				if !idOrderIsByteOrder(t, s, table, "") {
+					t.Errorf("ORDER BY id of %s does not give the byte order", table)
+				}
 			}
-			restart(s)
-			checkSchema("latest")
 		})
 	}
 }
 
 // TestListPlansUseIndexOrder examines the plan of each list on a database with a
-// linguistic default collation. The test uses the schema of the previous release
-// and the schema of all migrations. On each schema, an index scan must give the
-// order of the list: the plan has no Sort node. A newest-first list scans the index
-// backward. A query that orders the IDs in the default collation of the database
-// must have a Sort node, because the index has the collation "C". Thus the check can
-// find a fault.
+// linguistic default collation. An index scan must give the order of the list: the
+// plan has no Sort node. A newest-first list scans the index backward. A query that
+// orders the IDs in the default collation of the database must have a Sort node,
+// because the index has the collation "C". Thus the check can find a fault.
 //
 // The test tables are small. For a small table a sequential scan and a sort cost
 // less than an index scan. Thus the test sets enable_seqscan and enable_sort to off.
@@ -212,7 +172,7 @@ func TestListPlansUseIndexOrder(t *testing.T) {
 	for _, collation := range linguistic {
 		t.Run(collation, func(t *testing.T) {
 			ctx := context.Background()
-			s := storetest.NewWith(t, storetest.Options{Collation: collation, MigrateTo: previousSchema})
+			s := storetest.NewWith(t, storetest.Options{Collation: collation})
 			seedMixed(t, s)
 
 			// The check can find a fault.
@@ -221,101 +181,50 @@ func TestListPlansUseIndexOrder(t *testing.T) {
 				t.Fatalf("an ORDER BY in the collation %s gives index order, want a Sort node\nplan: %s",
 					collation, planText(plan))
 			}
-
-			checkPlans := func(schema string) {
-				t.Helper()
-				for _, l := range lists() {
-					if !l.onSchema(schema) {
-						continue
-					}
-					// The first page and a page after a cursor.
-					for _, cursor := range []string{"", l.want[0]} {
-						plan := explainList(t, ctx, s, l, cursor)
-						if ok, why := indexOrder(plan, l.index, l.newestFirst); !ok {
-							t.Errorf("schema %s, %s, cursor %q: no index order: %s\nplan: %s",
-								schema, l.name, cursor, why, planText(plan))
-						}
+			for _, l := range lists() {
+				// The first page and a page after a cursor.
+				for _, cursor := range []string{"", l.want[0]} {
+					plan := explainList(t, ctx, s, l, cursor)
+					if ok, why := indexOrder(plan, l.index, l.newestFirst); !ok {
+						t.Errorf("%s, cursor %q: no index order: %s\nplan: %s", l.name, cursor, why, planText(plan))
 					}
 				}
 			}
-
-			checkPlans(previousSchema)
-			if _, err := s.Migrate(ctx); err != nil {
-				t.Fatalf("migrate: %v", err)
-			}
-			restart(s)
-			checkPlans("latest")
 		})
 	}
 }
 
 // TestIDColumnsUseCollationC makes sure that each text ID column has the collation
-// "C" after the migrations. New text ID columns must use COLLATE "C". On the schema
-// before migration 0003 the check must find the columns. Thus the check can find a
-// fault.
+// "C" after the migrations. New text ID columns must use COLLATE "C". The check must
+// find the columns of a table without COLLATE "C". Thus the check can find a fault.
 func TestIDColumnsUseCollationC(t *testing.T) {
 	ctx := context.Background()
-	s := storetest.NewWith(t, storetest.Options{MigrateTo: beforeIDCollation})
-	if cols := idColumnsWithoutC(t, ctx, s); !slices.Contains(cols, "audit_events.id") ||
-		!slices.Contains(cols, "sessions.tenant_id") || !slices.Contains(cols, "api_keys.tenant_ids") {
-		t.Fatalf("schema %s: the check found %v, want each text ID column", beforeIDCollation, cols)
-	}
-	if _, err := s.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	s := storetest.New(t)
 	if cols := idColumnsWithoutC(t, ctx, s); len(cols) > 0 {
 		t.Fatalf("text ID columns without COLLATE \"C\": %v", cols)
 	}
-}
-
-// TestIDCollationMigrationLockTimeout makes sure that migration 0003 does not wait
-// long for a lock while a running process holds one. Then the migration must stop
-// with the error lock_not_available and change nothing. After the lock is released,
-// the migration applies.
-func TestIDCollationMigrationLockTimeout(t *testing.T) {
-	ctx := context.Background()
-	s := storetest.NewWith(t, storetest.Options{MigrateTo: beforeIDCollation})
-	// An open read transaction holds an ACCESS SHARE lock on audit_events.
-	tx, err := s.Pool().Begin(ctx)
-	if err != nil {
+	if _, err := s.Pool().Exec(ctx, `CREATE TABLE collation_probe (tenant_id text, id text, kid text,
+		subject text, client_ids text[], name text)`); err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-	if _, err := tx.Exec(ctx, `SELECT count(*) FROM audit_events`); err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	_, err = s.Migrate(ctx)
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
-		t.Fatalf("migrate with a held lock: error %v, want lock_not_available (55P03)", err)
-	}
-	if d := time.Since(start); d > 30*time.Second {
-		t.Fatalf("the migration waited %v for the lock", d)
-	}
-	if cols := idColumnsWithoutC(t, ctx, s); len(cols) == 0 {
-		t.Fatal("the migration that stopped changed the columns")
-	}
-	if err := tx.Rollback(ctx); err != nil {
-		t.Fatal(err)
-	}
-	applied, err := s.Migrate(ctx)
-	if err != nil || !slices.Contains(applied, "0003_id_collation") {
-		t.Fatalf("migrate after the lock: applied %v, error %v", applied, err)
+	want := []string{"collation_probe.client_ids", "collation_probe.id", "collation_probe.kid",
+		"collation_probe.subject", "collation_probe.tenant_id"}
+	if cols := idColumnsWithoutC(t, ctx, s); !slices.Equal(cols, want) {
+		t.Fatalf("the check found %v, want %v", cols, want)
 	}
 }
 
 // TestMigrateToUnknownNumber makes sure that MigrateTo refuses a number that no
-// migration has.
+// migration has. The numbers have gaps: a number of a removed migration is unknown.
 func TestMigrateToUnknownNumber(t *testing.T) {
 	s := storetest.New(t)
-	for _, last := range []string{"9999", "0000", "2"} {
+	for _, last := range []string{"9999", "0000", "2", "0002", "0015"} {
 		if _, err := s.MigrateTo(context.Background(), last); err == nil {
 			t.Errorf("MigrateTo(%q) gave no error", last)
 		}
 	}
-	if applied, err := s.MigrateTo(context.Background(), beforeIDCollation); err != nil || len(applied) > 0 {
-		t.Errorf("MigrateTo(%q) on the latest schema: applied %v, error %v", beforeIDCollation, applied, err)
+	if applied, err := s.MigrateTo(context.Background(), "0004"); err != nil || len(applied) > 0 {
+		t.Errorf("MigrateTo(%q) on the latest schema: applied %v, error %v", "0004", applied, err)
 	}
 }
 
@@ -359,14 +268,14 @@ func seedMixed(t *testing.T, s *store.Store) {
 	for _, m := range mixedIDs {
 		must(q.CreateTenant(ctx, &store.Tenant{ID: "ten_" + m, Slug: "s-" + m, Name: m,
 			Issuer: "https://" + m + ".example.com", UIURL: "https://" + m + ".example.com/ui"}))
-		// The INSERT of the previous release: it names no column of a subsequent migration.
+		// An INSERT that names only the columns of 0001_init.sql.
 		_, err := s.Pool().Exec(ctx, `INSERT INTO api_keys (id, name, role, key_hash) VALUES ($1, $2, 'owner', $3)`,
 			"key_"+m, m, id.Hash(m))
 		must(err)
 	}
 	empty := json.RawMessage(`{}`)
 	for _, m := range mixedIDs {
-		// The INSERT of the previous release: it names no column of a subsequent migration.
+		// An INSERT that names only the columns of 0001_init.sql.
 		_, err := s.Pool().Exec(ctx, `INSERT INTO clients (tenant_id, id, name, token_endpoint_auth_method)
 			VALUES ($1, $2, $3, 'none')`, mixedTenant, "cli_"+m, m)
 		must(err)
@@ -375,7 +284,7 @@ func seedMixed(t *testing.T, s *store.Store) {
 		i := &store.Identity{TenantID: mixedTenant, ID: "idn_" + m, SchemaID: "sch_alpha", State: "active", Traits: empty}
 		must(q.CreateIdentity(ctx, i))
 		if i.ID == mixedIdentity {
-			// The INSERT of the previous release: it names no column of a subsequent migration.
+			// An INSERT that does not name the column source.
 			_, err := s.Pool().Exec(ctx, `INSERT INTO identifiers (tenant_id, type, value, identity_id, verified, verified_at)
 				VALUES ($1, 'email', $2, $3, false, NULL)`, mixedTenant, mixedEmail, mixedIdentity)
 			must(err)
@@ -389,7 +298,7 @@ func seedMixed(t *testing.T, s *store.Store) {
 	}
 	now := time.Now()
 	for _, m := range mixedIDs {
-		// The seed runs on the previous schema: the INSERT of the previous release names no column of a later migration.
+		// An INSERT that names only the columns of 0001_init.sql.
 		_, err := s.Pool().Exec(ctx, `INSERT INTO sessions (tenant_id, id, identity_id, token_hash, amr, acr,
 			authenticated_at, expires_at) VALUES ($1, $2, $3, $4, '{}', 'aal1', $5, $6)`,
 			mixedTenant, "ses_"+m, mixedIdentity, id.Hash("ses_"+m), now, now.Add(time.Hour))
@@ -398,13 +307,6 @@ func seedMixed(t *testing.T, s *store.Store) {
 			SecretHash: id.Hash("dev_" + m), CreatedAt: now, ExpiresAt: now.Add(time.Hour)}))
 	}
 }
-
-// restart closes the connections of the store, as a rolling restart after the
-// migration does. The migration changes the result type of the queries (the
-// collation of the ID columns). A connection that prepared a query before the
-// migration gets the error "cached plan must not change result type" one time for
-// that query.
-func restart(s *store.Store) { s.Pool().Reset() }
 
 // readPages reads all pages of a list and returns the IDs in the order of the pages.
 func readPages(t *testing.T, ctx context.Context, q *store.Q, l list) []string {

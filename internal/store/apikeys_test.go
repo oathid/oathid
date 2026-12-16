@@ -48,9 +48,8 @@ func TestAPIKeyAllTenants(t *testing.T) {
 }
 
 // TestAPIKeyTenantScopeConstraint makes sure that the database refuses a key of a
-// role other than owner with all_tenants = false and an empty tenant_ids. This
-// release gives such a key no tenant, but the previous release gives it all
-// tenants. Thus a rollback must not find such a row (record 0025).
+// role other than owner with all_tenants = false and an empty tenant_ids. OathID
+// gives such a key no tenant, thus the row is not necessary.
 func TestAPIKeyTenantScopeConstraint(t *testing.T) {
 	ctx := context.Background()
 	s := storetest.New(t)
@@ -79,15 +78,15 @@ func TestAPIKeyTenantScopeConstraint(t *testing.T) {
 				c.role, c.tenants, c.all, err)
 		}
 	}
-	// The INSERT of the previous release does not name all_tenants: the default
-	// false. The constraint refuses it without tenants.
+	// An INSERT that does not name all_tenants gets the default false. The
+	// constraint refuses it without tenants.
 	old := `INSERT INTO api_keys (id, name, role, tenant_ids, key_hash) VALUES ($1, 'old', 'auditor', $2, $3)`
 	if _, err := s.Pool().Exec(ctx, old, id.New(id.APIKey), []string{"ten_a"}, id.Hash("oak_old_a")); err != nil {
-		t.Fatalf("the INSERT of the previous release with a tenant: %v", err)
+		t.Fatalf("the INSERT without all_tenants with a tenant: %v", err)
 	}
 	_, err := s.Pool().Exec(ctx, old, id.New(id.APIKey), []string{}, id.Hash("oak_old_none"))
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "api_keys_tenant_scope" {
-		t.Fatalf("the INSERT of the previous release without tenants: %v", err)
+		t.Fatalf("the INSERT without all_tenants and without tenants: %v", err)
 	}
 }

@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io/fs"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +15,6 @@ import (
 	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/storetest"
-	"github.com/oathid/oathid/migrations"
 )
 
 // planTenants are the tenants of seedPlanData. Each tenant has planIdentities
@@ -104,14 +101,14 @@ var smallTables = []string{"tenants", "clients", "webhooks"}
 // PostgreSQL can use the generic plan. The planner uses the statistics of ANALYZE,
 // thus the test does not change enable_seqscan.
 //
-// The test also makes sure that each index of migration 0008 is in a plan. Then it
-// makes sure that the check can find a fault. Without the indexes of migration 0008,
-// each statement that uses one of them must give a problem.
+// The test also makes sure that each index of erasureIndexes is in a plan. Then it
+// makes sure that the check can find a fault. Without these indexes, each statement
+// that uses one of them must give a problem.
 func TestErasureExportCleanupPlans(t *testing.T) {
 	ctx := context.Background()
 	s := storetest.New(t)
 	seedPlanData(t, ctx, s)
-	newIndexes := migrationIndexes(t, "0008_erasure_indexes.sql")
+	newIndexes := erasureIndexes
 
 	plans := explainOperations(t, ctx, s, "")
 	if problems := checkPlans(plans); len(problems) > 0 {
@@ -130,11 +127,11 @@ func TestErasureExportCleanupPlans(t *testing.T) {
 	}
 	for _, ix := range newIndexes {
 		if !used[ix] {
-			t.Errorf("no statement uses the index %s of migration 0008", ix)
+			t.Errorf("no statement uses the index %s", ix)
 		}
 	}
 
-	// Without the indexes of migration 0008 (DROP INDEX in the transaction of the
+	// Without the indexes of erasureIndexes (DROP INDEX in the transaction of the
 	// test), each statement that uses one of them must give a problem.
 	problems := checkPlans(explainOperations(t, ctx, s, "DROP INDEX "+strings.Join(newIndexes, ", ")))
 	for _, u := range planUses {
@@ -142,7 +139,7 @@ func TestErasureExportCleanupPlans(t *testing.T) {
 			continue
 		}
 		if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, u.sql) }) {
-			t.Errorf("without the indexes of migration 0008, the check finds no problem for %q", u.sql)
+			t.Errorf("without the indexes of erasureIndexes, the check finds no problem for %q", u.sql)
 		}
 	}
 }
@@ -382,24 +379,17 @@ func scansOf(plan map[string]any) []planScan {
 	return out
 }
 
-// createIndexName finds the index names of a migration file.
-var createIndexName = regexp.MustCompile(`(?m)^CREATE INDEX CONCURRENTLY IF NOT EXISTS (\w+) ON`)
-
-// migrationIndexes returns the names of the indexes that a migration builds.
-func migrationIndexes(t *testing.T, name string) []string {
-	t.Helper()
-	src, err := fs.ReadFile(migrations.FS, name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []string
-	for _, m := range createIndexName.FindAllStringSubmatch(string(src), -1) {
-		out = append(out, m[1])
-	}
-	if len(out) == 0 {
-		t.Fatalf("migration %s builds no index", name)
-	}
-	return out
+// erasureIndexes are the indexes for the erasure, the data export and the cleanup.
+// Each index must be in the plan of a statement.
+var erasureIndexes = []string{
+	"audit_events_actor_idx", "audit_events_target_idx", "audit_events_identity_idx",
+	"refresh_tokens_identity_idx", "auth_requests_subject_idx",
+	"risk_signals_key_idx", "risk_signals_value_idx",
+	"outbox_identity_idx", "outbox_recipient_idx",
+	"auth_requests_expiry_idx", "refresh_tokens_expiry_idx", "risk_signals_time_idx",
+	"outbox_delivered_idx", "outbox_failed_idx",
+	"devices_expiry_idx", "devices_revoked_idx",
+	"idempotency_keys_created_idx",
 }
 
 // planIdentity returns the ID of the identity n of a tenant of seedPlanData.

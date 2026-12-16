@@ -5,11 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/oathid/oathid/internal/store"
 	"github.com/oathid/oathid/internal/storetest"
@@ -263,26 +260,22 @@ func TestReplaceIdentifiersKeepsRows(t *testing.T) {
 	}
 }
 
-// TestIdentifierSourceMigration applies migration 0009 to the schema of the previous
-// release (record 0025). A row that the previous release wrote gets the source
-// NULL and gives a sign-in, as before. The previous release can write rows on the
-// new schema. The primary key stays, and the new index covers the verified
-// identifiers.
-func TestIdentifierSourceMigration(t *testing.T) {
+// TestIdentifierWithoutSource makes sure that a row without a source (NULL) gives a
+// sign-in, as before. An INSERT that does not name the column gives NULL. The primary
+// key keeps an address on one identity, and identifiers_verified_key covers the
+// verified identifiers.
+func TestIdentifierWithoutSource(t *testing.T) {
 	ctx := context.Background()
-	s := storetest.NewWith(t, storetest.Options{MigrateTo: previousSchema})
+	s := storetest.New(t)
 	tid := sourceTenant(t, s)
-	// The INSERT of the previous release.
 	insert := `INSERT INTO identifiers (tenant_id, type, value, identity_id, verified, verified_at) VALUES ($1, 'email', $2, $3, $4, NULL)`
-	if _, err := s.Pool().Exec(ctx, insert, tid, "old@example.com", "idn_a", false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	restart(s)
-	if _, err := s.Pool().Exec(ctx, insert, tid, "n1@example.com", "idn_b", true); err != nil {
-		t.Fatalf("the INSERT of the previous release on the new schema: %v", err)
+	for _, row := range []struct {
+		value, identity string
+		verified        bool
+	}{{"old@example.com", "idn_a", false}, {"n1@example.com", "idn_b", true}} {
+		if _, err := s.Pool().Exec(ctx, insert, tid, row.value, row.identity, row.verified); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, v := range []string{"old@example.com", "n1@example.com"} {
 		if got := sourceOf(t, s, tid, v); got != "NULL" {
@@ -292,7 +285,7 @@ func TestIdentifierSourceMigration(t *testing.T) {
 			t.Errorf("%s: %v", v, err)
 		}
 	}
-	// The primary key stays: an address is on one identity only.
+	// The primary key: an address is on one identity only.
 	if _, err := s.Pool().Exec(ctx, insert, tid, "old@example.com", "idn_b", false); err == nil {
 		t.Error("two identities have the same address")
 	}
@@ -303,62 +296,6 @@ func TestIdentifierSourceMigration(t *testing.T) {
 	}
 	if def != "CREATE UNIQUE INDEX identifiers_verified_key ON public.identifiers USING btree (tenant_id, type, value) WHERE verified" {
 		t.Errorf("index: %s", def)
-	}
-	if valid, ok := indexValid(t, ctx, s, "identifiers_verified_key"); !ok || !valid {
-		t.Errorf("identifiers_verified_key: exists %v, valid %v", ok, valid)
-	}
-}
-
-// TestIdentifierVerifiedIndexMigration makes sure that migration 0011 stops with a
-// clear error if two verified rows have the same address, and that a second run
-// after the correction drops the invalid index and builds it again. The primary key
-// does not let two rows have the same address. Thus the test removes the primary
-// key, as the contract step of a subsequent release does.
-func TestIdentifierVerifiedIndexMigration(t *testing.T) {
-	ctx := context.Background()
-	s := storetest.NewWith(t, storetest.Options{MigrateTo: "0009"})
-	tid := sourceTenant(t, s)
-	if _, err := s.Pool().Exec(ctx, `ALTER TABLE identifiers DROP CONSTRAINT identifiers_pkey`); err != nil {
-		t.Fatal(err)
-	}
-	for _, identityID := range []string{"idn_a", "idn_b"} {
-		if _, err := s.Pool().Exec(ctx, `INSERT INTO identifiers (tenant_id, type, value, identity_id, verified, verified_at)
-			VALUES ($1, 'email', 'same@example.com', $2, true, now())`, tid, identityID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_, err := s.Migrate(ctx)
-	if err == nil {
-		t.Fatal("the build of the index on two verified rows with the same address gave no error")
-	}
-	var pgErr *pgconn.PgError
-	if !strings.Contains(err.Error(), "migration 0011_identifier_verified_index.sql: index identifiers_verified_key:") ||
-		!errors.As(err, &pgErr) || pgErr.Code != "23505" {
-		t.Fatalf("error %v, want the migration, the index and unique_violation (23505)", err)
-	}
-	if valid, ok := indexValid(t, ctx, s, "identifiers_verified_key"); !ok || valid {
-		t.Fatalf("after the failed build: exists %v, valid %v, want an invalid index", ok, valid)
-	}
-	if migrationApplied(t, ctx, s, "0011_identifier_verified_index") {
-		t.Fatal("the store recorded the migration after the failed build")
-	}
-
-	// The correction: one of the two rows becomes unverified.
-	if _, err := s.Pool().Exec(ctx, `UPDATE identifiers SET verified = false, verified_at = NULL
-		WHERE tenant_id = $1 AND identity_id = 'idn_b'`, tid); err != nil {
-		t.Fatal(err)
-	}
-	applied, err := s.Migrate(ctx)
-	if err != nil || !slices.Contains(applied, "0011_identifier_verified_index") {
-		t.Fatalf("second run: applied %v, error %v", applied, err)
-	}
-	if valid, ok := indexValid(t, ctx, s, "identifiers_verified_key"); !ok || !valid {
-		t.Fatalf("after the second run: exists %v, valid %v, want a valid index", ok, valid)
-	}
-	// The index refuses a second verified row with the same address.
-	_, err = s.Pool().Exec(ctx, `UPDATE identifiers SET verified = true WHERE tenant_id = $1 AND identity_id = 'idn_b'`, tid)
-	if !errors.As(err, &pgErr) || pgErr.Code != "23505" || pgErr.ConstraintName != "identifiers_verified_key" {
-		t.Fatalf("a second verified row: %v", err)
 	}
 }
 

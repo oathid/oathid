@@ -34,7 +34,7 @@ func TestStartRefusesChangedMigration(t *testing.T) {
 	if err := MigrateUp(ctx, cfg); err != nil {
 		t.Fatalf("migrate up on a correct database: %v", err)
 	}
-	if _, err := s.Pool().Exec(ctx, `UPDATE schema_migrations SET checksum = $1 WHERE version = '0002_client_assertions'`,
+	if _, err := s.Pool().Exec(ctx, `UPDATE schema_migrations SET checksum = $1 WHERE version = '0004_session_methods'`,
 		strings.Repeat("0", 64)); err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestStartRefusesChangedMigration(t *testing.T) {
 		"start":      Run(ctx, cfg, BuildInfo{}),
 		"bootstrap":  func() error { _, err := Bootstrap(ctx, cfg, "owner"); return err }(),
 	} {
-		if !errors.Is(err, store.ErrMigrationsChanged) || !strings.Contains(err.Error(), "0002_client_assertions.sql") {
+		if !errors.Is(err, store.ErrMigrationsChanged) || !strings.Contains(err.Error(), "0004_session_methods.sql") {
 			t.Errorf("%s: error %v, want ErrMigrationsChanged with the file name", what, err)
 		}
 	}
