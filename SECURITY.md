@@ -20,14 +20,35 @@ security report. Do not send the details in that message.
 
 ## What occurs after a report
 
-1. A maintainer sends a first reply in 14 days or less.
-2. The maintainers examine the report and tell you if they accept it.
-3. The maintainers prepare a correction in a private fork. They tell you the planned
-   release date.
-4. The maintainers publish a release and a GitHub security advisory. The advisory gives
-   your name, if you want it.
+1. A maintainer examines the report and sends a first reply in 2 days or less. The
+   reply tells you if the maintainers accept the report.
+2. The maintainers prepare a correction privately. For a critical fault, the target is
+   a correction in 7 days or less. They tell you the planned release date.
+3. The maintainers publish a release with the correction. The changelog of the release
+   gives the correction. The release notes give your name, if you want it.
 
-Do not disclose the vulnerability before the advisory is public.
+Before release 1.0, the maintainers publish no security advisory and request no CVE
+for a correction. The release and its changelog are the record of the correction.
+From release 1.0, the maintainers also publish a GitHub security advisory and request
+a CVE for each accepted vulnerability.
+
+Do not disclose the vulnerability before the release with the correction is public.
+
+## Safe harbor
+
+The maintainers do not take legal action against a person who researches OathID in
+good faith and obeys these rules:
+
+- Do your research only on an installation that you own, or on an installation where
+  you have permission.
+- Do not read, change or delete the data of other persons. If you get access to such
+  data, stop and tell the maintainers.
+- Do not stop or slow a service that other persons use.
+- Report the problem privately, as this policy tells, and give the maintainers the
+  time to correct it before you disclose it.
+
+A third party can take legal action against you for research that obeys these rules.
+Then the maintainers tell that party that your research obeyed this policy.
 
 ## Supported versions
 
