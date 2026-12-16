@@ -193,20 +193,27 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 	if err != nil {
 		return nil, err
 	}
+	// An administrator can remove scopes from the client after the issue of the
+	// code. The tokens get only the scopes that the client has at this time. A new
+	// authorization request gets the same scopes.
+	scopes := clientScopes(c, ar.Scopes)
+	if len(scopes) == 0 {
+		return nil, invalidGrant("the client does not have the scopes of the code")
+	}
 	// The person can revoke the consent after the issue of the code.
-	if _, err := consentFor(ctx, p.d.Store.Q(), t, c, ident.ID, ar.Scopes, ar.CreatedAt); err != nil {
+	if _, err := consentFor(ctx, p.d.Store.Q(), t, c, ident.ID, scopes, ar.CreatedAt); err != nil {
 		return nil, err
 	}
 	g := grant{
 		GrantType: string(oidc.GrantTypeCode), Client: c, Identity: ident, SessionID: sid, AuthTime: *ar.AuthTime,
-		AMR: ar.AMR, ACR: ar.ACR, Scopes: ar.Scopes, Nonce: ar.Nonce,
+		AMR: ar.AMR, ACR: ar.ACR, Scopes: scopes, Nonce: ar.Nonce,
 	}
 	tk, err := p.sign(ctx, t, g)
 	if err != nil {
 		return nil, err
 	}
 	refresh := ""
-	if sid != "" && slices.Contains(ar.Scopes, oidc.ScopeOfflineAccess) && c.HasGrant(string(oidc.GrantTypeRefreshToken)) {
+	if sid != "" && slices.Contains(scopes, oidc.ScopeOfflineAccess) {
 		if refresh, err = p.newRefreshToken(ctx, p.d.Store.Q(), t, g); err != nil {
 			return nil, err
 		}
@@ -316,16 +323,32 @@ func (p *Provider) refreshGrant(ctx context.Context, r *http.Request, t *store.T
 			reused = true
 			return p.refreshReuse(ctx, q, t, rt, sess, ip, now)
 		}
-		scopes := rt.Scopes
+		// An administrator can remove scopes from the client after the issue of the
+		// refresh token. The grant keeps only the scopes that the client has at this
+		// time, and the new refresh token stores this smaller grant. Thus a refresh
+		// cannot add a scope that the grant lost, also when the client gets the scope
+		// again. The refresh token is the grant of offline_access. Without this
+		// scope, the refresh token is not valid.
+		granted := clientScopes(c, rt.Scopes)
+		if !slices.Contains(granted, oidc.ScopeOfflineAccess) {
+			return invalidGrant("the client does not have the scope offline_access")
+		}
+		// A request for fewer scopes gets only the requested scopes that the client
+		// has, as an authorization request (RFC 6749 section 3.3). A scope outside
+		// the refresh token gives invalid_scope (RFC 6749 section 6).
+		scopes := granted
 		if len(req.Scopes) > 0 {
 			scopes = nil
 			for _, s := range req.Scopes {
 				if !slices.Contains(rt.Scopes, s) {
 					return oidc.ErrInvalidScope().WithDescription("the scope is not a scope of the refresh token")
 				}
-				if !slices.Contains(scopes, s) {
+				if slices.Contains(granted, s) && !slices.Contains(scopes, s) {
 					scopes = append(scopes, s)
 				}
+			}
+			if len(scopes) == 0 {
+				return oidc.ErrInvalidScope().WithDescription("the client does not have the requested scopes")
 			}
 		}
 		ident, err := activeIdentity(ctx, q, t, rt.IdentityID)
@@ -347,8 +370,9 @@ func (p *Provider) refreshGrant(ctx context.Context, r *http.Request, t *store.T
 		if err != nil {
 			return err
 		}
-		// The new refresh token keeps the scopes of the first one (RFC 6749 section 6).
-		g.Scopes = rt.Scopes
+		// The new refresh token keeps the scopes of the grant, also after a request
+		// for fewer scopes (RFC 6749 section 6).
+		g.Scopes = granted
 		next, err := p.newRefreshToken(ctx, q, t, g)
 		if err != nil {
 			return err
