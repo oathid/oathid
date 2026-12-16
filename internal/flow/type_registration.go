@@ -18,9 +18,69 @@ func init() {
 	registerFlowKind(typeRegistration, flowKind{})
 }
 
-// register makes the identity of a registration after a correct code. passwordHash is
-// the hash of the new password of the identity, or an empty string.
+// startRegistration continues a registration after the correct code. It runs the
+// before_registration hook one time, then:
+//   - If the traits do not have a necessary trait of the schema, the profile step
+//     comes before the identity (record 0032, item 28).
+//   - If the person selected a password, the password_create step comes before the
+//     identity.
+//   - Else OathID makes the identity immediately.
+//
+// The flow keeps the traits of the hook until it makes the identity. Thus the hook
+// gets one call for each registration.
+func (o *op) startRegistration() error {
+	schemaID, raw, source, ok, err := o.prepareRegistration()
+	if err != nil || !ok {
+		return err
+	}
+	waiting, err := o.awaitProfile(pendingRegistration, schemaID, raw)
+	if err != nil {
+		return err
+	}
+	if !waiting && !o.d.PasswordChosen {
+		return o.createRegistration(schemaID, raw, source, "")
+	}
+	if !waiting {
+		o.d.Profile = &profileState{Kind: pendingRegistration, SchemaID: schemaID, Traits: raw}
+		next := stepPasswordCreate
+		o.f.Step = &next
+	}
+	o.d.Profile.Source = source
+	// After a sign-in link, the factor of the identity has the method magic_link.
+	o.d.Profile.Link = o.linkUsed
+	o.consumeCode()
+	o.d.CodeVerified = true
+	return nil
+}
+
+// register makes the identity of a registration after the new password of the
+// password_create step. passwordHash is the hash of the password. The flow has the
+// traits of startRegistration, with the values of the profile step.
 func (o *op) register(passwordHash string) error {
+	if p := o.d.Profile; p.pending() && p.Kind == pendingRegistration {
+		traits := p.Result
+		if len(traits) == 0 {
+			traits = p.Traits
+		}
+		return o.createRegistration(p.SchemaID, traits, p.Source, passwordHash)
+	}
+	// A flow of an earlier release at the password_create step has no traits.
+	schemaID, raw, source, ok, err := o.prepareRegistration()
+	if err != nil || !ok {
+		return err
+	}
+	return o.createRegistration(schemaID, raw, source, passwordHash)
+}
+
+// hookContext returns the context of the hooks of the flow.
+func (o *op) hookContext() hooks.Context {
+	return hooks.Context{FlowID: o.f.ID, FlowType: o.f.Type, ClientID: o.f.ClientID, IPAddress: o.ip, UserAgent: o.r.UserAgent()}
+}
+
+// prepareRegistration returns the identity schema and the traits of a registration,
+// after the before_registration hook. source is the source of the identifiers from
+// the traits. If ok is false, the response has the message of the refusal.
+func (o *op) prepareRegistration() (schemaID string, raw json.RawMessage, source string, ok bool, err error) {
 	typ := o.d.identifierType()
 	// A different flow can take the identifier after the identifier step. An
 	// unverified identifier that a hook or a connection added to a different
@@ -28,17 +88,13 @@ func (o *op) register(passwordHash string) error {
 	if _, err := o.q.FindSignInIdentifier(o.ctx, o.t.ID, typ, o.d.Identifier); err == nil {
 		o.status = http.StatusBadRequest
 		o.fb.step = append(o.fb.step, msgRegistrationFailed)
-		return nil
+		return "", nil, "", false, nil
 	} else if !errors.Is(err, store.ErrNotFound) {
-		return err
+		return "", nil, "", false, err
 	}
-	schemaID := o.d.Def.SchemaID
-	if schemaID == "" {
-		schemaID = store.DefaultSchemaID
-	}
-	trait, err := o.identifierTrait(schemaID, typ)
+	schemaID, trait, traits, err := o.registrationTraits()
 	if err != nil {
-		return err
+		return "", nil, "", false, err
 	}
 	if trait == "" {
 		// The Admin API refuses sms_code in a flow whose schema has no phone trait.
@@ -46,55 +102,57 @@ func (o *op) register(passwordHash string) error {
 		slog.WarnContext(o.ctx, "the identity schema has no identifier trait of the type", "tenant", o.t.ID, "schema", schemaID, "type", typ)
 		o.status = http.StatusBadRequest
 		o.fb.step = append(o.fb.step, msgRegistrationFailed)
-		return nil
+		return "", nil, "", false, nil
 	}
-	traits := map[string]any{trait: o.d.Identifier}
-	if o.d.Name != "" {
-		traits["name"] = o.d.Name
-	}
-	raw, err := json.Marshal(traits)
+	raw, err = json.Marshal(traits)
 	if err != nil {
-		return err
+		return "", nil, "", false, err
 	}
-	source := store.IdentifierSourcePerson
-	hctx := hooks.Context{
-		FlowID: o.f.ID, FlowType: o.f.Type, ClientID: o.f.ClientID, IPAddress: o.ip, UserAgent: o.r.UserAgent(),
+	source = store.IdentifierSourcePerson
+	if o.e.d.Hooks == nil {
+		return schemaID, raw, source, true, nil
 	}
-	if o.e.d.Hooks != nil {
-		changed, err := o.e.d.Hooks.BeforeRegistration(o.ctx, o.t, schemaID, raw, hctx)
-		var denied *hooks.ErrDenied
-		if errors.As(err, &denied) {
-			o.status = http.StatusBadRequest
-			text := denied.Message.Text
-			if text == "" {
-				text = "The registration is not permitted."
-			}
-			o.fb.step = append(o.fb.step, message{Key: denied.Message.Key, Text: text, Type: "error"})
-			return nil
+	changed, err := o.e.d.Hooks.BeforeRegistration(o.ctx, o.t, schemaID, raw, o.hookContext())
+	var denied *hooks.ErrDenied
+	if errors.As(err, &denied) {
+		o.status = http.StatusBadRequest
+		text := denied.Message.Text
+		if text == "" {
+			text = "The registration is not permitted."
 		}
-		if err != nil {
+		o.fb.step = append(o.fb.step, message{Key: denied.Message.Key, Text: text, Type: "error"})
+		return "", nil, "", false, nil
+	}
+	if err != nil {
+		o.status = http.StatusBadRequest
+		o.fb.step = append(o.fb.step, msgRegistrationFailed)
+		return "", nil, "", false, nil
+	}
+	if changed != nil {
+		// The hook cannot change the identifier of the flow.
+		var got map[string]any
+		if json.Unmarshal(changed, &got) != nil {
 			o.status = http.StatusBadRequest
 			o.fb.step = append(o.fb.step, msgRegistrationFailed)
-			return nil
+			return "", nil, "", false, nil
 		}
-		if changed != nil {
-			// The hook cannot change the identifier of the flow.
-			var got map[string]any
-			if json.Unmarshal(changed, &got) != nil {
-				o.status = http.StatusBadRequest
-				o.fb.step = append(o.fb.step, msgRegistrationFailed)
-				return nil
-			}
-			v, _ := got[trait].(string)
-			if !sameIdentifier(typ, v, o.d.Identifier) {
-				slog.WarnContext(o.ctx, "before_registration hook changed the identifier", "tenant", o.t.ID, "type", typ)
-				o.status = http.StatusBadRequest
-				o.fb.step = append(o.fb.step, msgRegistrationFailed)
-				return nil
-			}
-			raw, source = changed, store.IdentifierSourceHook
+		v, _ := got[trait].(string)
+		if !sameIdentifier(typ, v, o.d.Identifier) {
+			slog.WarnContext(o.ctx, "before_registration hook changed the identifier", "tenant", o.t.ID, "type", typ)
+			o.status = http.StatusBadRequest
+			o.fb.step = append(o.fb.step, msgRegistrationFailed)
+			return "", nil, "", false, nil
 		}
+		raw, source = changed, store.IdentifierSourceHook
 	}
+	return schemaID, raw, source, true, nil
+}
+
+// createRegistration makes the identity of a registration with the traits raw of
+// the schema. source is the source of the identifiers from the traits. passwordHash
+// is the hash of the new password of the identity, or an empty string.
+func (o *op) createRegistration(schemaID string, raw json.RawMessage, source, passwordHash string) error {
+	typ := o.d.identifierType()
 	// The person proved only the identifier of the flow (the email address or the
 	// phone number) with the code. An identifier that the hook adds stays unverified,
 	// with the source "hook". An unverified identifier of the same value on a
@@ -102,7 +160,7 @@ func (o *op) register(passwordHash string) error {
 	// identity cannot be made.
 	proved := identity.IdentifierRef{Type: typ, Value: o.d.Identifier}
 	var ident *store.Identity
-	err = o.q.Savepoint(o.ctx, func(q *store.Q) error {
+	err := o.q.Savepoint(o.ctx, func(q *store.Q) error {
 		if _, err := identity.RemoveUnproved(o.ctx, q, o.t.ID, typ, o.d.Identifier, o.f.ID); err != nil {
 			return err
 		}
@@ -129,9 +187,17 @@ func (o *op) register(passwordHash string) error {
 			return err
 		}
 	}
+	// The factor of a registration after the profile step has the method of the
+	// proof in the state of the step (codeMethod). Thus the reset of the state comes
+	// after the factor.
 	o.addCodeFactor()
+	if o.d.Profile.pending() {
+		// The identity has the traits and the values of the profile step. The flow
+		// keeps no copy.
+		o.d.Profile = &profileState{Done: true}
+	}
 	if o.e.d.Hooks != nil {
-		traits := ident.Traits
+		traits, hctx := ident.Traits, o.hookContext()
 		o.after = append(o.after, func() { o.e.d.Hooks.AfterRegistration(o.t, ident.ID, traits, hctx) })
 	}
 	if err := o.authenticate(ident.ID); err != nil {

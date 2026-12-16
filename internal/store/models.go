@@ -230,7 +230,24 @@ type FlowDefinitionDoc struct {
 	RegistrationEnabled bool     `json:"registration_enabled"`
 	PasskeyEnrollment   string   `json:"passkey_enrollment,omitempty"`
 	SchemaID            string   `json:"schema_id,omitempty"`
+	// ProfileStep sets when the profile step occurs in the sign_in and registration
+	// flows: ProfileStepMissingTraits or ProfileStepRegistration. A definition of an
+	// earlier release has no value: it uses ProfileStepMissingTraits.
+	ProfileStep string `json:"profile_step,omitempty"`
 }
+
+// The values of FlowDefinitionDoc.ProfileStep (record 0032, item 28).
+const (
+	// ProfileStepMissingTraits: the step occurs after each sign-in and each
+	// registration, if the identity does not have a necessary trait of the schema.
+	ProfileStepMissingTraits = "missing_traits"
+	// ProfileStepRegistration: the step occurs after a registration only.
+	ProfileStepRegistration = "registration"
+)
+
+// HasProfileStep tells if the flow type has the profile step: sign_in and
+// registration.
+func HasProfileStep(flowType string) bool { return flowType == "sign_in" || flowType == "registration" }
 
 // DefaultFlowDefinition returns the default definition of a flow type.
 func DefaultFlowDefinition(flowType string) FlowDefinitionDoc {
@@ -239,9 +256,11 @@ func DefaultFlowDefinition(flowType string) FlowDefinitionDoc {
 	case "sign_in":
 		d.RegistrationEnabled = true
 		d.PasskeyEnrollment = "offer"
+		d.ProfileStep = ProfileStepMissingTraits
 	case "registration":
 		d.RegistrationEnabled = true
 		d.PasskeyEnrollment = "offer"
+		d.ProfileStep = ProfileStepMissingTraits
 	case "verification":
 		d.Methods = []string{"email_code"}
 	case "settings":
@@ -396,7 +415,8 @@ type Identifier struct {
 }
 
 // The origins of an identifier (migration 0009). An unverified identifier from a
-// hook or a connection gives no sign-in (record 0032, item 12).
+// hook, a connection or a person gives no sign-in (record 0032, items 12 and 28).
+// A person gives an unverified identifier only in the profile step.
 const (
 	// IdentifierSourcePerson: the person gave the identifier in a flow.
 	IdentifierSourcePerson = "person"

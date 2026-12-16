@@ -81,13 +81,19 @@ func (q *Q) FindIdentifier(ctx context.Context, tenantID, typ, value string) (*I
 	return &id, nil
 }
 
+// unprovedSources are the sources of an unverified identifier that can be the
+// address of a different person. The sources are a hook, a connection, and a person
+// in a flow without a code: the profile step (record 0032, items 12 and 28). Such an
+// identifier gives no sign-in, and a proof of the address takes it away.
+const unprovedSources = "('hook', 'connection', 'person')"
+
 // ownedIdentifier returns the SQL condition of an identifier that is an address of
-// its identity: a verified identifier, or an unverified identifier that no hook and
-// no connection added (record 0032, item 12). An unverified identifier of unknown
-// source (a row from before migration 0009) counts, as before. alias is the table
-// alias with its dot, or an empty string.
+// its identity: a verified identifier, or an unverified identifier that is not from
+// one of the unprovedSources. An unverified identifier of unknown source (a row from
+// before migration 0009), from an operator or from an import counts, as before.
+// alias is the table alias with its dot, or an empty string.
 func ownedIdentifier(alias string) string {
-	return "(" + alias + "verified OR " + alias + "source IS NULL OR " + alias + "source NOT IN ('hook', 'connection'))"
+	return "(" + alias + "verified OR " + alias + "source IS NULL OR " + alias + "source NOT IN " + unprovedSources + ")"
 }
 
 // ListIdentityAddresses returns the values of the identifiers that are addresses of
@@ -104,10 +110,10 @@ func (q *Q) ListIdentityAddresses(ctx context.Context, tenantID, identityID stri
 }
 
 // FindSignInIdentifier reads the identifier that a sign-in can use: a verified
-// identifier, or an unverified identifier that no hook and no connection added
-// (record 0032, item 12). An unverified identifier of unknown source (a row from
-// before migration 0009) can sign in, as before. Each other identifier gives
-// ErrNotFound, as an unknown address.
+// identifier, or an unverified identifier that is not from one of the
+// unprovedSources (record 0032, items 12 and 28). An unverified identifier of
+// unknown source (a row from before migration 0009) can sign in, as before. Each
+// other identifier gives ErrNotFound, as an unknown address.
 func (q *Q) FindSignInIdentifier(ctx context.Context, tenantID, typ, value string) (*Identifier, error) {
 	var id Identifier
 	err := q.db.QueryRow(ctx, `SELECT tenant_id, type, value, identity_id, verified, verified_at, created_at,
@@ -121,12 +127,12 @@ func (q *Q) FindSignInIdentifier(ctx context.Context, tenantID, typ, value strin
 }
 
 // DeleteUnprovedIdentifier removes the identifier of the identity if it is
-// unverified and a hook or a connection added it. It returns the source of the
+// unverified and from one of the unprovedSources. It returns the source of the
 // removed identifier, or ErrNotFound if the identity has no such identifier.
 func (q *Q) DeleteUnprovedIdentifier(ctx context.Context, tenantID, identityID, typ, value string) (string, error) {
 	var source string
 	err := q.db.QueryRow(ctx, `DELETE FROM identifiers WHERE tenant_id = $1 AND identity_id = $2 AND type = $3
-		AND value = $4 AND NOT verified AND source IN ('hook', 'connection') RETURNING source`,
+		AND value = $4 AND NOT verified AND source IN `+unprovedSources+` RETURNING source`,
 		tenantID, identityID, typ, value).Scan(&source)
 	return source, mapErr(err)
 }

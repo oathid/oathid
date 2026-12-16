@@ -429,8 +429,9 @@ func Update(ctx context.Context, q *store.Q, ident *store.Identity, expectedVers
 }
 
 // RemoveUnproved removes an identifier from its identity after a person proved the
-// address with a code in the flow flowID (record 0032, item 12). It removes only an
-// unverified identifier that a hook or a connection added. The identity also loses
+// address with a code in the flow flowID (record 0032, items 12 and 28). It removes
+// only an unverified identifier that a hook, a connection or the profile step added
+// (store.DeleteUnprovedIdentifier). The identity also loses
 // each trait that holds the address. RemoveUnproved writes the audit event
 // identifier.removed and the oathid.identity.updated event of that identity. It
 // returns the ID of that identity, or an empty string if no identifier was removed.

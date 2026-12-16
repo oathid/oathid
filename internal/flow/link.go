@@ -73,9 +73,10 @@ func (o *op) newLink() string {
 }
 
 // codeMethod returns the method of the factor of a correct code: magic_link for the
-// use of a sign-in link, else email_code.
+// use of a sign-in link, else email_code. A registration that waits for the profile
+// step after a sign-in link also gets magic_link (profileState.Link).
 func (o *op) codeMethod() string {
-	if o.linkUsed {
+	if o.linkUsed || (o.d.Profile.pending() && o.d.Profile.Link) {
 		return methodMagicLink
 	}
 	return methodEmailCode

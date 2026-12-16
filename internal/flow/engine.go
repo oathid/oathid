@@ -242,6 +242,12 @@ type flowData struct {
 
 	// Logout holds the values of a logout flow.
 	Logout *logoutData `json:"logout,omitempty"`
+
+	// Profile is the state of the profile step (issue #40).
+	Profile *profileState `json:"profile,omitempty"`
+	// profileView is the data of the view function of the profile step. The flow
+	// does not store it.
+	profileView *profileView
 }
 
 func (d *flowData) has(method string) bool {
@@ -745,6 +751,10 @@ func failFlow(ctx context.Context, q *store.Q, t *store.Tenant, f *store.Flow, d
 	f.State, f.Step, f.Result = stateFailed, nil, nil
 	d.CodeHash, d.PasskeyGet, d.PasskeyCreate, d.Pending, d.TOTPEnroll = nil, nil, nil, nil, nil
 	d.SecurityKeyCreate = nil
+	// A failed flow keeps no traits of a pending registration.
+	if d.Profile.pending() {
+		d.Profile.Traits, d.Profile.Result = nil, nil
+	}
 	data, err := json.Marshal(d)
 	if err != nil {
 		return err
