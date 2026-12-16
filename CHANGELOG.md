@@ -9,6 +9,35 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-16
+
+### Changed
+
+- The variable `OATHID_UPSTREAM_ALLOWED_NETWORKS` is renamed to
+  `OATHID_OUTBOUND_ALLOWED_NETWORKS`. The previous name has no effect. Hooks and
+  webhooks to loopback, private and other special addresses go out only with this
+  variable.
+- One outbound rule applies to each connection to a server that tenant staff or a
+  module configures. OathID examines the address of each connection after the DNS
+  lookup. The rule applies to these connections:
+  - Hooks and webhooks
+  - Identity provider calls: discovery, JWKS, token, userinfo and SAML metadata
+  - The HTTP clients and connections of the modules, for example `sms.http`,
+    `sms.twilio`, `sms.smpp` and `directory.ldap`
+- By default, the rule refuses loopback, private, shared (`100.64.0.0/10`), unique
+  local, link-local, multicast and other special addresses. The variable
+  `OATHID_OUTBOUND_ALLOWED_NETWORKS` permits networks. A self-hosted install with
+  hooks or webhooks on its private network must set this variable.
+- These addresses stay blocked, also in a permitted network: the metadata
+  addresses of the clouds (for example `169.254.169.254`, `fd00:ec2::254` and
+  `100.100.100.200`), the link-local ranges, `0.0.0.0/8`, `::`, and `64:ff9b::/32`
+  except `64:ff9b::/96`. OathID does not support local-use NAT64.
+- By default, the rule also refuses an IPv6 address outside `2000::/3`. An IPv6
+  address that contains an IPv4 address (NAT64, 6to4, Teredo) must contain a
+  permitted IPv4 address.
+- `sms.smpp`: the rule for a connection without TLS does not include a link-local
+  SMSC. The outbound rule always refuses a link-local address.
+
 ## [0.34.1] - 2026-12-16
 
 ### Changed
@@ -1356,7 +1385,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.34.1...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.35.0...HEAD
+[0.35.0]: https://github.com/oathid/oathid/compare/v0.34.1...v0.35.0
 [0.34.1]: https://github.com/oathid/oathid/compare/v0.34.0...v0.34.1
 [0.34.0]: https://github.com/oathid/oathid/compare/v0.33.13...v0.34.0
 [0.33.13]: https://github.com/oathid/oathid/compare/v0.33.12...v0.33.13
