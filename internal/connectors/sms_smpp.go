@@ -36,7 +36,7 @@ const smsSMPPSchema = `{
 			"description": "The DNS name or the IP address of the SMSC, without a port."},
 		"port": {"type": "integer", "minimum": 1, "maximum": 65535, "default": 2775},
 		"tls": {"type": "boolean", "default": true,
-			"description": "true (the default): the connection uses TLS. false: the connection has no TLS, and only an SMSC at a private, loopback, link-local or unique local address gets it."},
+			"description": "true (the default): the connection uses TLS. false: the connection has no TLS. Only an SMSC at a private, loopback or unique local address gets it."},
 		"ca_pem": {"type": "string", "maxLength": 65536,
 			"description": "The PEM certificates of the certificate authorities for the TLS connection. Without a value, the connector uses the certificates of the system."},
 		"system_id": {"type": "string", "minLength": 1, "maxLength": 15, "pattern": "^[\\x20-\\x7E]*$"},
@@ -206,7 +206,7 @@ func (s *smsSMPP) Send(ctx context.Context, m sms.Message) error {
 	if !useTLS && !notPublic(conn.RemoteAddr()) {
 		// The password and the codes must not go through a public network as clear
 		// text (record 0032, item 82). The module sends no PDU.
-		return fmt.Errorf("sms.smpp: the SMSC %s has a public address: a connection without TLS is permitted only to a private, loopback, link-local or unique local address", host)
+		return fmt.Errorf("sms.smpp: the SMSC %s has a public address: a connection without TLS is permitted only to a private, loopback or unique local address", host)
 	}
 	if useTLS {
 		tc := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}
@@ -268,17 +268,18 @@ func SMPPPlaintext(modules map[string]string, configs map[string]json.RawMessage
 	return cfg.TLS != nil && !*cfg.TLS
 }
 
-// notPublic tells if the address of a connection is a private (also unique local),
-// loopback or link-local address. The dialer of the core connects to such an
-// address only in a network of OATHID_OUTBOUND_ALLOWED_NETWORKS (package outbound).
-// This rule is the TLS rule of the module, not a second outbound rule.
+// notPublic tells if the address of a connection is a private (also unique local)
+// or loopback address. The dialer of the core connects to such an address only in a
+// network of OATHID_OUTBOUND_ALLOWED_NETWORKS (package outbound). The dialer always
+// refuses a link-local address. This rule is the TLS rule of the module, not a
+// second outbound rule.
 func notPublic(a net.Addr) bool {
 	ap, err := netip.ParseAddrPort(a.String())
 	if err != nil {
 		return false
 	}
 	ip := ap.Addr().Unmap()
-	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()
+	return ip.IsPrivate() || ip.IsLoopback()
 }
 
 // submitBody returns the body of the submit_sm PDU. A text of more than one SMS

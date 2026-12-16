@@ -717,9 +717,10 @@ func TestSMPPOverTLS(t *testing.T) {
 	}
 }
 
-// Without TLS, the module sends only to an SMSC at a private, loopback, link-local
-// or unique local address (record 0032, item 82). For a public address, it sends no
-// PDU. Without the member tls, the connection uses TLS.
+// Without TLS, the module sends only to an SMSC at a private, loopback or unique
+// local address (record 0032, item 82). For a public address, it sends no PDU. A
+// link-local address is not in the rule: the dialer of the core always refuses it.
+// Without the member tls, the connection uses TLS.
 func TestSMPPWithoutTLSOnlyToANonPublicAddress(t *testing.T) {
 	srv := smpptest.New(t)
 	text := "Code " + testCode
@@ -730,7 +731,7 @@ func TestSMPPWithoutTLSOnlyToANonPublicAddress(t *testing.T) {
 		{"", true}, // the loopback address of the test server
 		{"10.20.0.5:2775", true},
 		{"[fd12:3456::5]:2775", true},
-		{"[fe80::1]:2775", true},
+		{"[fe80::1]:2775", false},
 		{"203.0.113.10:2775", false},
 		{"[2001:db8::10]:2775", false},
 		{"[::ffff:198.51.100.7]:2775", false},

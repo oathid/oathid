@@ -18,3 +18,5 @@
   blocked, also in a permitted network. By default, the rule also refuses an IPv6
   address outside `2000::/3`. An IPv6 address that contains an IPv4 address (NAT64,
   local-use NAT64, 6to4, Teredo) must contain a permitted IPv4 address.
+- `sms.smpp`: the rule for a connection without TLS does not include a link-local
+  SMSC. The outbound rule always refuses a link-local address.
