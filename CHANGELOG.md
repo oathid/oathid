@@ -9,6 +9,16 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-16
+
+### Changed
+
+- An API key with the role `support_agent` can list and read tenants
+  (`GET /admin/v1/tenants` and `GET /admin/v1/tenants/{tenant_id}`). A key with
+  assigned tenants gets only these tenants. For a different tenant, the response is
+  `404 not_found`, as for the role `tenant_admin`. The role cannot make, change or
+  delete a tenant.
+
 ## [0.31.1] - 2026-12-16
 
 ### Security
@@ -1031,7 +1041,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.31.1...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.32.0...HEAD
+[0.32.0]: https://github.com/oathid/oathid/compare/v0.31.1...v0.32.0
 [0.31.1]: https://github.com/oathid/oathid/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/oathid/oathid/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/oathid/oathid/compare/v0.29.0...v0.30.0
