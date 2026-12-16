@@ -108,11 +108,12 @@ func TestInstallAuditEvents(t *testing.T) {
 			t.Fatalf("copy in %s: %+v", pair[0], p.Data[1])
 		}
 	}
-	// A tenant that the key cannot use gets no copy, and an owner key has no tenant.
-	if p := h.audit("/tenants/"+tc+"/audit-events?action=api_key.created", h.owner); len(p.Data) != 0 {
-		t.Fatalf("events of the keys in %s: %v", tc, actions(p))
+	// A tenant that the key cannot use gets no event of the key. An owner key can use
+	// each tenant, thus each tenant shows its events (issue #242).
+	if p := h.audit("/tenants/"+tc+"/audit-events?action=api_key.created", h.owner); len(p.Data) != 1 || str(p.Data[0].Target.ID) != ops {
+		t.Fatalf("events of the keys in %s: %+v", tc, p.Data)
 	}
-	if p := h.audit("/tenants/"+ta+"/audit-events?target="+ops, h.owner); len(p.Data) != 0 {
+	if p := h.audit("/tenants/"+ta+"/audit-events?target="+ops, h.owner); !slices.Equal(actions(p), []string{"api_key.revoked", "api_key.created"}) {
 		t.Fatalf("events of the owner key in %s: %v", ta, actions(p))
 	}
 

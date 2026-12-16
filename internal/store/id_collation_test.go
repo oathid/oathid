@@ -126,9 +126,16 @@ func lists() []list {
 				l, next, err := q.ListSessions(ctx, mixedTenant, mixedIdentity, false, p(c))
 				return idsOf(l, func(v *store.Session) string { return v.ID }), next, err
 			}},
-		{name: "ListAuditEvents", index: "audit_events_pkey", newestFirst: true, want: byteOrder("aud_", mixedIDs, true),
+		{name: "ListAuditEvents", index: "audit_events_pkey", newestFirst: true, since: "0015", want: byteOrder("aud_", mixedIDs, true),
 			page: func(ctx context.Context, q *store.Q, c string) ([]string, string, error) {
 				l, next, err := q.ListAuditEvents(ctx, mixedTenant, store.AuditFilter{}, p(c))
+				return idsOf(l, func(v *store.AuditEvent) string { return v.ID }), next, err
+			}},
+		// The list of the install does not read api_keys, thus it runs on the previous
+		// schema.
+		{name: "ListAuditEvents/install", index: "audit_events_pkey", newestFirst: true, want: byteOrder("aui_", mixedIDs, true),
+			page: func(ctx context.Context, q *store.Q, c string) ([]string, string, error) {
+				l, next, err := q.ListAuditEvents(ctx, "", store.AuditFilter{}, p(c))
 				return idsOf(l, func(v *store.AuditEvent) string { return v.ID }), next, err
 			}},
 		{name: "ListDevices", index: "devices_identity_idx", newestFirst: true, since: "0006", want: byteOrder("dev_", mixedIDs, true),
@@ -376,6 +383,8 @@ func seedMixed(t *testing.T, s *store.Store) {
 		must(q.CreateWebhook(ctx, &store.Webhook{TenantID: mixedTenant, ID: "whk_" + m, URL: "https://example.com/" + m,
 			EventTypes: []string{"identity.created"}, Enabled: true, SecretEnc: []byte("test-only")}))
 		must(q.InsertAuditEvent(ctx, &store.AuditEvent{TenantID: mixedTenant, ID: "aud_" + m, Action: "test",
+			ActorType: "system", TargetType: "tenant"}))
+		must(q.InsertAuditEvent(ctx, &store.AuditEvent{TenantID: "", ID: "aui_" + m, Action: "test",
 			ActorType: "system", TargetType: "tenant"}))
 	}
 	now := time.Now()
