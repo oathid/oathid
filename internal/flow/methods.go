@@ -122,7 +122,8 @@ func signInSatisfied(o *op, m *identityMethods) bool {
 }
 
 // signInAuthenticated makes the session and completes the flow. The identity must be
-// active at this time: an administrator can disable it after the first factor.
+// active at this time: an administrator can disable it after the first factor. A
+// kept account at a provider gets the step link_connection first (askLink).
 func signInAuthenticated(o *op) error {
 	ident, err := o.q.GetIdentity(o.ctx, o.t.ID, o.d.IdentityID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -130,6 +131,11 @@ func signInAuthenticated(o *op) error {
 	}
 	if ident == nil || ident.State != "active" {
 		return failFlow(o.ctx, o.q, o.t, o.f, o.d, "identity_inactive")
+	}
+	// The link of the kept account comes after the sign-in to the identity of its
+	// address (record 0032, item 30), and before the profile step and the session.
+	if asked, err := o.askLink(); asked || err != nil {
+		return err
 	}
 	// The profile step comes before the session. Thus the person cannot use the
 	// session without the necessary traits.

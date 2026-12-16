@@ -242,7 +242,7 @@ func (o *op) complete() error {
 	f.Result = b
 	f.State, f.Step = stateCompleted, nil
 	d.CodeHash, d.PasskeyGet, d.PasskeyCreate, d.Pending, d.TOTPEnroll = nil, nil, nil, nil, nil
-	d.SecurityKeyCreate, d.Upstream, d.UpstreamAccount, d.Notice = nil, nil, nil, nil
+	d.SecurityKeyCreate, d.Upstream, d.UpstreamAccount, d.Notice, d.Linkable = nil, nil, nil, nil, nil
 	o.dirty = true
 	if err := audit.Write(o.ctx, o.q, o.t.ID, audit.Entry{
 		Action: "flow.completed", TargetType: "flow", TargetID: f.ID,

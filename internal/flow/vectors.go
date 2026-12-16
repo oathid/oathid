@@ -345,6 +345,13 @@ func ContractSamples() ([]ContractSample, error) {
 		d.Def.Methods = []string{methodPasskey, methodEmailCode, methodSMSCode}
 		d.setIdentifier(identity.TypePhone, samplePhone)
 	}
+	// The account linking (issue #39).
+	linkable := func(d *flowData) {
+		d.Linkable = &linkableAccount{ConnectionID: sampleConnections[0].ID, Name: sampleConnections[0].Name,
+			Subject: "sample-subject", Account: sampleEmail, IdentityID: sampleIdentityID}
+	}
+	linkCred := &store.Credential{ID: "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XQ", Type: store.CredentialConnection,
+		Data: json.RawMessage(`{"connection_id":"` + sampleConnections[0].ID + `"}`), CreatedAt: sampleCreated.AddDate(0, 0, -2)}
 
 	specs := []sampleSpec{
 		// sign_in
@@ -530,6 +537,25 @@ func ContractSamples() ([]ContractSample, error) {
 				d.PasskeyGetOptions = opts.get
 				d.Routed = &routedConnection{ConnectionID: sampleConnections[1].ID, Name: sampleConnections[1].Name}
 			}, view: connectionNodes(sampleConnections[1])},
+
+		// account linking
+		{id: "sign_in.browser.identifier.connection_link_hint", desc: "The identifier step after an upstream sign-in with the email address of an identity: the step message error.connection_account_exists and the text node connection_link_hint. After a sign-in with a method of the identity, the step link_connection follows.",
+			typ: typeSignIn, mode: modeBrowser, step: stepIdentifier, data: func(d *flowData) {
+				signInGet(d)
+				linkable(d)
+				d.Notice = []message{msgConnectionAccountExists(sampleConnections[0].Name)}
+			}, view: connectionNodes(sampleConnections...)},
+		{id: "sign_in.browser.link_connection", desc: "The link of a connection after a sign-in with a method of the identity: the text with the provider account, and the buttons link and skip.",
+			typ: typeSignIn, mode: modeBrowser, step: stepLinkConnection, data: linkable},
+		{id: "settings.browser.settings.connection_linked", desc: "The settings step after the callback of a link: the step message success.connection_linked. The group connection has the text and the remove button of the linked connection, and a redirect node link_connection for each other connection. A native settings flow has no redirect node link_connection.",
+			typ: typeSettings, mode: modeBrowser, step: stepSettings, data: func(d *flowData) {
+				settings(d)
+				d.settings.creds = append(d.settings.creds, linkCred)
+				d.settings.connectionNames = map[string]string{linkCred.ID: sampleConnections[0].Name}
+				d.Notice = []message{msgConnectionLinked(sampleConnections[0].Name)}
+			}, view: func(f *store.Flow, d *flowData) {
+				d.connections = append(d.connections, nodeOf(sampleTenant, f, d, sampleConnections[1]))
+			}},
 	}
 	out := make([]ContractSample, 0, len(specs))
 	for _, s := range specs {

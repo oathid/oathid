@@ -191,12 +191,6 @@ func (a *upstreamAccount) params() (verified []identity.IdentifierRef, sources m
 	return verified, sources
 }
 
-// The labels and messages of the connections.
-var (
-	msgConnectionAccountExists = message{Key: "error.connection_account_exists",
-		Text: "An account with this email address exists. Sign in with a different method.", Type: "error"}
-)
-
 func msgConnectionFailed(name string) message {
 	return message{Key: "error.connection_failed",
 		Text: "The sign-in with " + name + " did not complete. Try again or use a different method.", Type: "error",
@@ -332,17 +326,26 @@ func (o *op) toHome() error {
 	return nil
 }
 
-// atUpstream tells if the flow is at a step of an upstream sign-in: the step of
-// the redirect nodes, the step connection or the step connection_return.
+// noticeStep tells if the current step of the flow shows the messages of an upstream
+// sign-in (flowData.Notice). These steps show them:
+//
+//   - The step of the redirect nodes (upstreamHome)
+//   - The step settings of a settings flow, with the redirect nodes link_connection
+//     (record 0032, item 30)
+func noticeStep(f *store.Flow) bool {
+	if f.Step == nil {
+		return false
+	}
+	return *f.Step == upstreamHome(f) || (f.Type == typeSettings && *f.Step == stepSettings)
+}
+
+// atUpstream tells if the flow is at a step of an upstream sign-in. These steps are
+// a step of redirect nodes (noticeStep), connection and connection_return.
 func atUpstream(f *store.Flow) bool {
 	if f.State != stateActive || f.Step == nil {
 		return false
 	}
-	switch *f.Step {
-	case upstreamHome(f), stepConnection, stepConnectionReturn:
-		return true
-	}
-	return false
+	return noticeStep(f) || *f.Step == stepConnection || *f.Step == stepConnectionReturn
 }
 
 // seeOther sends the browser to u with 303.
@@ -490,7 +493,7 @@ func (e *Engine) notice(ctx context.Context, t *store.Tenant, flowID string, att
 			return nil
 		}
 		o := &op{e: e, ctx: ctx, q: q, t: t, f: f, d: d, now: time.Now().UTC()}
-		if *f.Step == upstreamHome(f) {
+		if noticeStep(f) {
 			d.Upstream = nil
 		} else if err := o.toHome(); err != nil {
 			return err
@@ -585,6 +588,19 @@ func (e *Engine) handleConnectionStart(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpx.WriteProblem(w, r, err)
 		return
+	}
+	// A recent sign-in is necessary for a link in the settings flow (record 0023).
+	// Without it, the flow goes to the step step_up, and the browser goes to the UI.
+	if from == stepSettings {
+		stepped, err := e.linkStepUp(r, t, f.ID)
+		if err != nil {
+			httpx.WriteProblem(w, r, err)
+			return
+		}
+		if stepped {
+			seeOther(w, r, uiURL(t, f))
+			return
+		}
 	}
 	secret := id.Secret(32)
 	pending := &upstreamState{ConnectionID: c.ID, StateHash: id.Hash(secret), From: from, Name: c.Name}
@@ -693,6 +709,8 @@ var errNoNode = httpx.E(httpx.ErrNotFound, "the flow has no redirect node for th
 //   - The step connection: the connection of the email domain.
 //   - The step step_up: each enabled connection of the identity, if the step offers
 //     the method connection (record 0032, item 75).
+//   - The step settings in browser mode: each enabled connection with a button that
+//     the identity does not have (record 0032, items 30 and 53).
 //
 // Else it returns not_found.
 func (e *Engine) offeredConnection(ctx context.Context, t *store.Tenant, f *store.Flow, d *flowData, cid string) (*store.Connection, error) {
@@ -710,7 +728,8 @@ func (e *Engine) offeredConnection(ctx context.Context, t *store.Tenant, f *stor
 	if !stepOffers(f, d, c) {
 		return nil, errNoNode
 	}
-	if *f.Step == stepStepUp {
+	switch *f.Step {
+	case stepStepUp:
 		if !stepUpConnection(c) {
 			return nil, errNoNode
 		}
@@ -721,13 +740,22 @@ func (e *Engine) offeredConnection(ctx context.Context, t *store.Tenant, f *stor
 		if !slices.Contains(ids, c.ID) {
 			return nil, errNoNode
 		}
+	case stepSettings:
+		ids, err := q.ListIdentityConnections(ctx, t.ID, d.IdentityID)
+		if err != nil {
+			return nil, err
+		}
+		if slices.Contains(ids, c.ID) {
+			return nil, errNoNode
+		}
 	}
 	return c, nil
 }
 
 // stepOffers tells if the current step of the flow can have the redirect node of
 // the enabled connection c, from the data of the flow. At the step step_up, the
-// caller also makes sure that the identity has an account at the connection.
+// caller also makes sure that the identity has an account at the connection. At the
+// step settings, the caller makes sure that it has none.
 func stepOffers(f *store.Flow, d *flowData, c *store.Connection) bool {
 	if !redirectsAllowed(f, d) {
 		return false
@@ -739,6 +767,8 @@ func stepOffers(f *store.Flow, d *flowData, c *store.Connection) bool {
 		return d.Routed != nil && d.Routed.ConnectionID == c.ID
 	case stepStepUp:
 		return d.offers(methodConnection)
+	case stepSettings:
+		return f.Type == typeSettings && f.Mode == modeBrowser && c.Config.HasButton()
 	}
 	return false
 }
@@ -982,12 +1012,13 @@ func (e *Engine) handleConnectionCallback(w http.ResponseWriter, r *http.Request
 		}
 		if cause != nil {
 			// The step of the redirect nodes shows the message. A flow at a step
-			// without an upstream sign-in gets no message.
-			if !atUpstream(f) {
+			// without an upstream sign-in gets no message. The step settings gets
+			// it only for a link that it started.
+			if !atUpstream(f) || (*f.Step == stepSettings && (cur == nil || cur.from() != stepSettings)) {
 				return nil
 			}
 			o := &op{e: e, ctx: ctx, q: q, t: t, f: f, d: d, now: time.Now().UTC()}
-			if *f.Step == upstreamHome(f) {
+			if noticeStep(f) {
 				d.Upstream = nil
 			} else if err := o.toHome(); err != nil {
 				return err
@@ -1144,7 +1175,7 @@ func (e *Engine) upstreamResult(w http.ResponseWriter, r *http.Request, t *store
 			return err
 		}
 		// The messages of the result show at the step of the redirect nodes.
-		if o.f.State == stateActive && o.f.Step != nil && *o.f.Step == upstreamHome(o.f) && len(o.fb.step) > 0 {
+		if o.f.State == stateActive && noticeStep(o.f) && len(o.fb.step) > 0 {
 			o.d.Notice, o.dirty = o.fb.step, true
 		}
 		if !o.dirty {
@@ -1181,9 +1212,12 @@ func (e *Engine) upstreamResult(w http.ResponseWriter, r *http.Request, t *store
 	seeOther(w, r, uiURL(t, o.f))
 }
 
-// upstreamContinue continues the flow with the account at the provider: a sign-in
-// or a registration after the steps identifier and connection, or a factor of the
-// step step_up. up is the upstream state of the sign-in.
+// upstreamContinue continues the flow with the account at the provider. up is the
+// upstream state of the sign-in. The result is one of these:
+//
+//   - A sign-in or a registration after the steps identifier and connection
+//   - A factor of the step step_up
+//   - A link after the step settings
 func (o *op) upstreamContinue(c *store.Connection, up upstreamState, acct social.Account) error {
 	o.d.Routed = nil
 	// The start used the start value of a native flow. If the flow returns to the
@@ -1191,8 +1225,11 @@ func (o *op) upstreamContinue(c *store.Connection, up upstreamState, acct social
 	if o.f.Mode == modeNative && o.f.ReturnTo != nil {
 		o.d.NativeStart = id.Secret(32)
 	}
-	if up.from() == stepStepUp {
+	switch up.from() {
+	case stepStepUp:
 		return o.upstreamStepUp(c, up, acct)
+	case stepSettings:
+		return o.upstreamLink(c, acct)
 	}
 	// The messages of the result show at the identifier step.
 	next := stepIdentifier
@@ -1364,10 +1401,15 @@ func upstreamProved(c *store.Connection, acct social.Account) string {
 // accountExists adds error.connection_account_exists to the step. After this message
 // from the connection of an email domain, the domain routing of the connection does
 // not apply in the flow (record 0032, item 30). Thus the person can sign in with a
-// method of the identity.
-func (o *op) accountExists(c *store.Connection) {
-	o.fb.step = append(o.fb.step, msgConnectionAccountExists)
+// method of the identity. The sign_in flow keeps the account keep for a link after
+// that sign-in (connection_link.go). keep replaces the kept account of an earlier
+// upstream sign-in. A nil keep keeps no account.
+func (o *op) accountExists(c *store.Connection, keep *linkableAccount) {
+	o.fb.step = append(o.fb.step, msgConnectionAccountExists(c.Name))
 	o.d.Unrouted = appendNew(o.d.Unrouted, c.ID)
+	if o.f.Type == typeSignIn {
+		o.d.Linkable = keep
+	}
 }
 
 // upstreamTaken tells if an identifier of an upstream registration belongs to a
@@ -1383,21 +1425,24 @@ func (o *op) accountExists(c *store.Connection) {
 //   - It stops a registration that does not prove the address. In this release,
 //     the primary key of the store keeps one row for each address (migration
 //     0009). Thus two identities cannot have the same unverified address yet.
-func (o *op) upstreamTaken(typ, value string, proved bool) (bool, error) {
-	if _, err := o.q.FindSignInIdentifier(o.ctx, o.t.ID, typ, value); err == nil {
-		return true, nil
+//
+// If the identifier stops the registration, upstreamTaken returns the identity of the
+// identifier.
+func (o *op) upstreamTaken(typ, value string, proved bool) (string, bool, error) {
+	if idf, err := o.q.FindSignInIdentifier(o.ctx, o.t.ID, typ, value); err == nil {
+		return idf.IdentityID, true, nil
 	} else if !errors.Is(err, store.ErrNotFound) {
-		return false, err
+		return "", false, err
 	}
 	if proved {
-		return false, nil
+		return "", false, nil
 	}
-	if _, err := o.q.FindIdentifier(o.ctx, o.t.ID, typ, value); err == nil {
-		return true, nil
+	if idf, err := o.q.FindIdentifier(o.ctx, o.t.ID, typ, value); err == nil {
+		return idf.IdentityID, true, nil
 	} else if !errors.Is(err, store.ErrNotFound) {
-		return false, err
+		return "", false, err
 	}
-	return false, nil
+	return "", false, nil
 }
 
 // upstreamRegister makes the identity of an account at a provider: the traits from
@@ -1454,12 +1499,13 @@ func (o *op) upstreamRegister(c *store.Connection, acct social.Account) error {
 		if isProved {
 			verified = append(verified, ref)
 		}
-		taken, err := o.upstreamTaken(idf.Type, idf.Value, isProved)
+		owner, taken, err := o.upstreamTaken(idf.Type, idf.Value, isProved)
 		if err != nil {
 			return err
 		}
 		if taken {
-			o.accountExists(c)
+			o.accountExists(c, &linkableAccount{ConnectionID: c.ID, Name: c.Name, Subject: acct.Subject,
+				Account: idf.Value, IdentityID: owner})
 			return nil
 		}
 	}
@@ -1638,7 +1684,7 @@ func (o *op) createUpstream(c *store.Connection, schemaID string, raw json.RawMe
 			} else if !errors.Is(err, store.ErrNotFound) {
 				return err
 			}
-			o.accountExists(c)
+			o.accountExists(c, nil)
 			return nil
 		case errors.As(err, &he):
 			return o.upstreamFailed(c, "the identity does not agree with the identity schema")

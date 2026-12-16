@@ -395,14 +395,16 @@ func (o *op) moveTo(secret string) {
 
 // dropBrowserState removes the state of a flow that must not move to a different
 // browser (record 0032, item 30). The account linking keeps the result of an upstream
-// sign-in in the flow, and removes it here. Else an attacker can sign in through a
-// provider account with the address of a victim, and send a sign-in link to the
-// victim: one click of the victim links the provider account of the attacker. The
-// account of an upstream registration that waits for the profile step
-// (UpstreamAccount) is such state. A flow moves only at the code step, thus it does
-// not have that state at a move. The removal is a guard: after it, the flow cannot
-// complete that registration.
+// sign-in in the flow (Linkable), and removes it here. Else an attacker can sign in
+// through a provider account with the address of a victim. Then the attacker sends a
+// sign-in link to the victim, and one click of the victim links the provider account
+// of the attacker.
+// The account of an upstream registration that waits for the profile step
+// (UpstreamAccount) is also such state. A flow moves only at the code step, thus it
+// does not have that state at a move. The removal is a guard: after it, the flow
+// cannot complete that registration.
 func (d *flowData) dropBrowserState() {
+	d.Linkable = nil
 	if d.UpstreamAccount == nil {
 		return
 	}

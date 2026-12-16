@@ -93,8 +93,10 @@ func handleIdentifier(o *op, values map[string]json.RawMessage) error {
 	return o.identifier(raw, name)
 }
 
-// buildIdentifier adds the nodes of the identifier step.
+// buildIdentifier adds the nodes of the identifier step. A sign_in flow that keeps an
+// account for a link starts with the text node connection_link_hint.
 func buildIdentifier(f *store.Flow, d *flowData, s *step) {
+	s.Nodes = append(s.Nodes, linkHintNodes(f, d)...)
 	s.Nodes = append(s.Nodes, identifierInput(f, d))
 	if f.Type == typeRegistration {
 		s.Nodes = append(s.Nodes, inputNode("name", "text", false,

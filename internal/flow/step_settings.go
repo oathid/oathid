@@ -32,10 +32,13 @@ type settingsView struct {
 	// password tells that the sign_in flow of the tenant has the password method.
 	// Only then does the step show the password group.
 	password bool
+	// connectionNames are the names of the connections of the credentials of the
+	// type connection, by credential ID.
+	connectionNames map[string]string
 }
 
-// viewSettings reads the credentials and the consents of the identity, and the data
-// of the profile and email groups.
+// viewSettings reads the credentials and the consents of the identity, the data of
+// the profile and email groups, and the connections of the group connection.
 func viewSettings(v *viewCtx) error {
 	creds, err := v.e.d.Store.Q().ListCredentials(v.ctx, v.t.ID, v.d.IdentityID)
 	if err != nil {
@@ -49,7 +52,12 @@ func viewSettings(v *viewCtx) error {
 	if err != nil {
 		return err
 	}
-	v.d.settings = &settingsView{creds: creds, consents: consents, password: slices.Contains(methods, methodPassword)}
+	names, err := viewLinks(v, creds)
+	if err != nil {
+		return err
+	}
+	v.d.settings = &settingsView{creds: creds, consents: consents, password: slices.Contains(methods, methodPassword),
+		connectionNames: names}
 	return viewAccount(v)
 }
 
@@ -65,6 +73,8 @@ func credentialName(c *store.Credential) string {
 		return "Authenticator app"
 	case store.CredentialPassword:
 		return "Password"
+	case store.CredentialConnection:
+		return "Connection"
 	}
 	return "Passkey"
 }
@@ -85,8 +95,8 @@ func credentialNodes(c *store.Credential, group string) []node {
 }
 
 // buildSettings adds the nodes of the settings step: the groups profile, email,
-// passkey, security_key, totp, recovery_codes, password, consent and delete, and the
-// done button.
+// passkey, security_key, totp, recovery_codes, password, connection, consent and
+// delete, and the done button.
 func buildSettings(f *store.Flow, d *flowData, s *step) {
 	buildAccountGroups(d, s)
 	var creds []*store.Credential
@@ -141,6 +151,7 @@ func buildSettings(f *store.Flow, d *flowData, s *step) {
 	if d.settings != nil && d.settings.password {
 		buildPasswordGroup(creds, s)
 	}
+	buildConnectionGroup(d, creds, s)
 	s.Nodes = append(s.Nodes, consentNodes(consents)...)
 	buildDeleteGroup(s)
 	s.Nodes = append(s.Nodes, buttonNode("action", "done", lblDone))
@@ -254,9 +265,16 @@ func (o *op) credentialChanged(added bool, c *store.Credential) error {
 	if !added {
 		action, typ = "credential.removed", events.CredentialRemoved
 	}
+	details := map[string]any{"identity_id": o.d.IdentityID, "credential_type": c.Type}
+	// The link of an account at a provider, and its removal, name the connection.
+	if c.Type == store.CredentialConnection {
+		var data store.ConnectionData
+		if json.Unmarshal(c.Data, &data) == nil && data.ConnectionID != "" {
+			details["connection_id"] = data.ConnectionID
+		}
+	}
 	if err := audit.Write(o.ctx, o.q, o.t.ID, audit.Entry{
-		Action: action, TargetType: "credential", TargetID: c.ID, Actor: o.credentialActor(),
-		Details: map[string]any{"identity_id": o.d.IdentityID, "credential_type": c.Type},
+		Action: action, TargetType: "credential", TargetID: c.ID, Actor: o.credentialActor(), Details: details,
 	}); err != nil {
 		return err
 	}
@@ -343,7 +361,10 @@ func (o *op) secondFactorAdded(typ string) error {
 }
 
 // removeCredential removes a credential of the identity. It refuses the removal of
-// the last sign-in method of the identity (lastSignInMethod).
+// the last sign-in method of the identity (lastSignInMethod). The removal of a link
+// to a connection removes the account at the provider from the identity: the
+// foreign key removes its row in connection_accounts. The next sign-in with that
+// account is an upstream sign-in without a link (record 0032, item 30).
 func (o *op) removeCredential(credentialID string) error {
 	// The row lock of the identity makes the count of the passkeys safe against a
 	// removal in a second flow.
@@ -360,12 +381,11 @@ func (o *op) removeCredential(credentialID string) error {
 			target = c
 		}
 	}
-	// The settings flow does not remove a link to a connection in this release:
-	// the group connection comes with the account links (record 0032, item 30).
-	if target == nil || target.Type == store.CredentialRecoveryCodes || target.Type == store.CredentialConnection {
+	if target == nil || target.Type == store.CredentialRecoveryCodes {
 		return invalidValue("remove_credential")
 	}
-	if target.Type == store.CredentialPasskey || target.Type == store.CredentialPassword {
+	if target.Type == store.CredentialPasskey || target.Type == store.CredentialPassword ||
+		target.Type == store.CredentialConnection {
 		last, err := o.lastSignInMethod(creds, target)
 		if err != nil {
 			return err
@@ -414,8 +434,8 @@ func (o *op) removeCredential(credentialID string) error {
 	return o.toSettings(&m)
 }
 
-// lastSignInMethod tells if the passkey or the password target is the last sign-in
-// method of the identity (record 0032, item 79). Then the target can sign in, and no
+// lastSignInMethod tells if the passkey, the password or the link to a connection
+// target is the last sign-in method of the identity (record 0032, item 79). Then the target can sign in, and no
 // other method can sign in. A target that cannot sign in is not the last sign-in
 // method. It reads the sign_in flow and the identifiers of the identity at the time
 // of the removal. It does not use the identifier that the flow copied at its start.
@@ -437,25 +457,29 @@ func (o *op) lastSignInMethod(creds []*store.Credential, target *store.Credentia
 	}
 	signIn := &flowData{Def: def.Definition}
 	pwOK := passwordSignInWith(signIn, idfs)
-	// credentialSignIn tells if the passkey or the password c can sign in. The
-	// identifier step refuses a passkey without the passkey method.
-	credentialSignIn := func(c *store.Credential) bool {
-		return (c.Type == store.CredentialPasskey && signIn.has(methodPasskey)) || (c.Type == store.CredentialPassword && pwOK)
-	}
-	if !credentialSignIn(target) {
+	// credentialSignIn tells if the passkey, the password or the link to a
+	// connection c can sign in. The identifier step refuses a passkey without the
+	// passkey method.
+	credentialSignIn := func(c *store.Credential) (bool, error) {
+		switch c.Type {
+		case store.CredentialPasskey:
+			return signIn.has(methodPasskey), nil
+		case store.CredentialPassword:
+			return pwOK, nil
+		case store.CredentialConnection:
+			return o.connectionSignIn(c)
+		}
 		return false, nil
+	}
+	if ok, err := credentialSignIn(target); err != nil || !ok {
+		return false, err
 	}
 	for _, c := range creds {
 		if c.ID == target.ID {
 			continue
 		}
-		if credentialSignIn(c) {
-			return false, nil
-		}
-		if c.Type == store.CredentialConnection {
-			if ok, err := o.connectionSignIn(c); err != nil || ok {
-				return false, err
-			}
+		if ok, err := credentialSignIn(c); err != nil || ok {
+			return false, err
 		}
 	}
 	return !emailSignInWith(signIn, idfs) && !o.smsSignInWith(signIn, idfs), nil
@@ -520,6 +544,23 @@ func (o *op) smsSignInWith(signIn *flowData, idfs []store.Identifier) bool {
 		}
 	}
 	return false
+}
+
+// buildConnectionGroup adds the nodes of the group connection (record 0032, item 30).
+// First come the text and the remove button of each link to a connection. Then come
+// the redirect nodes link_connection of the connections of the view.
+func buildConnectionGroup(d *flowData, creds []*store.Credential, s *step) {
+	for _, c := range creds {
+		if c.Type != store.CredentialConnection {
+			continue
+		}
+		nodes := credentialNodes(c, "connection")
+		if d.settings != nil && d.settings.connectionNames[c.ID] != "" {
+			nodes[0].Text.Context["name"] = d.settings.connectionNames[c.ID]
+		}
+		s.Nodes = append(s.Nodes, nodes...)
+	}
+	s.Nodes = append(s.Nodes, linkNodes(d)...)
 }
 
 // buildPasswordGroup adds the nodes of the password group: the password with the

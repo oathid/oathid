@@ -307,9 +307,9 @@ func TestSocialEmailOfADifferentIdentity(t *testing.T) {
 	expectExists(untrusted, "sub-fourth", "eve@example.com")
 }
 
-// In the flow type settings, a link to an enabled connection is a sign-in method:
-// the identity can remove its last passkey. The settings flow does not remove the
-// link itself in this release.
+// In the settings flow, a link to an enabled connection is a sign-in method (record
+// 0032, item 79): the identity can remove its last passkey. After that, the
+// link is the last sign-in method, and the settings flow refuses its removal.
 func TestSocialSettingsCountsTheConnection(t *testing.T) {
 	s := newSocialE2E(t, true)
 	cid := s.untrustedConnection()
@@ -341,11 +341,11 @@ func TestSocialSettingsCountsTheConnection(t *testing.T) {
 		return s.jsonDo("POST", s.pub.URL+"/v1/flows/"+f.ID+"/submit", map[string]any{"step": "settings",
 			"values": map[string]any{"remove_credential": credentialID}}, map[string]string{"X-OathID-CSRF": f.CSRFToken}, &out)
 	}
-	if st := remove(link); st != http.StatusBadRequest {
-		t.Fatalf("the removal of the link: status %d", st)
-	}
 	if st := remove(passkey.ID); st != http.StatusOK {
 		t.Fatalf("the removal of the passkey: status %d", st)
+	}
+	if st := remove(link); st != http.StatusBadRequest {
+		t.Fatalf("the removal of the last link: status %d", st)
 	}
 	creds, _ = s.s.Q().ListCredentials(ctx, s.tn.ID, carol)
 	if len(creds) != 1 || creds[0].ID != link {

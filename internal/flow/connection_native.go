@@ -217,7 +217,7 @@ func handleConnectionReturn(o *op, values map[string]json.RawMessage) error {
 	}
 	// As after a browser callback, the messages of the result show at the step of
 	// the redirect nodes until the next submit.
-	if o.f.State == stateActive && o.f.Step != nil && *o.f.Step == upstreamHome(o.f) && len(o.fb.step) > 0 {
+	if o.f.State == stateActive && noticeStep(o.f) && len(o.fb.step) > 0 {
 		o.d.Notice, o.fb.step = o.fb.step, nil
 	}
 	return nil
