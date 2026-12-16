@@ -151,6 +151,9 @@ and the database schema. These rules apply:
 
   Then the operator makes a new database. The
   [migration guide](docs/how-to/database-migrations.md) gives the steps.
+- A release from 0.34.0 refuses the database of a newer release, and an earlier
+  release stops with an SQL error. Thus the project promises no rolling upgrade and
+  no rollback across a change of the migration files.
 - Each breaking change has `!` in the commit subject, for example `fix(store)!: ...`.
   It also has a changelog fragment that tells the operators the necessary steps.
 - Each intended removal in the OpenAPI documents gets an entry in

@@ -131,16 +131,16 @@ func TestDeviceCleanup(t *testing.T) {
 	}
 }
 
-// TestPreviousIdentityDelete makes sure of the deletion of an identity by the previous
-// release on the schema of all migrations (record 0025). The previous release does not
-// know the table devices, but its deletion removes the devices of the identity.
+// TestPreviousIdentityDelete makes sure that a DELETE of an identity removes the
+// devices of the identity. The DELETE does not name the table devices: the foreign
+// key removes the devices.
 func TestPreviousIdentityDelete(t *testing.T) {
 	ctx := context.Background()
 	s, ten := deviceFixture(t)
 	q := s.Q()
 	newDevice(t, q, ten, "dvc_a", "idn_one", time.Now().UTC())
 	newDevice(t, q, ten, "dvc_b", "idn_two", time.Now().UTC())
-	// The SQL of DeleteIdentity of the previous release.
+	// A DELETE of the identity only.
 	if _, err := s.Pool().Exec(ctx, `DELETE FROM identities WHERE tenant_id = $1 AND id = $2`, ten.ID, "idn_one"); err != nil {
 		t.Fatal(err)
 	}

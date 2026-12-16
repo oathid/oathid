@@ -181,9 +181,9 @@ func TestConsentCascade(t *testing.T) {
 	}
 }
 
-// TestPreviousClientInsert makes sure that the client INSERT of release 0.1, without
-// the columns consent_policy_version, ios_app_ids and android_apps, works on the
-// schema of all migrations. The columns get their defaults (record 0025).
+// TestPreviousClientInsert makes sure that a client INSERT without the columns
+// consent_policy_version, ios_app_ids and android_apps works. The columns get their
+// defaults.
 func TestPreviousClientInsert(t *testing.T) {
 	ctx := context.Background()
 	s, ten := consentFixture(t)

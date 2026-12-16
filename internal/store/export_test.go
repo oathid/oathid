@@ -60,6 +60,3 @@ func (s *Store) MigrateFS(ctx context.Context, fsys fs.FS) ([]string, error) {
 	}
 	return s.migrateFS(ctx, all, "")
 }
-
-// SplitSQL is splitSQL for the tests.
-var SplitSQL = splitSQL

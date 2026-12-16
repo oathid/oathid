@@ -17,15 +17,17 @@ files of the release. OathID refuses the database in these cases:
 
 | Cause in the error | Meaning |
 |---|---|
-| `the file changed` | The checksum of the file is not the recorded checksum. A fix changed the file after OathID applied it. |
-| `no file` | The release has no file for an applied version. A release removed or renamed the file, or a newer release applied it. |
+| `the file changed` | The checksum of the file is not the recorded checksum. A fix changed the file after OathID applied it, or a newer release made the database. |
+| `removed file` | A release removed the file of an applied version. Before release 1.0, a fix puts its change into the file that made the table. |
+| `no file` | The release has no file for an applied version. A newer release applied it, or a release renamed the file. |
 | `no checksum (applied by an earlier release)` | A release before the checksums applied the file. OathID cannot know if the file changed after that release. |
 
 Then OathID applies no file, and the server does not start. The error names each file
 and its cause.
 
-If a newer release applied the file of a `no file` cause, do not remove the database.
-Run that release or a newer one. For each other cause, make a new database.
+If a newer release made the database (a `no file` or a `the file changed` cause), do not
+remove the database. Run that release or a newer one. For each other cause, make a new
+database.
 
 ## Make a new database
 
@@ -48,6 +50,18 @@ With the development stack, remove the volumes:
 ```bash
 docker compose -f deploy/compose.yaml down --volumes
 ```
+
+## Upgrade and roll back
+
+Before release 1.0, a release from 0.34.0 refuses the database of a newer release.
+An earlier release stops with an SQL error. OathID gives no rolling upgrade across a
+change of the migration files. Stop all replicas, and then start the new release.
+
+For a rollback to an earlier release, use a backup of the database of that release.
+
+> **Caution:** When an earlier release refuses the database of a newer release, do not
+> remove that database. It has the data of the newer release. Run the newer release, or
+> restore the backup of the earlier release.
 
 ## Find the releases that change a migration file
 

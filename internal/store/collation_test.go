@@ -68,8 +68,8 @@ func idCollations(src string) []string {
 }
 
 // TestNoExplicitCollationOnIDColumns makes sure that no query of the store has an
-// explicit collation on a text ID column (contract step of issue #8). Since
-// migration 0003, each text ID column has the collation "C". The lists use the
+// explicit collation on a text ID column (issue #8). Each text ID column has the
+// collation "C" (0001_init.sql). The lists use the
 // collation of the column: then the primary key index gives the byte order. An
 // explicit COLLATE "C" is not necessary. With a different collation, the planner
 // cannot use the index. An explicit collation is permitted only directly after the

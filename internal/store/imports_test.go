@@ -11,8 +11,8 @@ import (
 	"github.com/oathid/oathid/internal/storetest"
 )
 
-// importsList is the list of the identity import jobs. Its table comes with
-// migration 0010, thus it is not in lists(): seedMixed runs on the previous schema.
+// importsList is the list of the identity import jobs. It is not in lists():
+// TestIdentityImportListOrder writes its own rows.
 func importsList() list {
 	return list{name: "ListIdentityImports", index: "identity_imports_pkey", newestFirst: true,
 		want: byteOrder("imp_", mixedIDs, true),

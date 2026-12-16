@@ -1,28 +1,21 @@
 // Package migrations holds the SQL migrations of OathID. The store applies them in
-// the sequence of their file names. Migrations follow the expand-and-contract method.
+// the sequence of their file names. The numbers can have gaps. The store applies each
+// migration in one transaction, and records its version and the SHA-256 checksum of
+// the file in the same transaction.
 //
-// The store applies each migration in one transaction, and records it in the same
-// transaction. A migration that builds an index on a table with data must not lock
-// the table for writes. Then it uses CREATE INDEX CONCURRENTLY, and PostgreSQL cannot
-// run that statement in a transaction. Such a migration has this first line:
+// Before release 1.0, OathID keeps no compatibility with the schema of an earlier
+// release:
 //
-//	-- oathid:no-transaction
+//   - Add a migration file only for a new feature.
+//   - A fix changes the migration file that made the table or the column. It adds
+//     no new file.
+//   - The store refuses a database with a changed or removed applied file, or with an
+//     applied file without a checksum. Then the operator makes a new database.
 //
-// For a migration with this marker, the store obeys these rules:
-//
-//   - The migration can contain only CREATE [UNIQUE] INDEX CONCURRENTLY IF NOT
-//     EXISTS statements. The index name is a lowercase name without quotes and
-//     without a schema. The store refuses a different statement before it runs a
-//     statement of the file. Thus each statement can run again.
-//   - The store runs one statement at a time, without a transaction. It records the
-//     migration only after all statements pass. After a failure, the next run starts
-//     again at the first statement, and IF NOT EXISTS skips the indexes that exist.
-//   - After a build stops, the index stays, and it is invalid. Before each
-//     statement, the store drops an invalid index with the name of the statement.
-//     Then the statement builds the index again.
-//   - The store finds the statements at each semicolon that is not in a comment, a
-//     string constant or a quoted identifier. Do not use dollar quotes or escape
-//     string constants (E'...').
+// A migration file for a feature runs on the database of an earlier release, in one
+// transaction. A new index on a large table of that database blocks the writes to the
+// table during the build. Thus such a file does not add an index to a large table of
+// an earlier release. If it must, the operator gets a documented step.
 package migrations
 
 import "embed"

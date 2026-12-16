@@ -64,10 +64,11 @@ type Options struct {
 	// Collation is the default collation of the database: CollationICU,
 	// CollationGlibc or "" (the default of the server).
 	Collation string
-	// MigrateTo is the number of the last migration to apply, for example "0002"
-	// for the schema of a previous release. If it is empty, NewWith applies all
-	// migrations.
+	// MigrateTo is the number of the last migration to apply, for example "0004".
+	// If it is empty, NewWith applies all migrations.
 	MigrateTo string
+	// NoMigrations makes an empty database: NewWith applies no migration.
+	NoMigrations bool
 }
 
 // NewWith makes a new database with the values of o, applies the migrations and
@@ -109,8 +110,10 @@ func NewWith(t testing.TB, o Options) *store.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.MigrateTo(ctx, o.MigrateTo); err != nil {
-		t.Fatalf("migrate: %v", err)
+	if !o.NoMigrations {
+		if _, err := s.MigrateTo(ctx, o.MigrateTo); err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
 	}
 	t.Cleanup(func() {
 		s.Close()

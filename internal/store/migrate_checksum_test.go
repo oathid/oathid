@@ -79,9 +79,10 @@ func TestMigrationChangedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := s.Migrate(ctx)
-	expectRefused(t, "changed file", err, "the file changed: 0005_consents.sql")
-	if strings.Contains(err.Error(), "0001_init.sql") || strings.Contains(err.Error(), "newer") {
-		t.Fatalf("the error names a file that did not change, or a newer release: %v", err)
+	// Possibly a newer release made the database: the error tells that case first.
+	expectRefused(t, "changed file", err, "the file changed: 0005_consents.sql", "do not remove the database")
+	if strings.Contains(err.Error(), "0001_init.sql") {
+		t.Fatalf("the error names a file that did not change: %v", err)
 	}
 
 	applied, err := s.MigrateFS(ctx, fstest.MapFS{"9901_new.sql": {Data: []byte(`CREATE TABLE checksum_new (a int);`)}})
@@ -102,7 +103,7 @@ func TestMigrationMissingFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := s.Migrate(ctx)
-	// Possibly a newer release applied the file: the error tells that case first.
+	// Possibly a newer release made the database: the error tells that case first.
 	expectRefused(t, "missing file", err, "no file: 0099_removed.sql", "run that release or a newer one")
 }
 
@@ -120,7 +121,7 @@ func TestMigrationEarlierRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := s.Migrate(ctx)
-	expectRefused(t, "earlier release", err, "no checksum", "0001_init.sql", "0015_api_key_all_tenants.sql")
+	expectRefused(t, "earlier release", err, "no checksum", "0001_init.sql", "0014_saml_assertions.sql")
 	if n := migrationCount(t, ctx, s); n != before {
 		t.Fatalf("schema_migrations has %d rows, want %d", n, before)
 	}
@@ -129,9 +130,9 @@ func TestMigrationEarlierRelease(t *testing.T) {
 	expectRefused(t, "earlier release, second start", err, "no checksum", "0001_init.sql")
 
 	s = storetest.New(t)
-	if _, err := s.Pool().Exec(ctx, `UPDATE schema_migrations SET checksum = NULL WHERE version = '0003_id_collation'`); err != nil {
+	if _, err := s.Pool().Exec(ctx, `UPDATE schema_migrations SET checksum = NULL WHERE version = '0006_devices'`); err != nil {
 		t.Fatal(err)
 	}
 	_, err = s.Migrate(ctx)
-	expectRefused(t, "row without a checksum", err, "no checksum (applied by an earlier release): 0003_id_collation.sql")
+	expectRefused(t, "row without a checksum", err, "no checksum (applied by an earlier release): 0006_devices.sql")
 }

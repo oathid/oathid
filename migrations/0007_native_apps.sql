@@ -4,7 +4,7 @@
 -- the Android origin of each Android app. Only first-party clients use them.
 --
 -- ios_app_ids are the app IDs of the iOS apps: "<Team ID>.<bundle ID>". They are
--- IDs, thus they use the collation "C" (migration 0003).
+-- IDs, thus they use the collation "C" (see 0001_init.sql).
 -- android_apps is a JSON array of objects with the members package_name and
 -- sha256_cert_fingerprints, as in assetlinks.json.
 --
