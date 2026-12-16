@@ -13,6 +13,11 @@ import (
 	"golang.org/x/net/idna"
 )
 
+// MaxInput is the greatest length in bytes of the raw host input. Longer input is
+// refused before the IDNA conversion, which costs CPU time for a long input. The
+// rule of 253 bytes applies to the canonical ASCII form.
+const MaxInput = 1024
+
 // Canonical returns the canonical form of the host name of a domain, of a Host
 // header or of the host of a URL (host or host:port). The canonical form is in lower
 // case and in the IDNA ASCII form, without a dot at the end and without the port.
@@ -88,10 +93,14 @@ func splitHostPort(hostport string) (host, port string, ok bool) {
 		return ip.String(), port, true
 	}
 	host = strings.TrimSuffix(host, ".")
-	if host == "" || len(host) > 253 || strings.ContainsAny(host, "/?#@[]: \t") {
+	// The limit of 253 bytes applies to ASCII input here. For Unicode input, the
+	// check of the ASCII form below applies: a valid IDN can have more UTF-8 bytes
+	// than its ASCII form. MaxInput is a cheap limit of the raw input before IDNA.
+	ascii := isASCII(host)
+	if host == "" || len(host) > MaxInput || ascii && len(host) > 253 || strings.ContainsAny(host, "/?#@[]: \t") {
 		return "", "", false
 	}
-	if isASCII(host) && !strings.Contains(strings.ToLower(host), "xn--") {
+	if ascii && !strings.Contains(strings.ToLower(host), "xn--") {
 		host = strings.ToLower(host)
 		if !validLabels(host) {
 			return "", "", false
@@ -103,8 +112,13 @@ func splitHostPort(hostport string) (host, port string, ok bool) {
 		}
 		// The ASCII form obeys the rules of an ASCII host name: IDNA does not
 		// refuse an empty label or a long label.
-		host = strings.ToLower(strings.TrimSuffix(a, "."))
+		host = strings.ToLower(a)
 		if len(host) > 253 || !validLabels(host) {
+			return "", "", false
+		}
+		// Some Unicode input gives an ASCII form that the IDNA rules refuse. The
+		// result must be stable: the ASCII form of the result is the same value.
+		if b, err := idna.Lookup.ToASCII(host); err != nil || b != host {
 			return "", "", false
 		}
 	}

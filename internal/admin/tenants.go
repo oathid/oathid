@@ -474,7 +474,7 @@ func (d *tenantDoc) validate(create bool) error {
 		e.add("/name", "too_long", "")
 	}
 	if d.Domain != nil {
-		v := strings.ToLower(strings.TrimSpace(*d.Domain))
+		v := strings.TrimSpace(*d.Domain)
 		if v == "" {
 			d.Domain = nil
 		} else if !tenant.ValidDomain(v) {

@@ -70,6 +70,11 @@ func TestTenantDomainHost(t *testing.T) {
 	if _, err := mk("bad", "a/b", "https://bad.example.com"); !errors.As(err, &he) || he.Field != "domain" {
 		t.Fatalf("create with a domain that is not a host name: %v", err)
 	}
+	// A domain whose ASCII form the IDNA rules refuse is a field error, not an
+	// internal error of the schema.
+	if _, err := mk("bad-idna", "ℶA", "https://bad-idna.example.com"); !errors.As(err, &he) || he.Field != "domain" || he.Code != "invalid" {
+		t.Fatalf("create with a domain with an unstable ASCII form: %v", err)
+	}
 
 	// A write with an old version gets ErrVersion, also if its domain is taken.
 	bd := "bravo.example.com"
@@ -407,7 +412,7 @@ func TestPoolReadCommitted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s2.Close()
+	t.Cleanup(s2.Close)
 	// A session of the pool gets the default of the database. Thus the test can see
 	// the default.
 	var level string
@@ -430,11 +435,16 @@ func TestPoolReadCommitted(t *testing.T) {
 		return q.CreateTenant(ctx, &store.Tenant{ID: id.New(id.Tenant), Slug: slug, Name: slug,
 			Issuer: "https://callers.example.com/t/" + slug, UIURL: "https://callers.example.com/t/" + slug})
 	}
-	err = pgx.BeginTxFunc(ctx, s2.Pool(), pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
-		return write(store.NewQ(tx), "repeatable")
-	})
-	if err == nil || !strings.Contains(err.Error(), "read committed") {
-		t.Fatalf("write in a transaction with repeatable read: %v, want an error", err)
+	for _, c := range []struct {
+		name  string
+		level pgx.TxIsoLevel
+	}{{"repeatable", pgx.RepeatableRead}, {"serializable", pgx.Serializable}} {
+		err = pgx.BeginTxFunc(ctx, s2.Pool(), pgx.TxOptions{IsoLevel: c.level}, func(tx pgx.Tx) error {
+			return write(store.NewQ(tx), c.name)
+		})
+		if err == nil || !strings.Contains(err.Error(), "read committed") {
+			t.Fatalf("write in a transaction with the level %s: %v, want an error", c.level, err)
+		}
 	}
 	if err := s2.Tx(ctx, func(q *store.Q) error { return write(q, "committed") }); err != nil {
 		t.Fatalf("write in a transaction of Store.Tx: %v", err)
@@ -473,12 +483,34 @@ func concurrentHostWrites(t *testing.T, s *store.Store) error {
 		second <- s.Q().CreateTenant(ctx, &store.Tenant{ID: id.New(id.Tenant), Slug: "second", Name: "Second",
 			Issuer: "https://zulu.example.com:8443/t/second", UIURL: "https://zulu.example.com:8443/t/second"})
 	}()
-	time.Sleep(300 * time.Millisecond)
+	waitForLockQueue(t, s)
 	stop()
 	if err := <-first; err != nil {
 		t.Fatalf("first write: %v", err)
 	}
 	return <-second
+}
+
+// waitForLockQueue waits until a session waits for an advisory lock (pg_locks has
+// a lock of this type with granted = false). It stops the test after 10 seconds.
+func waitForLockQueue(t *testing.T, s *store.Store) {
+	t.Helper()
+	ctx := context.Background()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var n int
+		if err := s.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE a.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no session waits for an advisory lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // TestTenantUpdateChildRows: a change of a tenant does not wait for a transaction
@@ -527,5 +559,83 @@ func TestTenantUpdateChildRows(t *testing.T) {
 	stop()
 	if err := <-child; err != nil {
 		t.Fatalf("child insert: %v", err)
+	}
+}
+
+// TestTenantConcurrentVersion: two changes of one tenant to different hosts have the
+// same version. The row lock of the first change makes the second change wait.
+// After the commit of the first, the second sees a different version and gets
+// ErrVersion. Exactly one change passes.
+func TestTenantConcurrentVersion(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	d := "base.example.com"
+	ten := &store.Tenant{ID: id.New(id.Tenant), Slug: "base", Name: "Base", Domain: &d, Issuer: "https://base.example.com", UIURL: "https://base.example.com"}
+	if err := s.Q().CreateTenant(ctx, ten); err != nil {
+		t.Fatal(err)
+	}
+	// Both changes pass the host locks of their own hosts. The first change stops
+	// after the check, with the row lock, until the second change waits for the row.
+	checked, release := make(chan struct{}), make(chan struct{})
+	stop := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(stop)
+	var calls atomic.Int32
+	store.SetAfterHostCheck(t, func() {
+		if calls.Add(1) == 1 {
+			close(checked)
+			<-release
+		}
+	})
+	change := func(host string) error {
+		c := *ten
+		h := host
+		c.Domain, c.Issuer, c.UIURL = &h, "https://"+host, "https://"+host
+		return s.Q().UpdateTenant(ctx, &c, ten.Version)
+	}
+	errs := make(chan error, 2)
+	go func() { errs <- change("one.example.com") }()
+	select {
+	case <-checked:
+	case err := <-errs:
+		t.Fatalf("first change: %v", err)
+	}
+	go func() { errs <- change("two.example.com") }()
+	waitForRowLockQueue(t, s)
+	stop()
+	var passed, stale int
+	for range 2 {
+		switch err := <-errs; {
+		case err == nil:
+			passed++
+		case errors.Is(err, store.ErrVersion):
+			stale++
+		default:
+			t.Fatalf("change: %v", err)
+		}
+	}
+	if passed != 1 || stale != 1 {
+		t.Fatalf("%d changes passed and %d got ErrVersion, want 1 and 1", passed, stale)
+	}
+}
+
+// waitForRowLockQueue waits until a session waits for a lock of a transaction ID or
+// of a row (pg_locks, granted = false), which is the wait for the row of a tenant.
+func waitForRowLockQueue(t *testing.T, s *store.Store) {
+	t.Helper()
+	ctx := context.Background()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var n int
+		if err := s.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE a.datname = current_database() AND l.locktype IN ('transactionid', 'tuple') AND NOT l.granted`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no session waits for the row of the tenant")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
