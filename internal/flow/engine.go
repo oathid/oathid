@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -285,6 +286,17 @@ type flowData struct {
 	// connections are the enabled connections of the redirect nodes. The flow does
 	// not store them.
 	connections []connectionNode
+	// Routed is the connection of the email domain of the step connection (record
+	// 0032, item 32).
+	Routed *routedConnection `json:"routed,omitempty"`
+	// Unrouted are the connections whose domains the flow does not route: the
+	// upstream sign-in through the connection gave error.connection_account_exists
+	// (item 30).
+	Unrouted []string `json:"unrouted,omitempty"`
+	// NativeStart is the value of the query parameter start of the redirect nodes of
+	// a native flow with return_to (items 26 and 55). The first start uses it: an
+	// empty value has no redirect nodes.
+	NativeStart string `json:"native_start,omitempty"`
 }
 
 func (d *flowData) has(method string) bool {
@@ -488,6 +500,17 @@ func (e *Engine) handleStart(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteProblem(w, r, httpx.E(httpx.ErrFirstPartyRequired, ""))
 			return
 		}
+		// The return URI of an upstream sign-in (record 0032, item 26): one of the
+		// redirect URIs of the client, exactly. Only the flow types with redirect
+		// nodes use it. The other native flows ignore it, as before.
+		if req.ReturnTo != nil && *req.ReturnTo != "" && (signInOrRegistration(req.Type) || req.Type == typeStepUp) {
+			if len(*req.ReturnTo) > 2048 || !slices.Contains(c.RedirectURIs, *req.ReturnTo) {
+				httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidReturnTo, ""))
+				return
+			}
+			rt := *req.ReturnTo
+			returnTo = &rt
+		}
 	}
 	// In native mode, a flow of the current session does not use the PKCE values,
 	// unless it gives an authorization code (flowKind.code).
@@ -579,6 +602,11 @@ func (e *Engine) create(w http.ResponseWriter, r *http.Request, t *store.Tenant,
 		Step: &step, ReturnTo: returnTo, ExpiresAt: now.Add(t.Settings.FlowTTL()),
 	}
 	var browserSecret, flowToken string
+	// A native flow with return_to can have redirect nodes: they share one start
+	// value (record 0032, item 55).
+	if mode == modeNative && returnTo != nil {
+		d.NativeStart = id.Secret(32)
+	}
 	if mode == modeBrowser {
 		browserSecret = browserSecretFrom(r, t)
 		f.BrowserHash = id.Hash(browserSecret)

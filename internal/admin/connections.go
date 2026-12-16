@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -15,6 +17,7 @@ import (
 	"github.com/oathid/oathid/internal/events"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/id"
+	"github.com/oathid/oathid/internal/identity"
 	"github.com/oathid/oathid/internal/store"
 )
 
@@ -54,8 +57,8 @@ type connectionDoc struct {
 	Mapping               map[string]string   `json:"mapping,omitempty"`
 	SAML                  *connectionSamlDoc  `json:"saml,omitempty"`
 	Apple                 *connectionAppleDoc `json:"apple,omitempty"`
-	// Button and Domains: this release supports only a connection with a button
-	// and without domains.
+	// Button and Domains route the sign-in to the connection (record 0032, items 31
+	// and 32). Without Button, the default is true.
 	Button  *bool    `json:"button,omitempty"`
 	Domains []string `json:"domains,omitempty"`
 }
@@ -68,6 +71,7 @@ const (
 	maxPrivateKey     = 8192
 	maxScopes         = 50
 	maxMapping        = 50
+	maxDomains        = 100
 	// maxSAMLMetadataXML is the maximum size of idp_metadata_xml. A larger document
 	// uses idp_metadata_url: OathID reads a maximum of 1 MiB there.
 	maxSAMLMetadataXML = 256 << 10
@@ -126,12 +130,7 @@ func (d *connectionDoc) validate(typ, preset string, hasSecret, hasKey, dev bool
 			e.add(ptr, "invalid", "a trait name and a claim name of 1 to 256 characters")
 		}
 	}
-	if d.Button != nil && !*d.Button {
-		e.add("/button", "not_supported", "in this release, each connection has a button")
-	}
-	if len(d.Domains) > 0 {
-		e.add("/domains", "not_supported", "this release does not route email domains to a connection")
-	}
+	d.validateDomains(&e)
 	if d.SAML != nil && typ != connectors.TypeSAML {
 		e.add("/saml", "not_permitted", "only a connection of the type saml has this member")
 	}
@@ -259,6 +258,53 @@ func (d *connectionDoc) validateSAML(e *fieldErrs, hasSecret, dev bool) {
 	}
 }
 
+// validateDomains does a check of the members button and domains (record 0032,
+// items 31 and 57). It converts each domain to lowercase and to the IDNA ASCII form.
+// A connection must have a button or one or more domains.
+func (d *connectionDoc) validateDomains(e *fieldErrs) {
+	if len(d.Domains) > maxDomains {
+		e.add("/domains", "max_items", "use 100 domains or fewer")
+		return
+	}
+	seen := map[string]bool{}
+	for i, v := range d.Domains {
+		norm, err := identity.NormalizeDomain(v)
+		switch {
+		case err != nil:
+			e.add("/domains/"+itoa(i), "invalid", "use a domain name, for example example.com, without @ and without a subdomain wildcard")
+			continue
+		case seen[norm]:
+			e.add("/domains/"+itoa(i), "duplicate", "the domain occurs two times")
+		}
+		seen[norm] = true
+		d.Domains[i] = norm
+	}
+	if d.Button != nil && !*d.Button && len(d.Domains) == 0 {
+		e.add("/button", "invalid", "a connection without a button needs one or more domains")
+	}
+}
+
+// checkDomains makes sure that no other connection of the tenant has a domain of the
+// connection c: one domain belongs to one connection only (record 0032, item 31).
+// It takes the lock of the domains of the tenant first, thus it must run in the
+// transaction that writes c.
+func checkDomains(ctx context.Context, q *store.Q, c *store.Connection) error {
+	if len(c.Config.Domains) == 0 {
+		return nil
+	}
+	if err := q.LockConnectionDomains(ctx, c.TenantID); err != nil {
+		return err
+	}
+	other, domain, err := q.ConnectionDomainOwner(ctx, c.TenantID, c.ID, c.Config.Domains)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return httpx.E(httpx.ErrConflict, "the domain %s belongs to the connection %s", domain, other)
+}
+
 type connectionAppleOut struct {
 	TeamID        string `json:"team_id"`
 	KeyID         string `json:"key_id"`
@@ -307,7 +353,7 @@ func connectionView(t *store.Tenant, c *store.Connection) connectionOut {
 		ClientID: c.Config.ClientID, ClientSecretSet: len(c.ClientSecretEnc) > 0, Issuer: c.Config.Issuer,
 		AuthorizationEndpoint: c.Config.AuthorizationEndpoint, TokenEndpoint: c.Config.TokenEndpoint,
 		UserinfoEndpoint: c.Config.UserinfoEndpoint, Scopes: nz(c.Config.Scopes), Mapping: mapping,
-		Button: true, Domains: []string{},
+		Button: c.Config.HasButton(), Domains: nz(c.Config.Domains),
 		CallbackURL: callbackURL(t, c.ID), CreatedAt: utc(c.CreatedAt), UpdatedAt: utc(c.UpdatedAt),
 	}
 	if c.PresetName() == connectors.PresetApple {
@@ -364,11 +410,12 @@ func originOf(s string) string {
 // docOf returns the write form of a stored connection, without the secrets: the
 // target of a merge patch.
 func docOf(c *store.Connection) connectionDoc {
-	enabled, trust := c.Enabled, c.TrustEmailVerified
+	enabled, trust, button := c.Enabled, c.TrustEmailVerified, c.Config.HasButton()
 	d := connectionDoc{
 		Name: c.Name, Enabled: &enabled, TrustEmailVerified: &trust, ClientID: c.Config.ClientID, Issuer: c.Config.Issuer,
 		AuthorizationEndpoint: c.Config.AuthorizationEndpoint, TokenEndpoint: c.Config.TokenEndpoint,
 		UserinfoEndpoint: c.Config.UserinfoEndpoint, Scopes: c.Config.Scopes, Mapping: c.Config.Mapping,
+		Button: &button, Domains: c.Config.Domains,
 	}
 	if c.PresetName() == connectors.PresetApple {
 		d.Apple = &connectionAppleDoc{TeamID: c.Config.AppleTeamID, KeyID: c.Config.AppleKeyID}
@@ -387,7 +434,11 @@ func (a *API) applyConnection(c *store.Connection, d connectionDoc) {
 	c.Config = store.ConnectionConfig{
 		ClientID: d.ClientID, Issuer: d.Issuer, AuthorizationEndpoint: d.AuthorizationEndpoint,
 		TokenEndpoint: d.TokenEndpoint, UserinfoEndpoint: d.UserinfoEndpoint, Scopes: d.Scopes, Mapping: d.Mapping,
-		SAMLCertificate: cert,
+		SAMLCertificate: cert, Domains: d.Domains,
+	}
+	// The store keeps only the value false: nil is the default true.
+	if d.Button != nil && !*d.Button {
+		c.Config.Button = d.Button
 	}
 	if d.SAML != nil {
 		c.Config.SAMLMetadataURL, c.Config.SAMLMetadataXML = d.SAML.IdPMetadataURL, d.SAML.IdPMetadataXML
@@ -501,6 +552,9 @@ func (a *API) createConnection(w http.ResponseWriter, r *http.Request) {
 		c.PrivateKeyEnc = a.d.Keys.MasterKey().Seal(key, connectors.SecretAAD(c.TenantID, c.ID, connectors.SecretSAMLKey))
 	}
 	err = a.d.Store.Tx(ctx, func(q *store.Q) error {
+		if err := checkDomains(ctx, q, c); err != nil {
+			return err
+		}
 		if err := q.CreateConnection(ctx, c); err != nil {
 			return err
 		}
@@ -661,6 +715,9 @@ func (a *API) updateConnection(w http.ResponseWriter, r *http.Request) {
 		}
 		if key.remove {
 			c.PrivateKeyEnc = nil
+		}
+		if err := checkDomains(ctx, q, c); err != nil {
+			return err
 		}
 		if err := q.UpdateConnection(ctx, c, cur.Version); err != nil {
 			return err

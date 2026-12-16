@@ -46,7 +46,9 @@ type node struct {
 	Hint       *label            `json:"hint,omitempty"`
 	ValueLabel *label            `json:"value_label,omitempty"`
 	Attributes map[string]string `json:"attributes,omitempty"`
-	Messages   []message         `json:"messages"`
+	// Messages are the messages of the node. A redirect node has no messages: the
+	// member is not in its schema (render leaves it nil).
+	Messages []message `json:"messages,omitzero"`
 }
 
 // step is the current step of a flow.
@@ -191,18 +193,24 @@ func render(f *store.Flow, d *flowData, fb *feedback) flowResponse {
 	if resp.Step != nil {
 		resp.Step.Messages = []message{}
 		for i := range resp.Step.Nodes {
-			resp.Step.Nodes[i].Messages = []message{}
+			if resp.Step.Nodes[i].Type != "redirect" {
+				resp.Step.Nodes[i].Messages = []message{}
+			}
 		}
 		if fb == nil && d.LinkFeedback != nil {
 			fb = &feedback{step: d.LinkFeedback.Step, nodes: d.LinkFeedback.Nodes}
 		}
-		if resp.Step.Name == stepIdentifier {
+		// The messages of an upstream sign-in show at the step of the redirect
+		// nodes.
+		if resp.Step.Name == upstreamHome(f) {
 			resp.Step.Messages = append(resp.Step.Messages, d.Notice...)
 		}
 		if fb != nil {
 			resp.Step.Messages = append(resp.Step.Messages, fb.step...)
 			for i, n := range resp.Step.Nodes {
-				resp.Step.Nodes[i].Messages = append(resp.Step.Nodes[i].Messages, fb.nodes[n.Name]...)
+				if n.Type != "redirect" {
+					resp.Step.Nodes[i].Messages = append(resp.Step.Nodes[i].Messages, fb.nodes[n.Name]...)
+				}
 			}
 		}
 	}

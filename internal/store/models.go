@@ -533,7 +533,17 @@ type ConnectionConfig struct {
 	// SAMLCertificate is the certificate of OathID as the service provider (DER)
 	// for the key in PrivateKeyEnc. The metadata of the connection gives it.
 	SAMLCertificate []byte `json:"saml_certificate,omitempty"`
+	// Button tells if the identifier step has a redirect node for the connection
+	// (record 0032, item 31). Nil is the default: true.
+	Button *bool `json:"button,omitempty"`
+	// Domains are the email domains of the connection, in lowercase and in the IDNA
+	// ASCII form (record 0032, items 31 and 32). One domain belongs to one connection
+	// of the tenant only.
+	Domains []string `json:"domains,omitempty"`
 }
+
+// HasButton tells if the identifier step has a redirect node for the connection.
+func (c ConnectionConfig) HasButton() bool { return c.Button == nil || *c.Button }
 
 // Session is a session of an identity.
 type Session struct {

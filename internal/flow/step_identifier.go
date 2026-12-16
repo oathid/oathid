@@ -68,13 +68,15 @@ func handleIdentifier(o *op, values map[string]json.RawMessage) error {
 		return invalidValue("method")
 	}
 	o.method = method
+	// An email address with a domain of a connection goes to that connection, for
+	// each method (record 0032, item 32).
+	raw, _ := str(values, "identifier")
+	if routed, err := o.routeDomain(raw); routed || err != nil {
+		return err
+	}
 	// A native flow gets the code only: the browser that opens a link does not have
 	// the PKCE verifier of the app.
 	o.d.LinkChosen = method == methodMagicLink && o.f.Mode == modeBrowser
-	raw, ok := str(values, "identifier")
-	if !ok {
-		raw = ""
-	}
 	name := ""
 	if o.f.Type == typeRegistration {
 		if _, found := values["name"]; found {
@@ -120,7 +122,7 @@ func buildIdentifier(f *store.Flow, d *flowData, s *step) {
 	if d.has(methodMagicLink) && signInOrRegistration(f.Type) {
 		s.Nodes = append(s.Nodes, buttonNode("method", methodMagicLink, lblMagicLink))
 	}
-	s.Nodes = append(s.Nodes, redirectNodes(d)...)
+	s.Nodes = append(s.Nodes, redirectNodes(d, "")...)
 }
 
 // signInOrRegistration tells if the flow type is sign_in or registration: the flow

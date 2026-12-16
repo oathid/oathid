@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"golang.org/x/net/idna"
 
 	"github.com/oathid/oathid/internal/audit"
 	"github.com/oathid/oathid/internal/events"
@@ -36,6 +37,40 @@ func NormalizeEmail(v string) (string, error) {
 		return "", errors.New("not an email address")
 	}
 	return v, nil
+}
+
+// domainProfile converts a domain name to the IDNA ASCII form (RFC 5891, UTS #46):
+// the mapping of a lookup (lowercase), the label rules and the DNS length limits.
+var domainProfile = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.ValidateLabels(true),
+	idna.StrictDomainName(true), idna.VerifyDNSLength(true), idna.Transitional(false))
+
+// NormalizeDomain returns an email domain in lowercase and in the IDNA ASCII form,
+// for example "xn--bcher-kva.example" for "Bücher.example". The domain must have two
+// or more labels, without a dot at the end. It returns an error if the value is not
+// a valid domain name.
+func NormalizeDomain(v string) (string, error) {
+	if v == "" || len(v) > 253 || strings.HasSuffix(v, ".") || !strings.Contains(v, ".") {
+		return "", errors.New("not a domain name")
+	}
+	a, err := domainProfile.ToASCII(v)
+	if err != nil || !strings.Contains(a, ".") {
+		return "", errors.New("not a domain name")
+	}
+	return strings.ToLower(a), nil
+}
+
+// EmailDomain returns the domain of a normalized email address in lowercase and in
+// the IDNA ASCII form (NormalizeDomain), or an empty string.
+func EmailDomain(email string) string {
+	at := strings.LastIndex(email, "@")
+	if at < 0 {
+		return ""
+	}
+	d, err := NormalizeDomain(email[at+1:])
+	if err != nil {
+		return ""
+	}
+	return d
 }
 
 // MaskEmail returns the email address with most of the local part hidden, for

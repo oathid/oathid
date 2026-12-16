@@ -49,7 +49,8 @@ func (o *op) cancelChoice() error {
 		if to, err = o.authorizeErrorURL(to, oauthError, desc); err != nil || to == "" {
 			return err
 		}
-	case o.f.Type != typeStepUp:
+	case o.f.Type != typeStepUp || o.f.Mode != modeBrowser:
+		// A native step_up flow keeps return_to for its redirect nodes only.
 		return nil
 	}
 	b, err := json.Marshal(map[string]any{"type": "redirect", "redirect_to": to})

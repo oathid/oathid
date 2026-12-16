@@ -85,15 +85,17 @@ func settingsResult(o *op) (any, error) {
 }
 
 // settingsSatisfied is the rule of the step_up step of the settings flow. If the
-// identity has a second factor, the email code and the password are not sufficient,
-// also together: the person must use a different method. Thus a person with access
-// to the email account or with the password only cannot change the second factors.
+// identity has a second factor, the email code, the password and an upstream sign-in
+// are not sufficient, also together: the person must use a different method. Thus a
+// person with access to the email account, with the password only or with the
+// account at the provider only cannot change the second factors. An upstream sign-in
+// gives AAL1, as a password (record 0032, items 51 and 75).
 func settingsSatisfied(o *op, m *identityMethods) bool {
 	if !m.mfa() {
 		return o.d.Auth.authenticated()
 	}
 	for _, f := range o.d.Auth.Factors {
-		if !isEmail(f.Method) && f.Method != methodPassword && f.Method != methodSMSCode {
+		if !isEmail(f.Method) && f.Method != methodPassword && f.Method != methodSMSCode && f.Method != methodConnection {
 			return true
 		}
 	}
