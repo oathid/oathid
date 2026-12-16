@@ -14,8 +14,36 @@ import (
 )
 
 // The tests of the last sign-in method in the flow type `settings` (issue #218). The
-// flow refuses the removal of a passkey or a password if no other method can sign
-// in with the sign_in flow (error.last_method).
+// flow refuses the removal of a passkey or a password that can sign in, if no other
+// method can sign in (error.last_method). The flow removes a passkey or a password
+// that cannot sign in (record 0032, item 79).
+
+// createHookEmailIdentity makes an identity of the phone schema with the password
+// "the correct password". It has the verified phone number phoneGB and the
+// unverified email address addressEmail from a hook.
+func createHookEmailIdentity(t *testing.T, h *harness) *store.Identity {
+	t.Helper()
+	ctx := context.Background()
+	raw, err := json.Marshal(map[string]any{"mobile": phoneGB, "email": addressEmail})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ident *store.Identity
+	if err := h.s.Tx(ctx, func(q *store.Q) error {
+		ident, err = identity.Create(ctx, q, h.ten.ID, identity.CreateParams{SchemaID: "sch_phone", Traits: raw,
+			Verified: []identity.IdentifierRef{{Type: identity.TypePhone, Value: phoneGB}},
+			Sources:  map[identity.IdentifierRef]string{{Type: identity.TypeEmail, Value: addressEmail}: store.IdentifierSourceHook}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := password.Hash(ctx, "the correct password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.addPasswordHash(ident.ID, hash)
+	return ident
+}
 
 // lastMethodSession signs in a new browser with the identifier: an SMS code to a
 // phone number, else an email code. Then it adds a passkey. It returns the browser
@@ -87,28 +115,10 @@ func TestPasswordNeedsOwnedIdentifier(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.enableSMS([]string{"GB"}, false, methodPasskey, methodSMSCode)
-			ctx := context.Background()
-			raw, err := json.Marshal(map[string]any{"mobile": phoneGB, "email": addressEmail})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var ident *store.Identity
-			if err := h.s.Tx(ctx, func(q *store.Q) error {
-				ident, err = identity.Create(ctx, q, h.ten.ID, identity.CreateParams{SchemaID: "sch_phone", Traits: raw,
-					Verified: []identity.IdentifierRef{{Type: identity.TypePhone, Value: phoneGB}},
-					Sources:  map[identity.IdentifierRef]string{{Type: identity.TypeEmail, Value: addressEmail}: store.IdentifierSourceHook}})
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
+			ident := createHookEmailIdentity(t, h)
 			b, passkeyID := lastMethodSession(t, h, phoneGB)
-			hash, err := password.Hash(ctx, "the correct password")
-			if err != nil {
-				t.Fatal(err)
-			}
-			h.addPasswordHash(ident.ID, hash)
 			if c.verify {
-				if err := h.s.Q().SetIdentifierVerified(ctx, h.ten.ID, ident.ID, "email", addressEmail, time.Now()); err != nil {
+				if err := h.s.Q().SetIdentifierVerified(context.Background(), h.ten.ID, ident.ID, "email", addressEmail, time.Now()); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -176,5 +186,56 @@ func TestEmailSignInAtRemoval(t *testing.T) {
 		// An unverified email address from an operator is owned.
 		updateTraits(t, h, ident.ID, map[string]any{"mobile": phoneGB, "email": addressEmail}, store.IdentifierSourceAdmin)
 		expectRemoval(t, b, flowID, passkeyID, false)
+	})
+}
+
+// TestPasskeyNeedsSignInMethod makes sure that in the flow type `settings`, a passkey
+// counts only if the sign_in flow has the passkey method (record 0032, item 79). The identity has a verified email address, a password and a
+// passkey. Without the passkey method, the password is the last sign-in method.
+func TestPasskeyNeedsSignInMethod(t *testing.T) {
+	h := newHarness(t)
+	ident := h.createWithPassword("ada@example.com", "the correct password")
+	b, _ := lastMethodSession(t, h, "ada@example.com")
+	creds, _ := h.passwordCreds(ident.ID)
+	if len(creds) != 1 {
+		t.Fatalf("%d password credentials", len(creds))
+	}
+	h.enablePasswords(false, methodPassword)
+	flowID, _ := startSettings(t, b)
+	expectRemoval(t, b, flowID, creds[0].ID, true)
+	h.enablePasswords(false, methodPasskey, methodPassword)
+	expectRemoval(t, b, flowID, creds[0].ID, false)
+}
+
+// TestRemovalOfCredentialThatCannotSignIn makes sure that the flow type `settings`
+// removes a passkey or a password that cannot sign in (record 0032, item 79). No
+// other method of the identity can sign in. The removal does not change the methods
+// that can sign in, thus the last-method check does not apply.
+func TestRemovalOfCredentialThatCannotSignIn(t *testing.T) {
+	t.Run("a passkey without the passkey method", func(t *testing.T) {
+		h := newHarness(t)
+		h.createIdentity("ada@example.com")
+		b, passkeyID := lastMethodSession(t, h, "ada@example.com")
+		// The identity has no password.
+		h.enablePasswords(false, methodPassword)
+		flowID, _ := startSettings(t, b)
+		expectRemoval(t, b, flowID, passkeyID, false)
+	})
+	t.Run("a password without an owned identifier", func(t *testing.T) {
+		h := newHarness(t)
+		h.enableSMS([]string{"GB"}, false, methodSMSCode)
+		ident := createHookEmailIdentity(t, h)
+		b := h.browser()
+		_, res := smsSignIn(t, h, b)
+		expectCompleted(t, res)
+		// The password sign-in accepts the phone number only with sms_code. The
+		// email address can be the address of a different person.
+		h.enableSMS([]string{"GB"}, false, methodPassword)
+		creds, _ := h.passwordCreds(ident.ID)
+		if len(creds) != 1 {
+			t.Fatalf("%d password credentials", len(creds))
+		}
+		flowID, _ := startSettings(t, b)
+		expectRemoval(t, b, flowID, creds[0].ID, false)
 	})
 }

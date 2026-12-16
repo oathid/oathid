@@ -343,8 +343,7 @@ func (o *op) secondFactorAdded(typ string) error {
 }
 
 // removeCredential removes a credential of the identity. It refuses the removal of
-// the last sign-in method: a passkey or a password, if no other method can sign in
-// (otherSignIn).
+// the last sign-in method of the identity (lastSignInMethod).
 func (o *op) removeCredential(credentialID string) error {
 	// The row lock of the identity makes the count of the passkeys safe against a
 	// removal in a second flow.
@@ -367,11 +366,11 @@ func (o *op) removeCredential(credentialID string) error {
 		return invalidValue("remove_credential")
 	}
 	if target.Type == store.CredentialPasskey || target.Type == store.CredentialPassword {
-		other, err := o.otherSignIn(creds, target)
+		last, err := o.lastSignInMethod(creds, target)
 		if err != nil {
 			return err
 		}
-		if !other {
+		if last {
 			if err := o.toSettings(nil); err != nil {
 				return err
 			}
@@ -415,17 +414,19 @@ func (o *op) removeCredential(credentialID string) error {
 	return o.toSettings(&m)
 }
 
-// otherSignIn tells if the identity can sign in without the credential target. It
-// reads the sign_in flow and the identifiers of the identity at the time of the
-// removal. It does not use the identifier that the flow copied at its start. These
-// methods can sign in:
+// lastSignInMethod tells if the passkey or the password target is the last sign-in
+// method of the identity (record 0032, item 79). Then the target can sign in, and no
+// other method can sign in. A target that cannot sign in is not the last sign-in
+// method. It reads the sign_in flow and the identifiers of the identity at the time
+// of the removal. It does not use the identifier that the flow copied at its start.
+// These methods can sign in:
 //
-//   - A different passkey
+//   - A passkey, if the sign_in flow has the passkey method
 //   - A password (passwordSignInWith)
 //   - A link to an enabled connection (connectionSignIn)
 //   - An email code (emailSignInWith)
 //   - An SMS code (smsSignInWith)
-func (o *op) otherSignIn(creds []*store.Credential, target *store.Credential) (bool, error) {
+func (o *op) lastSignInMethod(creds []*store.Credential, target *store.Credential) (bool, error) {
 	def, err := o.q.GetFlowDefinition(o.ctx, o.t.ID, typeSignIn)
 	if err != nil {
 		return false, err
@@ -436,20 +437,28 @@ func (o *op) otherSignIn(creds []*store.Credential, target *store.Credential) (b
 	}
 	signIn := &flowData{Def: def.Definition}
 	pwOK := passwordSignInWith(signIn, idfs)
+	// credentialSignIn tells if the passkey or the password c can sign in. The
+	// identifier step refuses a passkey without the passkey method.
+	credentialSignIn := func(c *store.Credential) bool {
+		return (c.Type == store.CredentialPasskey && signIn.has(methodPasskey)) || (c.Type == store.CredentialPassword && pwOK)
+	}
+	if !credentialSignIn(target) {
+		return false, nil
+	}
 	for _, c := range creds {
 		if c.ID == target.ID {
 			continue
 		}
-		if c.Type == store.CredentialPasskey || (c.Type == store.CredentialPassword && pwOK) {
-			return true, nil
+		if credentialSignIn(c) {
+			return false, nil
 		}
 		if c.Type == store.CredentialConnection {
 			if ok, err := o.connectionSignIn(c); err != nil || ok {
-				return ok, err
+				return false, err
 			}
 		}
 	}
-	return emailSignInWith(signIn, idfs) || o.smsSignInWith(signIn, idfs), nil
+	return !emailSignInWith(signIn, idfs) && !o.smsSignInWith(signIn, idfs), nil
 }
 
 // passwordSignInWith tells if a password of the identity can sign in with the

@@ -1,1 +1,2 @@
 - The flow type `settings` counts a password or an email code as a sign-in method only with an address that can sign in with it. Thus a person cannot remove the last passkey when the password or the email code cannot sign in.
+- The flow type `settings` counts a passkey as a sign-in method only if the sign_in flow has the passkey method. A person can remove a passkey or a password that cannot sign in.
