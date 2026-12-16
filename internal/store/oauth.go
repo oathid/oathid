@@ -162,6 +162,12 @@ func (q *Q) GetRefreshTokenByHash(ctx context.Context, tenantID string, hash []b
 		FOR UPDATE`, tenantID, hash))
 }
 
+// GetRefreshTokenByHashNoLock reads a refresh token by its hash without a lock.
+func (q *Q) GetRefreshTokenByHashNoLock(ctx context.Context, tenantID string, hash []byte) (*RefreshToken, error) {
+	return scanRefresh(q.db.QueryRow(ctx, `SELECT `+refreshCols+` FROM refresh_tokens WHERE tenant_id = $1 AND token_hash = $2`,
+		tenantID, hash))
+}
+
 // GetRefreshToken reads a refresh token by ID.
 func (q *Q) GetRefreshToken(ctx context.Context, tenantID, id string) (*RefreshToken, error) {
 	return scanRefresh(q.db.QueryRow(ctx, `SELECT `+refreshCols+` FROM refresh_tokens WHERE tenant_id = $1 AND id = $2`,
@@ -183,6 +189,14 @@ func (q *Q) MarkRefreshTokenUsed(ctx context.Context, tenantID, id string, at ti
 func (q *Q) RevokeRefreshToken(ctx context.Context, tenantID, id string, at time.Time) error {
 	_, err := q.db.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $3 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL`,
 		tenantID, id, at)
+	return err
+}
+
+// RevokeSessionClientRefreshTokens revokes the refresh tokens of a session for a
+// client.
+func (q *Q) RevokeSessionClientRefreshTokens(ctx context.Context, tenantID, sessionID, clientID string, at time.Time) error {
+	_, err := q.db.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $4 WHERE tenant_id = $1 AND session_id = $2
+		AND client_id = $3 AND revoked_at IS NULL`, tenantID, sessionID, clientID, at)
 	return err
 }
 

@@ -251,6 +251,13 @@ func (q *Q) GetClient(ctx context.Context, tenantID, id string) (*Client, error)
 	return scanClient(q.db.QueryRow(ctx, `SELECT `+clientCols+` FROM clients WHERE tenant_id = $1 AND id = $2`, tenantID, id))
 }
 
+// GetClientForShare reads a client and takes a share lock on its row until the end
+// of the transaction. An update or a delete of the client waits for the lock.
+func (q *Q) GetClientForShare(ctx context.Context, tenantID, id string) (*Client, error) {
+	return scanClient(q.db.QueryRow(ctx, `SELECT `+clientCols+` FROM clients WHERE tenant_id = $1 AND id = $2 FOR SHARE`,
+		tenantID, id))
+}
+
 // ListClients lists the clients of a tenant.
 func (q *Q) ListClients(ctx context.Context, tenantID string, p Page) ([]*Client, string, error) {
 	p = p.Norm()

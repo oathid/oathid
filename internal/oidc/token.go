@@ -1,6 +1,7 @@
 package oidc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
@@ -184,43 +186,59 @@ func (p *Provider) codeGrant(ctx context.Context, r *http.Request, t *store.Tena
 	}()
 	sid := ""
 	if ar.SessionID != nil {
-		sess, err := p.d.Sessions.Active(ctx, t, *ar.SessionID)
-		if errors.Is(err, session.ErrNoSession) {
-			return nil, invalidGrant("the session is not active")
-		}
-		if err != nil {
-			return nil, err
-		}
-		sid = sess.ID
+		sid = *ar.SessionID
 	}
-	ident, err := activeIdentity(ctx, p.d.Store.Q(), t, *ar.Subject)
-	if err != nil {
-		return nil, err
-	}
-	// An administrator can remove scopes from the client after the issue of the
-	// code. The tokens get only the scopes that the client has at this time. A new
-	// authorization request gets the same scopes.
-	scopes := clientScopes(c, ar.Scopes)
-	if len(scopes) == 0 {
-		return nil, invalidGrant("the client does not have the scopes of the code")
-	}
-	// The person can revoke the consent after the issue of the code.
-	if _, err := consentFor(ctx, p.d.Store.Q(), t, c, ident.ID, scopes, ar.CreatedAt); err != nil {
-		return nil, err
-	}
-	g := grant{
-		GrantType: string(oidc.GrantTypeCode), Client: c, Identity: ident, SessionID: sid, AuthTime: *ar.AuthTime,
-		AMR: ar.AMR, ACR: ar.ACR, Scopes: scopes, Nonce: ar.Nonce,
-	}
-	tk, err := p.sign(ctx, t, g)
-	if err != nil {
-		return nil, err
-	}
+	// The checks, the signature and the issue of the refresh token run with the
+	// locks of lockGrant. Thus a revocation of the client or of the session sees the
+	// new refresh token, and a change of the client applies to the checks.
+	var g grant
+	var tk tokens
 	refresh := ""
-	if sid != "" && slices.Contains(scopes, oidc.ScopeOfflineAccess) {
-		if refresh, err = p.newRefreshToken(ctx, p.d.Store.Q(), t, g); err != nil {
-			return nil, err
+	err = p.d.Store.Tx(ctx, func(q *store.Q) error {
+		runTestHook("code.before_lock")
+		lc, s, err := lockGrant(ctx, q, t, c, sid)
+		if err != nil {
+			return err
 		}
+		runTestHook("code.locked")
+		if sid != "" && (s == nil || !s.Active(p.now())) {
+			return invalidGrant("the session is not active")
+		}
+		// An administrator can remove the redirect URI after the issue of the code.
+		// A native code without a redirect URI does not use this check.
+		if ar.RedirectURI != "" && !slices.Contains(lc.RedirectURIs, ar.RedirectURI) {
+			return invalidGrant("the redirect URI of the code is not a redirect URI of the client")
+		}
+		ident, err := activeIdentity(ctx, q, t, *ar.Subject)
+		if err != nil {
+			return err
+		}
+		// An administrator can remove scopes from the client after the issue of the
+		// code. The tokens get only the scopes that the client has at this time. A
+		// new authorization request gets the same scopes.
+		scopes := clientScopes(lc, ar.Scopes)
+		if len(scopes) == 0 {
+			return invalidGrant("the client does not have the scopes of the code")
+		}
+		// The person can revoke the consent after the issue of the code.
+		if _, err := consentFor(ctx, q, t, lc, ident.ID, scopes, ar.CreatedAt); err != nil {
+			return err
+		}
+		g = grant{
+			GrantType: string(oidc.GrantTypeCode), Client: lc, Identity: ident, SessionID: sid, AuthTime: *ar.AuthTime,
+			AMR: ar.AMR, ACR: ar.ACR, Scopes: scopes, Nonce: ar.Nonce,
+		}
+		if tk, err = p.sign(ctx, t, g); err != nil {
+			return err
+		}
+		// clientScopes keeps offline_access only with the grant refresh_token.
+		if sid != "" && slices.Contains(scopes, oidc.ScopeOfflineAccess) {
+			refresh, err = p.newRefreshToken(ctx, q, t, g)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
 	return tokenResponse(tk, refresh, g.Scopes), nil
 }
@@ -292,7 +310,9 @@ func (p *Provider) refreshGrant(ctx context.Context, r *http.Request, t *store.T
 	var resp *oidc.AccessTokenResponse
 	var reused bool
 	err := p.d.Store.Tx(ctx, func(q *store.Q) error {
-		rt, err := q.GetRefreshTokenByHash(ctx, t.ID, id.Hash(req.RefreshToken))
+		// The lock order of lockGrant: the read without a lock gives the session of
+		// the refresh token. The session of a refresh token does not change.
+		rt, err := q.GetRefreshTokenByHashNoLock(ctx, t.ID, id.Hash(req.RefreshToken))
 		if errors.Is(err, store.ErrNotFound) {
 			return invalidGrant("the refresh token is not valid")
 		}
@@ -302,17 +322,27 @@ func (p *Provider) refreshGrant(ctx context.Context, r *http.Request, t *store.T
 		if rt.ClientID != c.ID {
 			return invalidGrant("the refresh token is not valid")
 		}
-		var sess *store.Session
+		runTestHook("refresh.read")
+		sid := ""
 		if rt.SessionID != nil {
-			sess, err = q.GetSession(ctx, t.ID, *rt.SessionID)
-			if err != nil && !errors.Is(err, store.ErrNotFound) {
-				return err
-			}
+			sid = *rt.SessionID
 		}
+		// lc is the client with the lock: its scopes and its first-party flag apply.
+		lc, sess, err := lockGrant(ctx, q, t, c, sid)
+		if err != nil {
+			return err
+		}
+		runTestHook("refresh.session_locked")
+		rt, err = q.GetRefreshTokenByHash(ctx, t.ID, id.Hash(req.RefreshToken))
+		if errors.Is(err, store.ErrNotFound) {
+			return invalidGrant("the refresh token is not valid")
+		}
+		if err != nil {
+			return err
+		}
+		runTestHook("refresh.locked")
 		now := p.now().UTC()
-		revokedForReuse := rt.RevokedAt != nil && sess != nil && sess.RevokeCause != nil &&
-			*sess.RevokeCause == session.CauseRefreshReuse
-		if rt.UsedAt != nil || revokedForReuse {
+		if reusedRefreshToken(rt, sess) {
 			reused = true
 			return p.refreshReuse(ctx, q, t, rt, sess, ip, now)
 		}
@@ -333,7 +363,7 @@ func (p *Provider) refreshGrant(ctx context.Context, r *http.Request, t *store.T
 		// cannot add a scope that the grant lost, also when the client gets the scope
 		// again. The refresh token is the grant of offline_access. Without this
 		// scope, the refresh token is not valid.
-		granted := clientScopes(c, rt.Scopes)
+		granted := clientScopes(lc, rt.Scopes)
 		if !slices.Contains(granted, oidc.ScopeOfflineAccess) {
 			return invalidGrant("the client does not have the scope offline_access")
 		}
@@ -364,11 +394,11 @@ func (p *Provider) refreshGrant(ctx context.Context, r *http.Request, t *store.T
 		// refuses a refresh token that a token request issued during the revocation.
 		// It examines the scopes of this issue: after a consent for fewer scopes, a
 		// refresh for the remaining scopes stays possible.
-		if _, err := consentFor(ctx, q, t, c, rt.IdentityID, scopes, rt.CreatedAt); err != nil {
+		if _, err := consentFor(ctx, q, t, lc, rt.IdentityID, scopes, rt.CreatedAt); err != nil {
 			return err
 		}
 		g := grant{
-			GrantType: string(oidc.GrantTypeRefreshToken), Client: c, Identity: ident, SessionID: sess.ID,
+			GrantType: string(oidc.GrantTypeRefreshToken), Client: lc, Identity: ident, SessionID: sess.ID,
 			AuthTime: rt.AuthTime, AMR: rt.AMR, ACR: rt.ACR, Scopes: scopes,
 		}
 		tk, err := p.sign(ctx, t, g)
@@ -392,6 +422,67 @@ func (p *Provider) refreshGrant(ctx context.Context, r *http.Request, t *store.T
 		return nil, invalidGrant("the refresh token is not valid")
 	}
 	return resp, nil
+}
+
+// reusedRefreshToken tells if a refresh token comes back after its rotation: it is
+// used, or the session is revoked because of a reuse.
+func reusedRefreshToken(rt *store.RefreshToken, sess *store.Session) bool {
+	revokedForReuse := rt.RevokedAt != nil && sess != nil && sess.RevokeCause != nil &&
+		*sess.RevokeCause == session.CauseRefreshReuse
+	return rt.UsedAt != nil || revokedForReuse
+}
+
+// lockGrant locks the rows of a grant before an issue of a refresh token: the
+// client row (FOR SHARE) and then the session row (FOR NO KEY UPDATE). The
+// refresh token row comes after them. Each revocation of refresh tokens writes the
+// client row or the session row before it changes the refresh tokens. Thus an issue
+// and a revocation occur one after the other. The revocation sees each refresh
+// token of the issue.
+//
+// It returns the client and the session as they are with the locks. The session is
+// nil if sessionID is empty or if the session does not exist. The client must be the
+// client of the authentication of the request. These clients get invalid_client:
+//   - A client that was deleted and made again.
+//   - A client with a different authentication method, secret or JWKS.
+func lockGrant(ctx context.Context, q *store.Q, t *store.Tenant, c *store.Client, sessionID string) (*store.Client, *store.Session, error) {
+	lc, err := q.GetClientForShare(ctx, t.ID, c.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil, invalidClient("the client changed: authenticate the client again")
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if !lc.CreatedAt.Equal(c.CreatedAt) || lc.TokenEndpointAuthMethod != c.TokenEndpointAuthMethod ||
+		!sameSecret(lc.SecretHash, c.SecretHash) || !bytes.Equal(lc.JWKS, c.JWKS) {
+		return nil, nil, invalidClient("the client changed: authenticate the client again")
+	}
+	if sessionID == "" {
+		return lc, nil, nil
+	}
+	s, err := q.GetSessionForNoKeyUpdate(ctx, t.ID, sessionID)
+	if errors.Is(err, store.ErrNotFound) {
+		return lc, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return lc, s, nil
+}
+
+// sameSecret tells if two stored secret hashes are the same.
+func sameSecret(a, b *string) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+}
+
+// testHook is for tests only: export_test.go sets it. It runs at the named stage of
+// a token issue, for example after the locks of lockGrant. Production code never
+// sets it.
+var testHook atomic.Pointer[func(stage string)]
+
+func runTestHook(stage string) {
+	if f := testHook.Load(); f != nil {
+		(*f)(stage)
+	}
 }
 
 // refreshReuse revokes the session of a refresh token that was used again, with all
