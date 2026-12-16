@@ -9,6 +9,27 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-12-16
+
+### Changed
+
+- An API key of the role `tenant_admin`, `support_agent` or `auditor` gets access to
+  all tenants only with the value `tenant_ids` = `["*"]`. `"*"` must be the only
+  item. A key without tenants gets no tenant: `GET /admin/v1/tenants` gives an empty
+  list, and a request to a tenant gives `404 not_found`. `GET /admin/v1/api-keys`,
+  `GET /admin/v1/me` and the audit events of the keys give `["*"]` for such a key.
+- `POST /admin/v1/api-keys` refuses a key of these roles without tenants (`400`,
+  code `required`). It also refuses `"*"` together with a tenant ID (code
+  `not_permitted`). An owner key does not change. A client that makes keys of
+  these roles without tenants must send `["*"]` or a list of tenants.
+- Migration 0015 gives the value `["*"]` to each existing key of these roles with an
+  empty list, also to a revoked key. Thus no key loses access. After the migration,
+  the database refuses a key of these roles without tenants.
+- After a rollback to an earlier release, the database refuses a new API key of
+  the roles `tenant_admin`, `support_agent` or `auditor` with an empty
+  `tenant_ids`. Thus that release cannot make such a key. Give a list of tenants,
+  or install this release again.
+
 ## [0.33.0] - 2026-12-16
 
 ### Added
@@ -1075,7 +1096,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.1...HEAD
+[0.33.1]: https://github.com/oathid/oathid/compare/v0.33.0...v0.33.1
 [0.33.0]: https://github.com/oathid/oathid/compare/v0.32.1...v0.33.0
 [0.32.1]: https://github.com/oathid/oathid/compare/v0.32.0...v0.32.1
 [0.32.0]: https://github.com/oathid/oathid/compare/v0.31.1...v0.32.0
