@@ -35,6 +35,12 @@ type ConsentRequest struct {
 	// Granted and Denied tell the decision of the person.
 	Granted bool `json:"granted,omitempty"`
 	Denied  bool `json:"denied,omitempty"`
+	// shown are the scopes that the consent step shows: the requested scopes that
+	// the client has at the time of the render. The view of the step sets them
+	// before each render, and viewed tells that it did. The flow does not store
+	// them.
+	shown  []string
+	viewed bool
 }
 
 // StartConsentFlow starts a browser sign_in flow at the consent step for the
@@ -83,12 +89,21 @@ func (o *op) askConsent() (bool, error) {
 	if c.FirstParty {
 		return false, nil
 	}
+	// An administrator can remove scopes from the client after the start of the flow.
+	// The consent step shows and examines only the requested scopes that the client
+	// has. Without such a scope, the flow has no consent step, and the authorization
+	// request then gives invalid_scope to the client.
+	scopes := c.KeepScopes(cr.Scopes)
+	if len(scopes) == 0 {
+		return false, nil
+	}
 	if !cr.Force {
-		covered, err := o.q.ConsentCovers(o.ctx, o.t.ID, o.d.IdentityID, c, cr.Scopes)
+		covered, err := o.q.ConsentCovers(o.ctx, o.t.ID, o.d.IdentityID, c, scopes)
 		if err != nil || covered {
 			return false, err
 		}
 	}
+	cr.Scopes = scopes
 	next := stepConsent
 	o.f.Step = &next
 	o.dirty = true
@@ -135,21 +150,27 @@ func (o *op) acceptConsent() error {
 	if version == "" {
 		version = c.ConsentPolicyVersion
 	}
-	cs := &store.Consent{
-		TenantID: o.t.ID, IdentityID: o.d.IdentityID, ClientID: c.ID, Purpose: store.ConsentPurposeClientAccess,
-		PolicyVersion: version, Scopes: cr.Scopes,
-	}
-	if err := o.q.GrantConsent(o.ctx, cs); err != nil {
-		return err
-	}
-	if err := audit.Write(o.ctx, o.q, o.t.ID, audit.Entry{
-		Action: "consent.granted", TargetType: "client", TargetID: c.ID, Actor: o.consentActor(),
-		Details: map[string]any{
-			"identity_id": o.d.IdentityID, "scopes": nonNilList(cr.Scopes), "purpose": cs.Purpose,
-			"policy_version": cs.PolicyVersion,
-		},
-	}); err != nil {
-		return err
+	// An administrator can remove scopes from the client while the consent step is
+	// open. The consent gets only the requested scopes that the client has at the
+	// time of the accept. Without such a scope, no consent is stored, and the
+	// authorization request then gives invalid_scope to the client.
+	if scopes := c.KeepScopes(cr.Scopes); len(scopes) > 0 {
+		cs := &store.Consent{
+			TenantID: o.t.ID, IdentityID: o.d.IdentityID, ClientID: c.ID, Purpose: store.ConsentPurposeClientAccess,
+			PolicyVersion: version, Scopes: scopes,
+		}
+		if err := o.q.GrantConsent(o.ctx, cs); err != nil {
+			return err
+		}
+		if err := audit.Write(o.ctx, o.q, o.t.ID, audit.Entry{
+			Action: "consent.granted", TargetType: "client", TargetID: c.ID, Actor: o.consentActor(),
+			Details: map[string]any{
+				"identity_id": o.d.IdentityID, "scopes": scopes, "purpose": cs.Purpose,
+				"policy_version": cs.PolicyVersion,
+			},
+		}); err != nil {
+			return err
+		}
 	}
 	cr.Granted = true
 	o.dirty = true
@@ -176,7 +197,7 @@ func (o *op) denyConsent() error {
 	}
 	if err := audit.Write(o.ctx, o.q, o.t.ID, audit.Entry{
 		Action: "consent.denied", TargetType: "client", TargetID: o.f.ClientID, Actor: o.consentActor(),
-		Details: map[string]any{"identity_id": nilIfEmpty(o.d.IdentityID), "scopes": nonNilList(cr.Scopes)},
+		Details: map[string]any{"identity_id": nilIfEmpty(o.d.IdentityID), "scopes": nonNilList(c.KeepScopes(cr.Scopes))},
 	}); err != nil {
 		return err
 	}

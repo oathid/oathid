@@ -2,6 +2,7 @@ package flow
 
 import (
 	"encoding/json"
+	"errors"
 
 	"github.com/oathid/oathid/internal/store"
 )
@@ -12,7 +13,7 @@ import (
 // consent and the flow completes. After deny, the client gets the OAuth error
 // access_denied.
 func init() {
-	registerStep(stepConsent, stepDef{handle: handleConsent, build: buildConsent})
+	registerStep(stepConsent, stepDef{handle: handleConsent, build: buildConsent, view: viewConsent})
 }
 
 const stepConsent = "consent"
@@ -57,7 +58,30 @@ func handleConsent(o *op, values map[string]json.RawMessage) error {
 	return invalidValue("action")
 }
 
-// buildConsent adds the nodes of the consent step.
+// viewConsent reads the client before each render of the consent step. An
+// administrator can remove scopes from the client while the step is open. Thus the
+// step shows only the requested scopes that the client has at this time
+// (Client.KeepScopes). For a deleted client, the step shows no scope.
+func viewConsent(v *viewCtx) error {
+	cr := v.d.Consent
+	if cr == nil {
+		return nil
+	}
+	cr.shown, cr.viewed = nil, true
+	c, err := v.e.d.Store.Q().GetClient(v.ctx, v.t.ID, v.f.ClientID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	cr.shown = c.KeepScopes(cr.Scopes)
+	return nil
+}
+
+// buildConsent adds the nodes of the consent step. It shows the scopes of the view
+// of the step. Without a view, for example in the contract vectors, it shows the
+// requested scopes.
 func buildConsent(f *store.Flow, d *flowData, s *step) {
 	cr := d.Consent
 	if cr == nil {
@@ -71,7 +95,11 @@ func buildConsent(f *store.Flow, d *flowData, s *step) {
 		Key: "info.consent_request", Text: "{client_name} wants access to your account.", Type: "info",
 		Context: map[string]any{"client_name": name, "client_id": f.ClientID},
 	}})
-	for _, scope := range cr.Scopes {
+	scopes := cr.Scopes
+	if cr.viewed {
+		scopes = cr.shown
+	}
+	for _, scope := range scopes {
 		s.Nodes = append(s.Nodes, node{Type: "text", Name: "scope." + scope, Text: scopeText(scope)})
 	}
 	s.Nodes = append(s.Nodes, buttonNode("action", "accept", lblAccept), buttonNode("action", "deny", lblDeny))

@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -211,6 +212,24 @@ func (c *Client) HasGrant(g string) bool {
 		}
 	}
 	return false
+}
+
+// KeepScopes returns the scopes of scopes that the client can get at this time, in
+// their sequence and without duplicates. The client can get a scope of its scopes.
+// The scope offline_access is permitted only with the grant refresh_token. The
+// token endpoint applies this rule to each stored grant, and a removal of client
+// scopes applies it to the stored grants of the client.
+func (c *Client) KeepScopes(scopes []string) []string {
+	var out []string
+	for _, s := range scopes {
+		if s == "offline_access" && !c.HasGrant("refresh_token") {
+			continue
+		}
+		if slices.Contains(c.Scopes, s) && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // IdentitySchema is a JSON Schema for the traits of identities.

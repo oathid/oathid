@@ -125,6 +125,21 @@ func (q *Q) DeleteConsentCodes(ctx context.Context, tenantID, identityID, client
 	return err
 }
 
+// RemoveConsentScopes removes the scopes drop from the active consents of the client.
+// The Admin API calls it when the client loses or gets these scopes. Thus a scope
+// that the client gets again shows the consent step again. A consent that loses all
+// its scopes is revoked: the row stays as the record. The database clock gives
+// updated_at and revoked_at. It does not revoke tokens. It returns the count of the
+// consents that keep a scope and the count of the revoked consents.
+func (q *Q) RemoveConsentScopes(ctx context.Context, tenantID, clientID string, drop []string) (reduced, revoked int64, err error) {
+	err = q.db.QueryRow(ctx, `WITH changed AS (UPDATE consents SET scopes = `+dropScopesSQL+`,
+		revoked_at = CASE WHEN scopes <@ $3::text[] THEN now() END, updated_at = now()
+		WHERE tenant_id = $1 AND client_id = $2 AND revoked_at IS NULL AND scopes && $3::text[] RETURNING revoked_at)
+		SELECT count(*) FILTER (WHERE revoked_at IS NULL), count(*) FILTER (WHERE revoked_at IS NOT NULL) FROM changed`,
+		tenantID, clientID, nz(drop)).Scan(&reduced, &revoked)
+	return reduced, revoked, err
+}
+
 // RevokeConsent revokes the active consent of an identity for a client at the time
 // at, and returns it. It returns ErrNotFound if the identity has no active consent
 // for the client.

@@ -437,7 +437,7 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 		c = cur
 		version, wasFirstParty, hadRefresh := cur.Version, cur.FirstParty, cur.HasGrant("refresh_token")
 		fromMethod, hadSecret := cur.TokenEndpointAuthMethod, cur.SecretHash != nil
-		fromRedirects := slices.Clone(cur.RedirectURIs)
+		fromRedirects, fromScopes := slices.Clone(cur.RedirectURIs), cur.KeepScopes(cur.Scopes)
 		d.apply(c)
 		// The secret: a request can send token_endpoint_auth_method with a secret
 		// method. It makes a new secret if the client comes from a method without a
@@ -489,23 +489,38 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 		//     without client authentication.
 		//   - first_party_removed: the client got its tokens without the consent
 		//     step.
-		//   - refresh_token_grant_removed: the client cannot use refresh tokens.
+		//   - refresh_token_grant_removed: the client cannot use refresh tokens. It
+		//     lost the grant refresh_token, or it lost the scope offline_access. For
+		//     the scope only, the codes stay: the change of the scopes removes
+		//     offline_access from them.
 		var causes []string
+		allTokens := false
 		if fromMethod != "none" && toMethod == "none" {
-			causes = append(causes, "public_client")
+			causes, allTokens = append(causes, "public_client"), true
 		}
 		if wasFirstParty && !c.FirstParty {
-			causes = append(causes, "first_party_removed")
+			causes, allTokens = append(causes, "first_party_removed"), true
 		}
-		if hadRefresh && !c.HasGrant("refresh_token") {
+		toScopes := c.KeepScopes(c.Scopes)
+		switch {
+		case hadRefresh && !c.HasGrant("refresh_token"):
+			causes, allTokens = append(causes, "refresh_token_grant_removed"), true
+		case slices.Contains(fromScopes, "offline_access") && !slices.Contains(toScopes, "offline_access"):
 			causes = append(causes, "refresh_token_grant_removed")
 		}
 		if len(causes) > 0 {
-			n, err := q.RevokeClientTokens(ctx, tid, c.ID, time.Now().UTC())
+			revoke := q.RevokeRefreshTokensOfClient
+			if allTokens {
+				revoke = q.RevokeClientTokens
+			}
+			n, err := revoke(ctx, tid, c.ID, time.Now().UTC())
 			if err != nil {
 				return err
 			}
 			details["tokens_revoked"], details["revoke_causes"] = n, causes
+		}
+		if err := applyScopeChange(ctx, q, tid, c.ID, fromScopes, toScopes, details); err != nil {
+			return err
 		}
 		return audit.Write(ctx, q, tid, audit.Entry{Action: "client.updated", TargetType: "client", TargetID: c.ID, Details: details})
 	})
@@ -517,6 +532,68 @@ func (a *API) updateClient(w http.ResponseWriter, r *http.Request) {
 	out := clientView(c)
 	out.ClientSecret = secret
 	writeTagged(w, http.StatusOK, c.Version, out)
+}
+
+// applyScopeChange applies a change of the scopes of the client cid to the stored
+// grants of the client, in the transaction of q. These are the scopes that the
+// client can get (Client.KeepScopes). from and to are these scopes before and after
+// the update of the client. Call it after the update and after a revoke of the
+// tokens of the client.
+//
+// The drop set has each scope that the client lost and each scope that the client
+// got. While the client does not have a scope, no grant can hold it correctly. A
+// grant gets only the scopes that the client has at that time. Thus a grant that
+// holds a scope that the client gets again comes from before a removal. The active
+// refresh tokens, the pending codes and the active consents of the client lose the
+// drop set:
+//   - A refresh after the change gives the smaller set. The token endpoint applies
+//     the same rule each time that it uses a stored grant.
+//   - A consent without scopes is revoked. This does not revoke tokens: the change
+//     of the tokens applies. For a client without the first-party flag, the next
+//     authorization request with a scope of the drop set shows the consent step.
+//
+// The function writes four counts to details, each only if it is more than 0:
+// tokens_scope_reduced, codes_scope_reduced, consents_reduced (the consents that
+// keep a scope) and consents_revoked.
+func applyScopeChange(ctx context.Context, q *store.Q, tid, cid string, from, to []string, details map[string]any) error {
+	var drop []string
+	for _, s := range from {
+		if !slices.Contains(to, s) {
+			drop = append(drop, s)
+		}
+	}
+	for _, s := range to {
+		if !slices.Contains(from, s) {
+			drop = append(drop, s)
+		}
+	}
+	if len(drop) == 0 {
+		return nil
+	}
+	n, err := q.RemoveRefreshTokenScopes(ctx, tid, cid, drop)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		details["tokens_scope_reduced"] = n
+	}
+	if n, err = q.RemoveCodeScopes(ctx, tid, cid, drop); err != nil {
+		return err
+	}
+	if n > 0 {
+		details["codes_scope_reduced"] = n
+	}
+	reduced, revoked, err := q.RemoveConsentScopes(ctx, tid, cid, drop)
+	if err != nil {
+		return err
+	}
+	if reduced > 0 {
+		details["consents_reduced"] = reduced
+	}
+	if revoked > 0 {
+		details["consents_revoked"] = revoked
+	}
+	return nil
 }
 
 func (a *API) deleteClient(w http.ResponseWriter, r *http.Request) {

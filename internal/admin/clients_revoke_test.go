@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,6 +48,21 @@ func TestClientUpdateRevokesTokens(t *testing.T) {
 			t.Fatal(err)
 		}
 		return rt.ID
+	}
+	// code stores a code of the client, pending or used.
+	code := func(cid string, used bool) string {
+		t.Helper()
+		a := &store.AuthRequest{TenantID: tid, ID: id.New(id.AuthRequest), ClientID: cid, RedirectURI: "https://app.example.com/cb",
+			Scopes: []string{"openid"}, Done: !used, CodeHash: id.Hash(id.Secret(16)), ExpiresAt: time.Now().Add(time.Minute)}
+		if err := h.s.Q().CreateAuthRequest(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		return a.ID
+	}
+	exists := func(arID string) bool {
+		t.Helper()
+		_, err := h.s.Q().GetAuthRequest(ctx, tid, arID)
+		return err == nil
 	}
 	revoked := func(rtID string) bool {
 		t.Helper()
@@ -102,9 +118,16 @@ func TestClientUpdateRevokesTokens(t *testing.T) {
 	for _, tt := range tests {
 		cid := newClient(tt.method, tt.extra)
 		rt := token(cid)
+		pending, used := code(cid, false), code(cid, true)
 		r := h.do("PATCH", "/tenants/"+tid+"/clients/"+cid, h.owner, tt.patch, "If-Match", `"v1"`)
 		h.expect(r, 200, "")
 		ev, _ := h.lastClientUpdate(tid, cid)
+		// A revoke removes the pending and the used codes. Without a revoke, the used
+		// code stays. A removed redirect URI also removes the pending code.
+		pendingGone := tt.causes != nil || strings.HasPrefix(tt.name, "redirect URI")
+		if exists(pending) == pendingGone || exists(used) == (tt.causes != nil) {
+			t.Errorf("%s: pending code exists %t, used code exists %t", tt.name, exists(pending), exists(used))
+		}
 		if tt.causes == nil {
 			if revoked(rt) {
 				t.Errorf("%s: the refresh token is revoked", tt.name)
