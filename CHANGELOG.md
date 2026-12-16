@@ -9,6 +9,27 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.33.10] - 2026-12-16
+
+### Fixed
+
+- Each operation of a flow on a session must have a factor of the identity of that
+  session. The session must also belong to the identity of the flow. Else the flow
+  gives `flow_not_active` and makes no session and no change of a session. These are
+  the operations:
+  - A new session: the sign-in, the registration, the recovery and the sign-in
+    through a connection
+  - A higher level of a session: the `step_up` flow and the step-up of the
+    `settings` flow
+  - The authorization code of a native flow
+- The level, the AMR values and the methods of the session come only from the factors
+  of its identity. The rule of each flow, the methods that a step offers, the profile
+  step and the `recovery_code` step also count only these factors. The methods in the
+  events and in the audit records of a flow also come only from these factors.
+- A factor of an earlier release has no identity. Thus a flow that started before the
+  upgrade cannot make or raise a session or give an authorization code. Each submit
+  of such a flow gives `flow_not_active`. The person must start a new flow.
+
 ## [0.33.9] - 2026-12-16
 
 ### Fixed
@@ -1212,7 +1233,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.9...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.33.10...HEAD
+[0.33.10]: https://github.com/oathid/oathid/compare/v0.33.9...v0.33.10
 [0.33.9]: https://github.com/oathid/oathid/compare/v0.33.8...v0.33.9
 [0.33.8]: https://github.com/oathid/oathid/compare/v0.33.7...v0.33.8
 [0.33.7]: https://github.com/oathid/oathid/compare/v0.33.6...v0.33.7
