@@ -176,6 +176,32 @@ Conventional Commits since the last tag:
 | `fix` or `perf` | Next patch version | Next patch version |
 | Other types | No release | No release |
 
+### A release with a summary
+
+A release can close a milestone, for example the last release of a preview. Then a
+maintainer adds these items in one pull request:
+
+- A footer `Release-As: X.Y.Z` in the message of a commit. `X.Y.Z` must be the next minor
+  version of the last tag: `0.(m+1).0` before 1.0, `X.(m+1).0` from 1.0. The footer makes
+  a release also for a commit of the type `docs` or `chore`. A footer with a version that
+  is not above the last tag belongs to a release that exists. Such a footer has no effect,
+  and the script gives a warning. Each other value stops the release workflow and the CI
+  with an error. Examples are a patch version and the minor version after the next one.
+  A footer in a commit before the last tag has no effect.
+  `scripts/release/next-version.sh` applies these rules.
+- The file `docs/releases/vX.Y.Z.md`. Its first line is a level-1 heading, for example
+  `# v0.34.0: Preview 3`. This heading is the title of the GitHub release. The text after
+  the heading comes before the section of the version in the release notes. Without
+  this file, the title is "OathID X.Y.Z". `scripts/release/summary.sh` reads the file.
+- At least one fragment in `changelog.d/`. The release workflow does not make a release
+  without a fragment.
+
+The CI of the pull request compares the footer with the last tag of `main`. It also makes
+sure that the next release has a fragment. A different release can get the version of the
+footer before the merge. Then the footer has no effect, and the release of the summary
+does not occur. Add a new commit with the next minor version in its footer, and rename
+the summary file to that version.
+
 ## Changelog
 
 `CHANGELOG.md` obeys [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Do

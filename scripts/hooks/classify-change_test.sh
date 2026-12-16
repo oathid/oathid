@@ -147,6 +147,21 @@ e1=$(change internal/e.go "feat: add e")
 e2=$(change docs/e.md "docs: e")
 push "$e1" "$e2" false "release v0.6.0" "a tag that is not an ancestor of the head"
 
+# A Release-As footer with the next minor version makes a release of a docs
+# commit: the push of documentation runs all jobs.
+new_repo release-as
+r0=$(change main.go "feat: first")
+g tag -a v0.1.0 -m v0.1.0
+r1=$(change docs/a.md "docs: a")
+r2=$(change docs/releases/v0.2.0.md "docs: the summary of v0.2.0" "Release-As: 0.2.0")
+push "$r1" "$r2" false "release v0.2.0" "documentation with a Release-As footer"
+# A footer with a different version stops the script with an error.
+r3=$(change docs/b.md "docs: b" "Release-As: 0.3.0")
+if (cd "$repo" && "$dir/classify-change.sh" --push "$r2" "$r3") > /dev/null 2>&1; then
+  echo "FAIL: a Release-As footer that is not the next minor version gave no error"
+  fail=1
+fi
+
 # Without a release tag, the first version is due.
 new_repo untagged
 d0=$(change README.md "docs: readme")

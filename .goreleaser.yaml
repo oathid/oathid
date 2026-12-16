@@ -154,7 +154,11 @@ release:
   # release has no bundles: the empty glob adds no file.
   extra_files:
     - glob: '{{ if eq (envOrDefault "OATHID_RELEASE_SIGNED" "false") "true" }}./dist/*.bundle{{ end }}'
-  name_template: "OathID {{ .Version }}"
+  # The title of the release: the heading of docs/releases/v<version>.md
+  # (scripts/release/summary.sh) in OATHID_RELEASE_TITLE, else "OathID x.y.z".
+  # The workflow sets the variable also when it is empty: the "if" gives the
+  # default for an empty value.
+  name_template: '{{ if envOrDefault "OATHID_RELEASE_TITLE" "" }}{{ envOrDefault "OATHID_RELEASE_TITLE" "" }}{{ else }}OathID {{ .Version }}{{ end }}'
   # The release workflow sets OATHID_RELEASE_SIGNED to "true" when it signs,
   # and OATHID_DOCKERHUB to "true" when its job "docker-hub" copies the image
   # to Docker Hub.
