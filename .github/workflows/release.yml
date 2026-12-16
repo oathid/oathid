@@ -22,16 +22,19 @@
 #      CHANGELOG.md as its text.
 #   4. Signs the image (by digest), each archive and the checksums with
 #      Cosign, only if the secrets COSIGN_PRIVATE_KEY and COSIGN_PASSWORD
-#      exist. Keyless signatures are not used. The step "Signing mode" stops
-#      the job if only one of the two secrets exists, or if deploy/cosign.pub
-#      exists without the secrets. It runs before the tag, also when there is
-#      no release. If the private key and deploy/cosign.pub do not agree, the
-#      job stops before the tag.
+#      exist. Cosign also writes each signature to the public transparency
+#      log Rekor (record 0034). Keyless signatures are not used. The step
+#      "Signing mode" stops the job if only one of the two secrets exists, or
+#      if deploy/cosign.pub exists without the secrets. It runs before the
+#      tag, also when there is no release. If the private key and
+#      deploy/cosign.pub do not agree, or if Rekor is not available, the job
+#      stops before the tag.
 #   5. Marks each 0.x release as a prerelease.
-#   6. Attaches deploy/cosign.pub to a signed release as cosign.pub. Then it
-#      downloads the published files. It examines their signatures and the
-#      signature of the published image with that public key, without the
-#      transparency log. Read docs/how-to/release-signing-setup.md.
+#   6. Attaches deploy/cosign.pub to a signed release as cosign.pub, and the
+#      Rekor bundle of each blob signature (<file>.bundle). Then it downloads
+#      the published files. It examines their signatures and the signature of
+#      the published image with that public key and with the transparency
+#      log. Read docs/how-to/release-signing-setup.md.
 #   7. The job "docker-hub" copies the image to Docker Hub
 #      (docker.io/oathid/oathid), with the same digest and tags, and signs it.
 #      Only if the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN exist. Read
@@ -218,6 +221,18 @@ jobs:
             echo "::warning::The repository has no deploy/cosign.pub. The release has no public key. Read docs/how-to/release-signing-setup.md."
           fi
           echo "path=$derived" >> "$GITHUB_OUTPUT"
+      # Before the tag. Cosign writes each signature to the public
+      # transparency log Rekor (record 0034). If Rekor is not available after
+      # the tag, GoReleaser stops, and the tag has an incomplete release. This
+      # check stops the job before the tag. Rekor can stop after this check:
+      # docs/how-to/release-signing-setup.md gives the recovery.
+      - name: Rekor is available
+        if: steps.version.outputs.version != '' && steps.sign.outputs.signed == 'true'
+        run: |
+          if ! curl -fsS --retry 3 --max-time 30 -o /dev/null https://rekor.sigstore.dev/api/v1/log; then
+            echo "::error::The transparency log Rekor (rekor.sigstore.dev) is not available. The release stops before the tag. Start the release again later."
+            exit 1
+          fi
       # Before the tag. Only a run on the branch main can push to main. No
       # fallback to GITHUB_TOKEN: without the deploy key, the push to the
       # branch main cannot bypass the ruleset.
@@ -398,7 +413,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: gh release edit "$VERSION" --prerelease --repo "$GITHUB_REPOSITORY"
-      - name: Attach the public key to the release
+      # GoReleaser attaches the .sig files, but not the Rekor bundles
+      # (dist/*.bundle) that cosign writes next to them (.goreleaser.yaml).
+      - name: Attach the public key and the Rekor bundles to the release
         id: attach
         if: steps.push.outputs.release == 'true' && steps.sign.outputs.signed == 'true'
         env:
@@ -410,11 +427,13 @@ jobs:
           else
             echo "No deploy/cosign.pub in the repository. The release has no public key file."
           fi
-      # The release proves its signatures. The step downloads the published
-      # files and examines them with the published public key and without the
-      # transparency log, as docs/how-to/verify-signatures.md tells. It
-      # examines the image by the digest that GoReleaser pushed
-      # (dist/artifacts.json).
+          # shellcheck disable=SC2046 # One argument for each bundle.
+          gh release upload "$VERSION" $(find dist -maxdepth 1 -name '*.bundle' | sort) --repo "$GITHUB_REPOSITORY"
+      # The release proves its signatures and their Rekor entries. The step
+      # downloads the published files and examines them with the published
+      # public key and with the transparency log, as
+      # docs/how-to/verify-signatures.md tells. It examines the image by the
+      # digest that GoReleaser pushed (dist/artifacts.json).
       - name: Examine the signatures of the published release
         id: examine
         if: steps.push.outputs.release == 'true' && steps.sign.outputs.signed == 'true'
@@ -426,7 +445,7 @@ jobs:
           release="$RUNNER_TEMP/release"
           gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$release" \
             --pattern 'checksums.txt*' --pattern '*.tar.gz' --pattern '*.tar.gz.sig' \
-            --pattern '*.sbom.json' --pattern cosign.pub
+            --pattern '*.tar.gz.bundle' --pattern '*.sbom.json' --pattern cosign.pub
           cp dist/artifacts.json "$release/"
           key="$DERIVED_KEY"
           if [ -f deploy/cosign.pub ]; then
@@ -612,11 +631,13 @@ jobs:
           gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/key" \
             --pattern cosign.pub
           # Sign by digest, never by tag. Cosign pushes the signature to the
-          # tag sha256-<hex>.sig of the same Docker Hub repository.
+          # tag sha256-<hex>.sig of the same Docker Hub repository, and writes
+          # it to the transparency log Rekor (record 0034). The check examines
+          # the signature with the key and with its Rekor entry.
           for ref in $IMAGES; do
-            "$bin/cosign" sign --key env://COSIGN_PRIVATE_KEY --tlog-upload=false --yes \
+            "$bin/cosign" sign --key env://COSIGN_PRIVATE_KEY --yes \
               "docker.io/oathid/$ref"
-            "$bin/cosign" verify --key "$RUNNER_TEMP/key/cosign.pub" --insecure-ignore-tlog=true \
+            "$bin/cosign" verify --key "$RUNNER_TEMP/key/cosign.pub" \
               "docker.io/oathid/$ref" > /dev/null
             echo "Signed and verified docker.io/oathid/$ref"
           done

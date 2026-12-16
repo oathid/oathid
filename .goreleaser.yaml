@@ -65,17 +65,23 @@ dockers_v2:
       org.opencontainers.image.revision: "{{ .FullCommit }}"
       org.opencontainers.image.created: "{{ .Date }}"
 
-# Cosign (Apache-2.0) signs with a key only. Keyless signatures are not used
-# (record 0012): the public transparency log would show the names of the
-# private repository. --tlog-upload=false keeps the signatures out of that
-# log. Thus a site can examine them offline with the public key
-# deploy/cosign.pub (the release asset cosign.pub):
+# Cosign (Apache-2.0) signs with a key only (record 0034). Cosign also writes
+# each signature to the public transparency log Rekor. The log entry is a
+# public record of each signature: a signature from a stolen key also shows
+# in the log. Keyless signatures are not used: an air-gapped site examines the
+# signatures with the public key deploy/cosign.pub (the release asset
+# cosign.pub) only.
+# Each blob signature (<file>.sig) has a bundle (<file>.bundle) with the proof
+# of its log entry. The release workflow attaches the bundles to the release
+# (GoReleaser attaches only the .sig files). With access to the internet:
+#   cosign verify-blob --key cosign.pub --bundle checksums.txt.bundle checksums.txt
+# At an air-gapped site:
 #   cosign verify-blob --key cosign.pub --insecure-ignore-tlog=true \
 #     --signature checksums.txt.sig checksums.txt
-# Each signature (<file>.sig) is attached to the release. A key signature
-# has no certificate. The release workflow skips signing (--skip=sign) when
-# the key is not set. After this run, it examines all signatures
-# (scripts/release/verify-signatures.sh).
+# A key signature has no certificate. The release workflow skips signing
+# (--skip=sign) when the key is not set. Before the tag, it makes sure that
+# Rekor is available. After this run, it examines all signatures and their
+# log entries (scripts/release/verify-signatures.sh).
 signs:
   - id: checksums
     cmd: cosign
@@ -84,8 +90,8 @@ signs:
     args: &cosign-sign-blob
       - sign-blob
       - --key=env://COSIGN_PRIVATE_KEY
-      - --tlog-upload=false
       - --output-signature=${signature}
+      - --bundle=${artifact}.bundle
       - ${artifact}
       - --yes
   - id: archives
@@ -95,7 +101,8 @@ signs:
     args: *cosign-sign-blob
 
 # The signature of the image is for its digest (the multi-arch index). Each
-# tag of the same digest has the same signature.
+# tag of the same digest has the same signature. The signature in the
+# registry holds the proof of its Rekor entry.
 docker_signs:
   - id: images
     cmd: cosign
@@ -103,7 +110,6 @@ docker_signs:
     args:
       - sign
       - --key=env://COSIGN_PRIVATE_KEY
-      - --tlog-upload=false
       - ${artifact}@${digest}
       - --yes
 
@@ -153,9 +159,11 @@ release:
     {{- end }} The SBOM files and `checksums.txt` are attached to this release.
     {{- if eq (envOrDefault "OATHID_RELEASE_SIGNED" "false") "true" }}
 
-    Cosign signed the image, each archive and `checksums.txt`. The `.sig` files
-    are attached to this release. To get the public key and examine the
-    signatures offline, read `docs/how-to/verify-signatures.md`.
+    Cosign signed the image, each archive and `checksums.txt`, and wrote each
+    signature to the public transparency log Rekor. The `.sig` files and the
+    `.bundle` files (the proofs of the log entries) are attached to this release.
+    To get the public key and examine the signatures, read
+    `docs/how-to/verify-signatures.md`.
     {{- else }}
 
     This release has no cosign signatures.
