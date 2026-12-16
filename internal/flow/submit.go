@@ -76,6 +76,10 @@ type op struct {
 
 	// mig is the migrate_credential call of the submit, or nil (migrate.go).
 	mig *migrateCall
+
+	// created is the identity that this operation made, before the flow records
+	// it (mayWriteCredential).
+	created string
 }
 
 func (e *Engine) handleSubmit(w http.ResponseWriter, r *http.Request) {

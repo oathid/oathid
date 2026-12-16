@@ -165,6 +165,7 @@ func (o *op) createRegistration(schemaID string, raw json.RawMessage, source, pa
 		return err
 	}
 	o.consumeCode()
+	o.created = ident.ID
 	o.d.IdentityID, o.d.Registered, o.d.Registration = ident.ID, true, false
 	if passwordHash != "" {
 		if err := o.addPassword(passwordHash); err != nil {

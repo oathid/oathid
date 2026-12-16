@@ -206,6 +206,12 @@ func (o *op) linkAccount(c *store.Connection, subject string) error {
 	if _, err := o.q.GetIdentityForUpdate(o.ctx, o.t.ID, o.d.IdentityID); err != nil {
 		return err
 	}
+	if ok, err := o.mayWriteCredential(o.d.IdentityID); err != nil || !ok {
+		if err != nil {
+			return err
+		}
+		return failed(errCredentialRefused.Error())
+	}
 	linkedTo := func() (bool, error) {
 		cred, err := o.q.GetConnectionCredential(o.ctx, o.t.ID, c.ID, subject)
 		if errors.Is(err, store.ErrNotFound) {
