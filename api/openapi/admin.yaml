@@ -2416,6 +2416,13 @@ components:
         url:
           type: string
           format: uri
+          description: |
+            The URL of the hook. The outbound rule applies to each call: OathID refuses
+            a loopback, link-local, private or other special address, also after the
+            DNS lookup. The operator configuration `OATHID_OUTBOUND_ALLOWED_NETWORKS`
+            lets OathID call a private network. The metadata addresses of the clouds
+            stay blocked. OathID does not follow a redirect. Read
+            [Permit outbound connections to private networks](https://github.com/oathid/oathid/blob/main/docs/how-to/outbound-networks.md).
         timeout_ms:
           type: integer
           minimum: 100
@@ -3609,14 +3616,17 @@ components:
 
         Server-side calls: OathID calls the URLs of the connection, for example the
         discovery of `issuer`, `idp_metadata_url`, the token endpoint and the userinfo
-        endpoint. Tenant staff give these URLs. OathID uses `https` only. It refuses an
-        address that is loopback, link-local or private (IPv4 and IPv6).
+        endpoint. Tenant staff give these URLs. OathID uses `https` only. The outbound
+        rule applies to each call: OathID refuses a loopback, link-local, private or
+        other special address (IPv4 and IPv6).
 
         The dialer of each TCP connection examines the address, not only the result of
         the DNS lookup. Thus OathID also refuses an address from DNS rebinding and a
-        redirect to a private address. The operator configuration
-        `OATHID_UPSTREAM_ALLOWED_NETWORKS` (a list of CIDR prefixes) lets OathID use a
-        private network, for example an internal provider at an air-gapped site.
+        redirect to a blocked address. The operator configuration
+        `OATHID_OUTBOUND_ALLOWED_NETWORKS` (a list of CIDR prefixes) lets OathID use a
+        private network, for example an internal provider at an air-gapped site. The
+        metadata addresses of the clouds stay blocked. Read
+        [Permit outbound connections to private networks](https://github.com/oathid/oathid/blob/main/docs/how-to/outbound-networks.md).
       properties:
         name:
           type: string
@@ -3987,6 +3997,14 @@ components:
         url:
           type: string
           format: uri
+          description: |
+            The URL of the webhook. The outbound rule applies to each delivery: OathID
+            refuses a loopback, link-local, private or other special address, also
+            after the DNS lookup. The operator configuration
+            `OATHID_OUTBOUND_ALLOWED_NETWORKS` lets OathID call a private network. The
+            metadata addresses of the clouds stay blocked. OathID does not follow a
+            redirect. Read
+            [Permit outbound connections to private networks](https://github.com/oathid/oathid/blob/main/docs/how-to/outbound-networks.md).
         event_types:
           type: array
           minItems: 1
@@ -4003,6 +4021,7 @@ components:
         url:
           type: string
           format: uri
+          description: The URL of the webhook. The outbound rule of the `url` of `WebhookCreate` applies.
         event_types:
           type: array
           items:
