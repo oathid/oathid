@@ -2,14 +2,16 @@
 // instances of the connector modules of a process.
 //
 // The built-in modules are email.smtp (email.Sender/v1), sms.console
-// (sms.Sender/v1, only in the dev role), and social.oidc and social.oauth2
-// (social.Provider/v1). The core gives them their configuration in
+// (sms.Sender/v1, only in the dev role), social.oidc and social.oauth2
+// (social.Provider/v1), and directory.ldap (directory.Directory/v1). The core gives them their configuration in
 // the context of module.New. Thus a module of a different package cannot read the
 // configuration, for example the password in OATHID_SMTP_URL.
 package connectors
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oathid/oathid/ext/directory"
 	"github.com/oathid/oathid/ext/email"
 	"github.com/oathid/oathid/ext/sms"
 	"github.com/oathid/oathid/ext/social"
@@ -93,10 +96,11 @@ func DevOnly(id string) bool { return id == SMSConsole }
 // Set makes one instance of each connector module of a process, and keeps it. All
 // tenants use the same instance.
 type Set struct {
-	cfg    Config
-	email  instances[email.Sender]
-	sms    instances[sms.Sender]
-	social instances[social.Provider]
+	cfg       Config
+	email     instances[email.Sender]
+	sms       instances[sms.Sender]
+	social    instances[social.Provider]
+	directory instances[directory.Directory]
 }
 
 // NewSet makes a set with the configuration of the built-in connectors.
@@ -105,10 +109,11 @@ func NewSet(cfg Config) *Set {
 		cfg.Out = os.Stdout
 	}
 	return &Set{
-		cfg:    cfg,
-		email:  instances[email.Sender]{iface: module.EmailSenderV1, core: cfg.Core},
-		sms:    instances[sms.Sender]{iface: module.SMSSenderV1, core: cfg.Core},
-		social: instances[social.Provider]{iface: module.SocialProviderV1, core: cfg.Core},
+		cfg:       cfg,
+		email:     instances[email.Sender]{iface: module.EmailSenderV1, core: cfg.Core},
+		sms:       instances[sms.Sender]{iface: module.SMSSenderV1, core: cfg.Core},
+		social:    instances[social.Provider]{iface: module.SocialProviderV1, core: cfg.Core},
+		directory: instances[directory.Directory]{iface: module.DirectoryV1, core: cfg.Core},
 	}
 }
 
@@ -130,11 +135,35 @@ func (s *Set) Social(id string) (social.Provider, error) {
 	return s.social.get(s.contextFor(id), id)
 }
 
+// Directory returns the instance of the directory module with the ID.
+func (s *Set) Directory(id string) (directory.Directory, error) {
+	return s.directory.get(s.contextFor(id), id)
+}
+
+// ErrNoDirectory tells that the tenant has no module in the slot directory.
+var ErrNoDirectory = errors.New("connectors: the tenant has no directory module: select a module for the slot directory")
+
+// TenantDirectory returns the directory module of a tenant and the request for its
+// calls. The arguments are the tenant ID and the members modules and module_config
+// of the tenant settings. It returns ErrNoDirectory if the slot directory of the
+// tenant has no module.
+func (s *Set) TenantDirectory(tenantID string, modules map[string]string, configs map[string]json.RawMessage) (directory.Directory, directory.Request, error) {
+	id := module.Selected(modules, module.SlotDirectory)
+	if id == "" {
+		return nil, directory.Request{}, ErrNoDirectory
+	}
+	d, err := s.Directory(id)
+	if err != nil {
+		return nil, directory.Request{}, err
+	}
+	return d, directory.Request{TenantID: tenantID, Config: configs[module.SlotDirectory]}, nil
+}
+
 // contextFor returns the context of module.New for the module. Only a built-in
 // module gets the configuration.
 func (s *Set) contextFor(id string) context.Context {
 	ctx := context.Background()
-	if id == EmailSMTP || id == SMSConsole {
+	if id == EmailSMTP || id == SMSConsole || id == DirectoryLDAP {
 		ctx = context.WithValue(ctx, configKey{}, s.cfg)
 	}
 	return ctx

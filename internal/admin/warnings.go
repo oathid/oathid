@@ -56,6 +56,5 @@ func (a *API) breachedPasswordsMissing(ctx context.Context, t *store.Tenant) (bo
 // sign-in form uniform. The time of the hook call can then show that an identifier is
 // not in the store (record 0032, item 41).
 func (a *API) migrateCredentialTiming(_ context.Context, t *store.Tenant) (bool, error) {
-	hc := t.Settings.Hooks.MigrateCredential
-	return hc != nil && hc.URL != "" && t.Settings.UniformSignIn(), nil
+	return t.Settings.Hooks.MigrateCredential.Configured() && t.Settings.UniformSignIn(), nil
 }

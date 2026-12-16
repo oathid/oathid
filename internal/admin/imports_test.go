@@ -123,7 +123,10 @@ func TestIdentityImportBody(t *testing.T) {
 		return n
 	}
 
-	h.expect(h.do("POST", path, h.owner, importLine), 415, "unsupported_media_type")
+	h.expect(h.do("POST", path, h.owner, importLine, "Content-Type", "text/plain"), 415, "unsupported_media_type")
+	// application/json is the body of an import from a source of the tenant. An
+	// NDJSON line is not such a body.
+	h.expect(h.do("POST", path, h.owner, importLine), 400, "validation_failed")
 	h.expect(h.startImport(tid, ""), 400, "invalid_request")
 	h.expect(h.startImport(tid, "\n  \n\r\n"), 400, "invalid_request")
 	// No Content-Type is accepted.

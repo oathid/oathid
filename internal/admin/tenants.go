@@ -17,6 +17,7 @@ import (
 
 	"github.com/oathid/oathid/internal/audit"
 	"github.com/oathid/oathid/internal/connectors"
+	"github.com/oathid/oathid/internal/hooks"
 	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/i18n"
 	"github.com/oathid/oathid/internal/identity"
@@ -185,6 +186,16 @@ func (d *settingsDoc) validate(e *fieldErrs) {
 			continue
 		}
 		p := "/settings/hooks/" + h.name
+		if h.c.Module != "" && h.name == "migrate_credential" && h.c.URL == "" {
+			d.validateModuleHook(e, p, h.c)
+			continue
+		}
+		switch {
+		case h.c.Module != "" && h.name != "migrate_credential":
+			e.add(p+"/module", "not_permitted", "only the hook migrate_credential accepts module")
+		case h.c.Module != "":
+			e.add(p+"/module", "invalid", "give url or module, not the two")
+		}
 		switch {
 		case h.c.URL == "":
 			e.add(p+"/url", "required", "")
@@ -209,6 +220,26 @@ func (d *settingsDoc) validate(e *fieldErrs) {
 			e.add(p+"/secret", "invalid", "the secret must be whsec_ and at least 16 bytes in standard Base64")
 		}
 	}
+}
+
+// validateModuleHook does a check of a migrate_credential hook with a module in place
+// of a URL (record 0032, item 71). The module directory needs a module in the slot
+// directory. The hook makes no request, thus it has no secret: validateModuleHook
+// removes a secret that the stored hook or the request gives.
+func (d *settingsDoc) validateModuleHook(e *fieldErrs, p string, c *store.HookConfig) {
+	switch {
+	case c.Module != hooks.ModuleDirectory:
+		e.add(p+"/module", "invalid_enum", "the value must be "+hooks.ModuleDirectory)
+	case module.Selected(d.Modules, module.SlotDirectory) == "":
+		e.add(p+"/module", "invalid", "select a module for the slot "+module.SlotDirectory+" in settings.modules")
+	}
+	if c.TimeoutMS != 0 && (c.TimeoutMS < 100 || c.TimeoutMS > 10000) {
+		e.add(p+"/timeout_ms", "out_of_range", "the value must be from 100 to 10000")
+	}
+	if c.FailurePolicy != "" && c.FailurePolicy != "fail_closed" && c.FailurePolicy != "fail_open" {
+		e.add(p+"/failure_policy", "invalid_enum", "the value must be fail_closed or fail_open")
+	}
+	c.Secret = ""
 }
 
 // validateModules does a check of the module of each slot: the slot is in the
@@ -485,7 +516,8 @@ func (d *tenantDoc) validate(create bool) error {
 // ---- Responses
 
 type hookOut struct {
-	URL           string `json:"url"`
+	URL           string `json:"url,omitempty"`
+	Module        string `json:"module,omitempty"`
 	TimeoutMS     int    `json:"timeout_ms"`
 	FailurePolicy string `json:"failure_policy"`
 }
@@ -533,7 +565,7 @@ func hookView(c *store.HookConfig) *hookOut {
 	if c == nil {
 		return nil
 	}
-	o := &hookOut{URL: c.URL, TimeoutMS: c.TimeoutMS, FailurePolicy: c.FailurePolicy}
+	o := &hookOut{URL: c.URL, Module: c.Module, TimeoutMS: c.TimeoutMS, FailurePolicy: c.FailurePolicy}
 	if o.TimeoutMS == 0 {
 		o.TimeoutMS = 2000
 	}
