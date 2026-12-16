@@ -36,6 +36,14 @@ func (q *Q) GetSession(ctx context.Context, tenantID, id string) (*Session, erro
 	return scanSession(q.db.QueryRow(ctx, `SELECT `+sessionCols+` FROM sessions WHERE tenant_id = $1 AND id = $2`, tenantID, id))
 }
 
+// GetSessionForNoKeyUpdate reads a session by ID and locks its row until the end of
+// the transaction. A revocation of the session waits for the lock. The lock does not
+// stop the insert of a row that refers to the session.
+func (q *Q) GetSessionForNoKeyUpdate(ctx context.Context, tenantID, id string) (*Session, error) {
+	return scanSession(q.db.QueryRow(ctx, `SELECT `+sessionCols+` FROM sessions WHERE tenant_id = $1 AND id = $2
+		FOR NO KEY UPDATE`, tenantID, id))
+}
+
 // GetSessionForUpdate reads a session by ID and locks its row until the end of the
 // transaction.
 func (q *Q) GetSessionForUpdate(ctx context.Context, tenantID, id string) (*Session, error) {

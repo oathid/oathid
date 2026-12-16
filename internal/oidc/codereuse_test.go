@@ -259,8 +259,8 @@ func TestCodeReuseRaceWithWrongVerifier(t *testing.T) {
 }
 
 // TestCodeReuseAfterSignOut sends a code again after a sign-out revoked its
-// session. The risk engine records the decision, and the session keeps the cause
-// of the sign-out.
+// session. A revoked session gets no decision, as for a refresh token, and the
+// session keeps the cause of the sign-out.
 func TestCodeReuseAfterSignOut(t *testing.T) {
 	e := newEnv(t)
 	_, sess, cookie := e.signIn("signout@example.com", "So")
@@ -285,7 +285,7 @@ func TestCodeReuseAfterSignOut(t *testing.T) {
 	if err != nil || got.RevokeCause == nil || *got.RevokeCause != session.CauseSignOut {
 		t.Fatalf("session = %+v %v", got, err)
 	}
-	if n := e.reuseDecisions(); n != 1 {
-		t.Fatalf("%d risk decisions, want 1", n)
+	if n := e.reuseDecisions(); n != 0 {
+		t.Fatalf("%d risk decisions, want 0", n)
 	}
 }

@@ -139,6 +139,12 @@ func (o *op) acceptConsent() error {
 		}
 		return failFlow(o.ctx, o.q, o.t, o.f, o.d, "session_changed")
 	}
+	// The shared lock of the tokens of the client, before the read of the client.
+	// Thus a change of the client (the exclusive lock) cannot occur between the read
+	// and the write of the consent.
+	if err := o.q.LockClientTokensShared(o.ctx, o.t.ID, o.f.ClientID); err != nil {
+		return err
+	}
 	c, err := o.q.GetClient(o.ctx, o.t.ID, o.f.ClientID)
 	if errors.Is(err, store.ErrNotFound) {
 		return failFlow(o.ctx, o.q, o.t, o.f, o.d, "client_not_found")
@@ -262,6 +268,20 @@ func (o *op) revokeConsent(values map[string]json.RawMessage) error {
 	clientID, ok := str(values, "revoke_consent")
 	if !ok || clientID == "" || len(clientID) > 200 {
 		return invalidValue("revoke_consent")
+	}
+	// The read without a lock refuses a client without an active consent. Thus a
+	// request cannot take the exclusive lock of a client that it has no consent for.
+	if cs, err := o.q.GetConsent(o.ctx, o.t.ID, o.d.IdentityID, clientID); errors.Is(err, store.ErrNotFound) ||
+		(err == nil && !cs.Active()) {
+		return invalidValue("revoke_consent")
+	} else if err != nil {
+		return err
+	}
+	// The exclusive lock of the tokens of the client. An issue of tokens that
+	// started before the revocation ends first. Thus the revocation below sees its
+	// refresh token.
+	if err := o.q.LockClientTokens(o.ctx, o.t.ID, clientID); err != nil {
+		return err
 	}
 	cs, err := o.q.RevokeConsent(o.ctx, o.t.ID, o.d.IdentityID, clientID, o.now)
 	if errors.Is(err, store.ErrNotFound) {

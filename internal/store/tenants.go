@@ -251,6 +251,37 @@ func (q *Q) GetClient(ctx context.Context, tenantID, id string) (*Client, error)
 	return scanClient(q.db.QueryRow(ctx, `SELECT `+clientCols+` FROM clients WHERE tenant_id = $1 AND id = $2`, tenantID, id))
 }
 
+// clientTokensLockKey is the key of the advisory lock of the tokens of a client. It
+// is a 64-bit hash of a namespace, the tenant ID and the client ID. A tenant ID does not
+// contain ":", thus the text of a key is unique. A collision of two hashes is
+// possible but rare. Its only cost: the issues of tokens of the two clients wait
+// for a change of the other client.
+const clientTokensLockKey = `hashtextextended('oathid.client_tokens:' || $1 || ':' || $2, 0)`
+
+// LockClientTokensShared takes the shared advisory lock of the tokens of a client
+// until the end of the transaction. An issue of tokens takes it. A change of the
+// client waits for it (LockClientTokens). The lock queue of PostgreSQL is fair: a new
+// shared request waits behind a waiting change.
+//
+// The lock order: the session row, then this lock, then the refresh token rows. A
+// flow can hold the session row when it takes this lock, for example the step_up
+// flow before the issue of a native code. Thus a transaction that holds this lock
+// must not lock a session row after it.
+func (q *Q) LockClientTokensShared(ctx context.Context, tenantID, clientID string) error {
+	_, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(`+clientTokensLockKey+`)`, tenantID, clientID)
+	return err
+}
+
+// LockClientTokens takes the exclusive advisory lock of the tokens of a client until
+// the end of the transaction. Each change of a client, and each revocation of the
+// tokens of a client, takes it before its writes. Thus it waits for the issues of
+// tokens that started before it, and an issue after it sees the change. The lock
+// order of LockClientTokensShared applies.
+func (q *Q) LockClientTokens(ctx context.Context, tenantID, clientID string) error {
+	_, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock(`+clientTokensLockKey+`)`, tenantID, clientID)
+	return err
+}
+
 // ListClients lists the clients of a tenant.
 func (q *Q) ListClients(ctx context.Context, tenantID string, p Page) ([]*Client, string, error) {
 	p = p.Norm()

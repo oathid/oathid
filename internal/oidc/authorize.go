@@ -26,11 +26,61 @@ type codeParams struct {
 	Nonce        string
 	Challenge    string
 	ResponseMode string
+	// FirstParty tells that the client must have the first-party flag (a native
+	// code).
+	FirstParty bool
+}
+
+// codeClientError tells that the client changed before the issue of a code. The
+// field cause has one of the values below.
+type codeClientError struct{ cause string }
+
+// The values of codeClientError.cause.
+const (
+	codeClientGone     = "client"       // The client does not exist, or it is a new client.
+	codeFirstParty     = "first_party"  // The client does not have the first-party flag.
+	codeRedirectGone   = "redirect_uri" // The client does not have the redirect URI.
+	codeGrantGone      = "grant"        // The client does not have the grant.
+	codeScopesNotKnown = "scope"        // The client has none of the scopes.
+)
+
+func (e *codeClientError) Error() string {
+	return "oidc: the client changed before the issue of the code: " + e.cause
 }
 
 // issueCode stores an auth request that is done for the session, with the hash of
-// a new code, and returns the code. The code is valid for 60 seconds.
+// a new code, and returns the code. The code is valid for 60 seconds. Call it in a
+// transaction.
+//
+// It takes the shared lock of the tokens of the client and then reads the client
+// again. The code gets the scopes that the client has with the lock. Thus a change of
+// the client (the exclusive lock) cannot occur between the read of the client and the
+// write of the code.
 func (p *Provider) issueCode(ctx context.Context, q *store.Q, t *store.Tenant, c *store.Client, s *store.Session, cp codeParams) (string, error) {
+	if err := q.LockClientTokensShared(ctx, t.ID, c.ID); err != nil {
+		return "", err
+	}
+	lc, err := q.GetClient(ctx, t.ID, c.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", &codeClientError{codeClientGone}
+	}
+	if err != nil {
+		return "", err
+	}
+	cp.Scopes = clientScopes(lc, cp.Scopes)
+	switch {
+	case !lc.CreatedAt.Equal(c.CreatedAt):
+		// An administrator deleted the client and made a new client with the same ID.
+		return "", &codeClientError{codeClientGone}
+	case cp.FirstParty && !lc.FirstParty:
+		return "", &codeClientError{codeFirstParty}
+	case cp.RedirectURI != "" && !slices.Contains(lc.RedirectURIs, cp.RedirectURI):
+		return "", &codeClientError{codeRedirectGone}
+	case !lc.HasGrant(string(oidc.GrantTypeCode)):
+		return "", &codeClientError{codeGrantGone}
+	case len(cp.Scopes) == 0:
+		return "", &codeClientError{codeScopesNotKnown}
+	}
 	code := id.Secret(32)
 	now := p.now().UTC()
 	subject, sid, authTime := s.IdentityID, s.ID, s.AuthenticatedAt
@@ -207,13 +257,30 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if sess != nil && !stepUp {
-		code, err := p.issueCode(ctx, p.d.Store.Q(), t, c, sess, codeParams{
-			RedirectURI: req.RedirectURI, Scopes: scopes, State: req.State, Nonce: req.Nonce,
-			Challenge: req.CodeChallenge, ResponseMode: string(req.ResponseMode),
+		var code string
+		err := p.d.Store.Tx(ctx, func(q *store.Q) error {
+			var err error
+			code, err = p.issueCode(ctx, q, t, c, sess, codeParams{
+				RedirectURI: req.RedirectURI, Scopes: scopes, State: req.State, Nonce: req.Nonce,
+				Challenge: req.CodeChallenge, ResponseMode: string(req.ResponseMode),
+			})
+			return err
 		})
-		if err != nil {
-			slog.ErrorContext(ctx, "authorize: issue the code", "err", err, "trace_id", httpx.TraceID(ctx))
-			fail(oidc.ErrServerError())
+		var ce *codeClientError
+		switch {
+		case errors.As(err, &ce) && (ce.cause == codeClientGone || ce.cause == codeRedirectGone):
+			// No redirect to a URI that the client does not have.
+			httpx.WriteProblem(w, r, httpx.E(httpx.ErrInvalidRequest, "the client changed: send the authorization request again"))
+			return
+		case errors.As(err, &ce) && ce.cause == codeGrantGone:
+			fail(oidc.ErrUnauthorizedClient().WithDescription("the client cannot use the authorization code grant"))
+			return
+		case errors.As(err, &ce):
+			fail(oidc.ErrInvalidScope().WithDescription("the client does not have the requested scopes"))
+			return
+		case err != nil:
+			// The client can be changed: no redirect. WriteProblem writes the log.
+			httpx.WriteProblem(w, r, err)
 			return
 		}
 		redirectWith(w, r, req.RedirectURI, url.Values{"code": {code}, "state": {req.State}, "iss": {t.Issuer}})

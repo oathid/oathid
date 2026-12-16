@@ -357,8 +357,9 @@ paths:
         `refresh_token`.
         Such a change has these effects, in the same transaction:
 
-        - The active refresh tokens, the pending codes and the active consents of the
-          client lose each scope that the client loses or gets. While the client does
+        - The active refresh tokens, the codes and the active consents of the client
+          lose each scope that the client loses or gets. This includes each code that
+          was used, because an exchange of such a code can be in progress. While the client does
           not have a scope, no grant can hold it correctly. Thus a scope that the
           client gets again does not come back through an earlier grant.
         - A consent without scopes is revoked. For a client without the first-party
@@ -366,12 +367,13 @@ paths:
           shows the consent step.
         - If the client has the grant `refresh_token`, a removal of `offline_access`
           revokes the refresh tokens of the client. The cause is
-          `refresh_token_grant_removed`. The codes stay, and the pending codes lose
+          `refresh_token_grant_removed`. The codes stay, and they lose
           `offline_access`.
 
         The audit event `client.updated` records `tokens_scope_reduced`,
-        `codes_scope_reduced`, `consents_reduced` (the consents that keep a scope) and
-        `consents_revoked`, each only if the count is more than 0.
+        `codes_scope_reduced` (each changed code, pending or used),
+        `consents_reduced` (the consents that keep a scope) and `consents_revoked`,
+        each only if the count is more than 0.
       parameters:
         - $ref: '#/components/parameters/IfMatch'
       requestBody:
@@ -2637,8 +2639,8 @@ components:
           default: [openid, profile, email, offline_access]
           description: |
             The scopes that the client can get. A removal or an addition of a scope
-            also removes it from the active refresh tokens, the pending codes and the
-            consents of the client. Thus a refresh after the removal gives tokens
+            also removes it from the active refresh tokens, the codes and the consents
+            of the client. Thus a refresh after the removal gives tokens
             without the scope, also when the client gets the scope again. An access
             token keeps its scopes until it expires. If the client has the grant
             `refresh_token`, a removal of `offline_access` revokes the refresh tokens

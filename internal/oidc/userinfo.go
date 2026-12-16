@@ -8,6 +8,7 @@ import (
 
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 
+	"github.com/oathid/oathid/internal/httpx"
 	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/session"
 	"github.com/oathid/oathid/internal/store"
@@ -123,9 +124,12 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 	writeNoStore(w, http.StatusOK, out)
 }
 
-// revoke is the revocation endpoint (RFC 7009). It revokes a refresh token of the
-// client. For an access token or an unknown token, it does nothing and also
-// returns 200.
+// revoke is the revocation endpoint (RFC 7009). For a refresh token of the client,
+// it revokes the grant: each refresh token of the session of the token for the
+// client. A refresh token that comes back after its rotation gets the response of
+// a refresh with it: OathID revokes the session and records the reuse. For an
+// access token, an unknown token or a token of a different client, it does nothing.
+// Each of these requests gets 200.
 func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 	t := tenantOf(w, r)
 	if t == nil {
@@ -147,7 +151,12 @@ func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = p.d.Store.Tx(ctx, func(q *store.Q) error {
-		rt, err := q.GetRefreshTokenByHash(ctx, t.ID, id.Hash(token))
+		// The lock order of lockGrant: the session row, the shared lock of the client
+		// and then the refresh token rows. A change of the client (the exclusive lock)
+		// changes the refresh tokens of the client in the order of their rows. Without
+		// the client lock, the change can wait for a token row of this revocation. At
+		// the same time, this revocation can wait for an older token row of the change.
+		rt, err := q.GetRefreshTokenByHashNoLock(ctx, t.ID, id.Hash(token))
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
 		}
@@ -157,7 +166,39 @@ func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 		if rt.ClientID != c.ID {
 			return nil
 		}
-		return q.RevokeRefreshToken(ctx, t.ID, rt.ID, p.now().UTC())
+		var sess *store.Session
+		if rt.SessionID != nil {
+			sess, err = q.GetSessionForNoKeyUpdate(ctx, t.ID, *rt.SessionID)
+			if errors.Is(err, store.ErrNotFound) {
+				sess = nil
+			} else if err != nil {
+				return err
+			}
+		}
+		if err := q.LockClientTokensShared(ctx, t.ID, c.ID); err != nil {
+			return err
+		}
+		rt, err = q.GetRefreshTokenByHash(ctx, t.ID, id.Hash(token))
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		runTestHook("revoke.locked")
+		now := p.now().UTC()
+		if reusedRefreshToken(rt, sess) {
+			return p.refreshReuse(ctx, q, t, rt, sess, httpx.ClientIP(r), now)
+		}
+		// A revoked refresh token that was not used revokes nothing more: the session
+		// can have a newer grant of the client.
+		if rt.RevokedAt != nil {
+			return nil
+		}
+		if rt.SessionID != nil {
+			return q.RevokeSessionClientRefreshTokens(ctx, t.ID, *rt.SessionID, c.ID, now)
+		}
+		return q.RevokeRefreshToken(ctx, t.ID, rt.ID, now)
 	})
 	if err != nil {
 		writeOAuthError(w, r, err)

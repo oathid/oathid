@@ -150,14 +150,16 @@ func (k *grantKit) noCounts(name string, details map[string]any) {
 
 // TestClientScopeChangeLimitsGrants: a PATCH changes the scopes that a client can get
 // (Client.KeepScopes). In the same transaction, these changes occur:
-//   - The active refresh tokens, the pending codes and the active consents of the
-//     client lose each scope that the client lost or got.
+//   - The active refresh tokens, the codes and the active consents of the client
+//     lose each scope that the client lost or got. The used codes also lose them:
+//     an exchange of a used code can be in progress, and it reads the scopes of the
+//     code again before its issue.
 //   - A consent without scopes is revoked.
 //   - The removal of offline_access revokes the refresh tokens with the cause
 //     refresh_token_grant_removed. The codes stay.
 //
 // These records do not change:
-//   - The used and revoked refresh tokens, the used codes and the revoked consents.
+//   - The used and revoked refresh tokens and the revoked consents.
 //   - The grants of a different client or tenant.
 //
 // An addition of a scope that no grant holds changes nothing. The audit event
@@ -206,7 +208,7 @@ func TestClientScopeChangeLimitsGrants(t *testing.T) {
 
 	// The removal of email and profile.
 	details = k.patch(tid, cid, map[string]any{"scopes": []string{"openid", "offline_access"}})
-	if details["tokens_scope_reduced"] != float64(3) || details["codes_scope_reduced"] != float64(2) ||
+	if details["tokens_scope_reduced"] != float64(3) || details["codes_scope_reduced"] != float64(3) ||
 		details["consents_reduced"] != float64(1) || details["consents_revoked"] != float64(1) ||
 		details["tokens_revoked"] != nil || details["revoke_causes"] != nil {
 		t.Fatalf("removal of email: audit details %v", details)
@@ -219,7 +221,7 @@ func TestClientScopeChangeLimitsGrants(t *testing.T) {
 	k.want("revoked token", k.tokenOf(tid, gone).Scopes, all...)
 	k.want("pending code", k.codeScopes(tid, pending), "openid")
 	k.want("expired code", k.codeScopes(tid, expiredCode), "openid")
-	k.want("used code", k.codeScopes(tid, usedCode), "openid", "email")
+	k.want("used code", k.codeScopes(tid, usedCode), "openid")
 	k.want("code without a removed scope", k.codeScopes(tid, offlineCode), "openid", "offline_access")
 	if cs := k.consentOf(tid, ident, cid); cs.RevokedAt != nil || !slices.Equal(cs.Scopes, []string{"openid", "offline_access"}) {
 		t.Fatalf("consent after the removal: %+v", cs)
@@ -275,7 +277,7 @@ func TestClientScopeChangeLimitsGrants(t *testing.T) {
 		}
 	}
 	k.want("code with offline_access", k.codeScopes(tid, offlineCode), "openid")
-	k.want("used code after the removal of offline_access", k.codeScopes(tid, usedCode), "openid", "email")
+	k.want("used code after the removal of offline_access", k.codeScopes(tid, usedCode), "openid")
 	k.want("consent after the removal of offline_access", k.consentOf(tid, ident, cid).Scopes, "openid")
 	if k.tokenOf(tid, otherToken).RevokedAt != nil || k.tokenOf(tid2, tenantToken).RevokedAt != nil {
 		t.Fatal("the removal of offline_access revoked a token of a different client")

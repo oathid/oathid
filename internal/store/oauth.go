@@ -109,13 +109,14 @@ func (q *Q) RemoveRefreshTokenScopes(ctx context.Context, tenantID, clientID str
 	return tag.RowsAffected(), nil
 }
 
-// RemoveCodeScopes removes the scopes drop from the pending codes of the client. A
-// pending code is not exchanged (done). The used codes give no tokens and stay: the
-// token endpoint must find a used code that comes back. The function also changes
-// expired codes. It returns the count of the changed codes.
+// RemoveCodeScopes removes the scopes drop from the codes of the client: the pending
+// codes, and the used codes. An exchange of a used code can be in progress: it reads
+// the scopes of the code again before its issue (codeIssue). A used code that comes
+// back gives no tokens, thus its scopes have no other effect. The function also
+// changes expired codes. It returns the count of the changed codes.
 func (q *Q) RemoveCodeScopes(ctx context.Context, tenantID, clientID string, drop []string) (int64, error) {
 	tag, err := q.db.Exec(ctx, `UPDATE auth_requests SET scopes = `+dropScopesSQL+` WHERE tenant_id = $1
-		AND client_id = $2 AND done AND scopes && $3::text[]`, tenantID, clientID, nz(drop))
+		AND client_id = $2 AND scopes && $3::text[]`, tenantID, clientID, nz(drop))
 	if err != nil {
 		return 0, err
 	}
@@ -162,6 +163,12 @@ func (q *Q) GetRefreshTokenByHash(ctx context.Context, tenantID string, hash []b
 		FOR UPDATE`, tenantID, hash))
 }
 
+// GetRefreshTokenByHashNoLock reads a refresh token by its hash without a lock.
+func (q *Q) GetRefreshTokenByHashNoLock(ctx context.Context, tenantID string, hash []byte) (*RefreshToken, error) {
+	return scanRefresh(q.db.QueryRow(ctx, `SELECT `+refreshCols+` FROM refresh_tokens WHERE tenant_id = $1 AND token_hash = $2`,
+		tenantID, hash))
+}
+
 // GetRefreshToken reads a refresh token by ID.
 func (q *Q) GetRefreshToken(ctx context.Context, tenantID, id string) (*RefreshToken, error) {
 	return scanRefresh(q.db.QueryRow(ctx, `SELECT `+refreshCols+` FROM refresh_tokens WHERE tenant_id = $1 AND id = $2`,
@@ -183,6 +190,14 @@ func (q *Q) MarkRefreshTokenUsed(ctx context.Context, tenantID, id string, at ti
 func (q *Q) RevokeRefreshToken(ctx context.Context, tenantID, id string, at time.Time) error {
 	_, err := q.db.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $3 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL`,
 		tenantID, id, at)
+	return err
+}
+
+// RevokeSessionClientRefreshTokens revokes the refresh tokens of a session for a
+// client.
+func (q *Q) RevokeSessionClientRefreshTokens(ctx context.Context, tenantID, sessionID, clientID string, at time.Time) error {
+	_, err := q.db.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = $4 WHERE tenant_id = $1 AND session_id = $2
+		AND client_id = $3 AND revoked_at IS NULL`, tenantID, sessionID, clientID, at)
 	return err
 }
 

@@ -152,9 +152,27 @@ func (p *Provider) IssueNativeCode(ctx context.Context, q *store.Q, t *store.Ten
 		return "", httpx.Invalid(httpx.FieldError{Pointer: "/scope", Code: "invalid_scope",
 			Detail: "the client does not have one of the scopes"})
 	}
-	return p.issueCode(ctx, q, t, c, s, codeParams{
+	code, err := p.issueCode(ctx, q, t, c, s, codeParams{
 		RedirectURI: a.RedirectURI, Scopes: scopes, State: a.State, Nonce: a.Nonce, Challenge: a.CodeChallenge,
+		FirstParty: true,
 	})
+	var ce *codeClientError
+	if errors.As(err, &ce) {
+		// The client changed after the read of the client by the flow.
+		switch ce.cause {
+		case codeFirstParty:
+			return "", httpx.E(httpx.ErrFirstPartyRequired, "")
+		case codeRedirectGone:
+			return "", httpx.Invalid(httpx.FieldError{Pointer: "/redirect_uri", Code: "invalid_redirect_uri",
+				Detail: "the redirect URI is not a redirect URI of the client"})
+		case codeScopesNotKnown:
+			return "", httpx.Invalid(httpx.FieldError{Pointer: "/scope", Code: "invalid_scope",
+				Detail: "the client does not have one of the scopes"})
+		default:
+			return "", httpx.E(httpx.ErrInvalidClient, "the client changed: start a new sign-in")
+		}
+	}
+	return code, err
 }
 
 // ---- Helpers
