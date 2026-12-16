@@ -202,7 +202,7 @@ func render(f *store.Flow, d *flowData, fb *feedback) flowResponse {
 		}
 		// The messages of an upstream sign-in show at the step of the redirect
 		// nodes.
-		if resp.Step.Name == upstreamHome(f) {
+		if noticeStep(f) {
 			resp.Step.Messages = append(resp.Step.Messages, d.Notice...)
 		}
 		if fb != nil {

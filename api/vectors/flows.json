@@ -9363,6 +9363,185 @@
       }
     },
     {
+      "id": "sign_in.browser.identifier.connection_link_hint",
+      "description": "The identifier step after an upstream sign-in with the email address of an identity: the step message error.connection_account_exists and the text node connection_link_hint. After a sign-in with a method of the identity, the step link_connection follows.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "browser",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": "http://localhost:3000/account",
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": {
+            "name": "identifier",
+            "nodes": [
+              {
+                "type": "text",
+                "name": "connection_link_hint",
+                "text": {
+                  "key": "info.connection_link_hint",
+                  "text": "Sign in with your other method. Then you can link {name}.",
+                  "type": "info",
+                  "context": {
+                    "name": "Google"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "identifier",
+                "input_type": "email",
+                "required": true,
+                "label": {
+                  "key": "field.identifier",
+                  "text": "Email address"
+                },
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "ceremony": "get",
+                "mediation": "conditional",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "timeout": 300000,
+                  "rpId": "localhost",
+                  "userVerification": "preferred"
+                },
+                "label": {
+                  "key": "button.passkey",
+                  "text": "Sign in with a passkey"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "value": "email_code",
+                "label": {
+                  "key": "button.email_code",
+                  "text": "Email me a code"
+                },
+                "messages": []
+              },
+              {
+                "type": "redirect",
+                "name": "connection",
+                "value": "con_01KCQ0Z4G8V6M3T9R2B7N5W1XN",
+                "url": "http://localhost:8000/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/connections/con_01KCQ0Z4G8V6M3T9R2B7N5W1XN",
+                "provider": "google",
+                "label": {
+                  "key": "button.connection",
+                  "text": "Continue with Google",
+                  "context": {
+                    "name": "Google"
+                  }
+                }
+              },
+              {
+                "type": "redirect",
+                "name": "connection",
+                "value": "con_01KCQ0Z4G8V6M3T9R2B7N5W1XP",
+                "url": "http://localhost:8000/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/connections/con_01KCQ0Z4G8V6M3T9R2B7N5W1XP",
+                "provider": "saml",
+                "label": {
+                  "key": "button.connection",
+                  "text": "Continue with Example Corp",
+                  "context": {
+                    "name": "Example Corp"
+                  }
+                }
+              }
+            ],
+            "messages": [
+              {
+                "key": "error.connection_account_exists",
+                "text": "An account with this email address exists. Sign in with a different method.",
+                "type": "error",
+                "context": {
+                  "name": "Google"
+                }
+              }
+            ]
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "browser",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": {
+            "name": "identifier",
+            "messages": [
+              "error.connection_account_exists"
+            ],
+            "nodes": [
+              {
+                "type": "text",
+                "name": "connection_link_hint",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "identifier",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "method",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "redirect",
+                "name": "connection",
+                "group": null,
+                "messages": []
+              },
+              {
+                "type": "redirect",
+                "name": "connection",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
       "id": "sign_in.browser.link_connection",
       "description": "The link of a connection after a sign-in with a method of the identity: the text with the provider account, and the buttons link and skip.",
       "source": "flow_api",
@@ -9372,60 +9551,60 @@
           "Content-Type": "application/json"
         },
         "body": {
-          "client_id": "cli_sample",
-          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
-          "expires_at": "2026-12-14T09:15:00Z",
           "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-          "issued_at": "2026-12-14T09:00:00Z",
-          "locale": "en",
+          "type": "sign_in",
           "mode": "browser",
-          "result": null,
-          "return_to": "http://localhost:3000/account",
           "state": "active",
+          "client_id": "cli_sample",
+          "return_to": "http://localhost:3000/account",
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
           "step": {
-            "messages": [],
             "name": "link_connection",
             "nodes": [
               {
-                "messages": [],
+                "type": "text",
                 "name": "link_connection",
                 "text": {
+                  "key": "info.connection_link",
+                  "text": "Link the {name} account {account} to your account? Then you can sign in with {name}.",
+                  "type": "info",
                   "context": {
                     "account": "ada@example.com",
                     "name": "Google"
-                  },
-                  "key": "info.connection_link",
-                  "text": "Link the {name} account {account} to your account? Then you can sign in with {name}.",
-                  "type": "info"
+                  }
                 },
-                "type": "text"
+                "messages": []
               },
               {
+                "type": "button",
+                "name": "action",
+                "value": "link",
                 "label": {
+                  "key": "button.connection_link",
+                  "text": "Link Google",
                   "context": {
                     "name": "Google"
-                  },
-                  "key": "button.connection_link",
-                  "text": "Link Google"
+                  }
                 },
-                "messages": [],
-                "name": "action",
-                "type": "button",
-                "value": "link"
+                "messages": []
               },
               {
+                "type": "button",
+                "name": "action",
+                "value": "skip",
                 "label": {
                   "key": "button.skip",
                   "text": "Not now"
                 },
-                "messages": [],
-                "name": "action",
-                "type": "button",
-                "value": "skip"
+                "messages": []
               }
-            ]
+            ],
+            "messages": []
           },
-          "type": "sign_in"
+          "result": null
         }
       },
       "expect": {
@@ -9451,6 +9630,652 @@
                 "type": "button",
                 "name": "action",
                 "group": null,
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": null,
+                "messages": []
+              }
+            ]
+          },
+          "result": null
+        },
+        "unknown": [],
+        "ignored": []
+      }
+    },
+    {
+      "id": "settings.browser.settings.connection_linked",
+      "description": "The settings step after the callback of a link: the step message success.connection_linked. The group connection has the text and the remove button of the linked connection, and a redirect node link_connection for each other connection. A native settings flow has no redirect node link_connection.",
+      "source": "flow_api",
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "browser",
+          "state": "active",
+          "client_id": "cli_sample",
+          "return_to": "http://localhost:3000/account",
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": {
+            "name": "settings",
+            "nodes": [
+              {
+                "type": "input",
+                "name": "traits.name",
+                "group": "profile",
+                "input_type": "text",
+                "required": false,
+                "value": "Ada Lovelace",
+                "label": {
+                  "key": "field.name",
+                  "text": "Name"
+                },
+                "attributes": {
+                  "autocomplete": "name"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "profile",
+                "value": "save_profile",
+                "label": {
+                  "key": "button.save",
+                  "text": "Save"
+                },
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "email",
+                "group": "email",
+                "input_type": "email",
+                "required": true,
+                "value": "ada@example.com",
+                "label": {
+                  "key": "field.new_email",
+                  "text": "New email address"
+                },
+                "attributes": {
+                  "autocomplete": "email"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "email",
+                "value": "change_email",
+                "label": {
+                  "key": "button.change_email",
+                  "text": "Change the email address"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                "group": "passkey",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-11-14T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                    "last_used_at": "2026-12-14T08:00:00Z",
+                    "name": "Passkey",
+                    "type": "passkey"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "passkey",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "ceremony": "create",
+                "mediation": "optional",
+                "options": {
+                  "rp": {
+                    "name": "OathID",
+                    "id": "localhost"
+                  },
+                  "user": {
+                    "name": "ada@example.com",
+                    "displayName": "ada@example.com",
+                    "id": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF"
+                  },
+                  "challenge": "MDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk8",
+                  "pubKeyCredParams": [
+                    {
+                      "type": "public-key",
+                      "alg": -7
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -35
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -36
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -257
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -258
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -259
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -37
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -38
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -39
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -8
+                    }
+                  ],
+                  "timeout": 300000,
+                  "excludeCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "authenticatorSelection": {
+                    "requireResidentKey": true,
+                    "residentKey": "required",
+                    "userVerification": "preferred"
+                  }
+                },
+                "label": {
+                  "key": "button.passkey_create",
+                  "text": "Add a passkey"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                "group": "security_key",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-11-14T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                    "last_used_at": "2026-12-14T08:00:00Z",
+                    "name": "Security key",
+                    "type": "security_key"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "security_key",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "security_key",
+                "group": "security_key",
+                "ceremony": "create",
+                "mediation": "optional",
+                "options": {
+                  "rp": {
+                    "name": "OathID",
+                    "id": "localhost"
+                  },
+                  "user": {
+                    "name": "ada@example.com",
+                    "displayName": "ada@example.com",
+                    "id": "aWRuXzAxS0NRMFo0RzhWNk0zVDlSMkI3TjVXMVhF"
+                  },
+                  "challenge": "UFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm8",
+                  "pubKeyCredParams": [
+                    {
+                      "type": "public-key",
+                      "alg": -7
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -35
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -36
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -257
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -258
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -259
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -37
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -38
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -39
+                    },
+                    {
+                      "type": "public-key",
+                      "alg": -8
+                    }
+                  ],
+                  "timeout": 120000,
+                  "excludeCredentials": [
+                    {
+                      "type": "public-key",
+                      "id": "QEFCQ0RFRkdISUpLTE1OTw",
+                      "transports": [
+                        "internal",
+                        "hybrid"
+                      ]
+                    },
+                    {
+                      "type": "public-key",
+                      "id": "UFFSU1RVVldYWVpbXF1eXw",
+                      "transports": [
+                        "usb",
+                        "nfc"
+                      ]
+                    }
+                  ],
+                  "authenticatorSelection": {
+                    "requireResidentKey": false,
+                    "residentKey": "discouraged",
+                    "userVerification": "discouraged"
+                  }
+                },
+                "label": {
+                  "key": "button.security_key_create",
+                  "text": "Add a security key"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                "group": "totp",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-12-07T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                    "last_used_at": null,
+                    "name": "Phone",
+                    "type": "totp"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "totp",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "recovery_codes_left",
+                "group": "recovery_codes",
+                "text": {
+                  "key": "info.recovery_codes_left",
+                  "text": "{count} recovery codes are left.",
+                  "type": "info",
+                  "context": {
+                    "count": 2
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "recovery_codes",
+                "value": "new_recovery_codes",
+                "label": {
+                  "key": "button.recovery_codes_new",
+                  "text": "Make new recovery codes"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XQ",
+                "group": "connection",
+                "text": {
+                  "key": "info.credential",
+                  "text": "{name}, added on {created_at}",
+                  "type": "info",
+                  "context": {
+                    "created_at": "2026-12-12T09:00:00Z",
+                    "credential_id": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XQ",
+                    "last_used_at": null,
+                    "name": "Google",
+                    "type": "connection"
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "connection",
+                "value": "crd_01KCQ0Z4G8V6M3T9R2B7N5W1XQ",
+                "label": {
+                  "key": "button.remove",
+                  "text": "Remove"
+                },
+                "messages": []
+              },
+              {
+                "type": "redirect",
+                "name": "link_connection",
+                "group": "connection",
+                "value": "con_01KCQ0Z4G8V6M3T9R2B7N5W1XP",
+                "url": "http://localhost:8000/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/connections/con_01KCQ0Z4G8V6M3T9R2B7N5W1XP",
+                "provider": "saml",
+                "label": {
+                  "key": "button.connection_link",
+                  "text": "Link Example Corp",
+                  "context": {
+                    "name": "Example Corp"
+                  }
+                }
+              },
+              {
+                "type": "text",
+                "name": "consent.cli_partner",
+                "group": "consent",
+                "text": {
+                  "key": "info.consent",
+                  "text": "{client_name} has access to: {scopes}",
+                  "type": "info",
+                  "context": {
+                    "client_id": "cli_partner",
+                    "client_name": "Partner shop",
+                    "granted_at": "2026-12-11T09:00:00Z",
+                    "scopes": [
+                      "openid",
+                      "email"
+                    ]
+                  }
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "revoke_consent",
+                "group": "consent",
+                "value": "cli_partner",
+                "label": {
+                  "key": "button.revoke",
+                  "text": "Revoke"
+                },
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "delete_info",
+                "group": "delete",
+                "text": {
+                  "key": "info.delete_account",
+                  "text": "You can delete your account and all its data.",
+                  "type": "info"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "delete",
+                "value": "delete_account",
+                "label": {
+                  "key": "button.delete_account",
+                  "text": "Delete the account"
+                },
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "done",
+                "label": {
+                  "key": "button.done",
+                  "text": "Done"
+                },
+                "messages": []
+              }
+            ],
+            "messages": [
+              {
+                "key": "success.connection_linked",
+                "text": "{name} is linked.",
+                "type": "success",
+                "context": {
+                  "name": "Google"
+                }
+              }
+            ]
+          },
+          "result": null
+        }
+      },
+      "expect": {
+        "outcome": "flow",
+        "flow": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "settings",
+          "mode": "browser",
+          "state": "active",
+          "flow_token": null,
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
+          "step": {
+            "name": "settings",
+            "messages": [
+              "success.connection_linked"
+            ],
+            "nodes": [
+              {
+                "type": "input",
+                "name": "traits.name",
+                "group": "profile",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "profile",
+                "messages": []
+              },
+              {
+                "type": "input",
+                "name": "email",
+                "group": "email",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "email",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XG",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "passkey",
+                "group": "passkey",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XH",
+                "group": "security_key",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "security_key",
+                "messages": []
+              },
+              {
+                "type": "passkey",
+                "name": "security_key",
+                "group": "security_key",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XJ",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "totp",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "recovery_codes_left",
+                "group": "recovery_codes",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "recovery_codes",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "credential.crd_01KCQ0Z4G8V6M3T9R2B7N5W1XQ",
+                "group": "connection",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "remove_credential",
+                "group": "connection",
+                "messages": []
+              },
+              {
+                "type": "redirect",
+                "name": "link_connection",
+                "group": "connection",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "consent.cli_partner",
+                "group": "consent",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "revoke_consent",
+                "group": "consent",
+                "messages": []
+              },
+              {
+                "type": "text",
+                "name": "delete_info",
+                "group": "delete",
+                "messages": []
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "group": "delete",
                 "messages": []
               },
               {

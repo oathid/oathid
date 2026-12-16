@@ -152,16 +152,7 @@ func step(name string, nodes ...any) map[string]any {
 	return map[string]any{"name": name, "nodes": nodes, "messages": []any{}}
 }
 
-var contractCases = []contractCase{
-	{id: "sign_in.browser.link_connection", desc: "The link of a connection after a sign-in with a method of the identity: the text with the provider account, and the buttons link and skip.",
-		base: "sign_in.browser.identifier", status: 200, ops: []patch{{"replace", "/step", step("link_connection",
-			textNode("link_connection", "info.connection_link", "Link the {name} account {account} to your account? Then you can sign in with {name}.",
-				map[string]any{"name": "Google", "account": contractEmail}),
-			map[string]any{"type": "button", "name": "action", "value": "link",
-				"label": label("button.connection_link", "Link Google", map[string]any{"name": "Google"}), "messages": []any{}},
-			button("action", "skip", "button.skip", "Not now"),
-		)}}},
-}
+var contractCases = []contractCase{}
 
 // errorRule is the typed error of a problem code.
 type errorRule struct {

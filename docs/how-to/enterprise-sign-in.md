@@ -61,7 +61,8 @@ connection, for each method. The flow goes to the step `connection`, with the
 - If an identity with the address exists without a link to the connection, the
   upstream sign-in gives `error.connection_account_exists`. After this message, the
   flow does not route the domain. Thus the person can sign in with a method of the
-  identity.
+  identity, and then link the connection (see "Link an account" in
+  [Add social sign-in](social-sign-in.md)).
 
 ## Native apps
 

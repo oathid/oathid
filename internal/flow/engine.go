@@ -297,6 +297,10 @@ type flowData struct {
 	// a native flow with return_to (items 26 and 55). The first start uses it: an
 	// empty value has no redirect nodes.
 	NativeStart string `json:"native_start,omitempty"`
+	// Linkable is the account at a provider that the sign_in flow keeps after
+	// error.connection_account_exists. A sign-in to the identity of the address can
+	// link it (item 30, connection_link.go).
+	Linkable *linkableAccount `json:"linkable,omitempty"`
 }
 
 func (d *flowData) has(method string) bool {
@@ -819,7 +823,7 @@ func (e *Engine) handleCancel(w http.ResponseWriter, r *http.Request) {
 func failFlow(ctx context.Context, q *store.Q, t *store.Tenant, f *store.Flow, d *flowData, failure string) error {
 	f.State, f.Step, f.Result = stateFailed, nil, nil
 	d.CodeHash, d.PasskeyGet, d.PasskeyCreate, d.Pending, d.TOTPEnroll = nil, nil, nil, nil, nil
-	d.SecurityKeyCreate, d.Upstream, d.UpstreamAccount = nil, nil, nil
+	d.SecurityKeyCreate, d.Upstream, d.UpstreamAccount, d.Linkable = nil, nil, nil, nil
 	// A failed flow keeps no traits of a pending registration.
 	if d.Profile.pending() {
 		d.Profile.Traits, d.Profile.Result = nil, nil

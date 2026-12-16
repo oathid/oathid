@@ -126,7 +126,7 @@ If the step `identifier` gets a message after the return to the UI, show it:
 
 | Key | Cause |
 |---|---|
-| `error.connection_account_exists` | A different identity has the email address. OathID does not link the accounts. |
+| `error.connection_account_exists` | A different identity has the email address. OathID does not link the accounts automatically. See "Link an account". |
 | `error.connection_traits_missing` | The provider did not give a necessary trait, and the step `profile` cannot show it. An example is a trait of the type `object` in an earlier schema. |
 | `error.connection_failed` | The provider gave an error, or a check of the callback was not correct. |
 
@@ -140,6 +140,68 @@ If the step `identifier` gets a message after the return to the UI, show it:
   address, and the address of the new identity is not verified. In this release,
   two identities cannot have the same unverified address. A verified address of a
   new identity takes such an identifier, as a code does.
+
+## Link an account
+
+OathID never links an account at a provider to an identity automatically, also when
+the provider gives a verified email address. Cause: the email claim of a provider can
+be incorrect, or it can change. The person must sign in with a method of the identity
+first. Then the person can link the account. There are two procedures.
+
+### In the sign-in flow
+
+1. The upstream sign-in gives `error.connection_account_exists`. The `sign_in` flow
+   keeps the account at the provider until the flow ends. The step `identifier`
+   also has the text node `connection_link_hint`: "Sign in with your other method.
+   Then you can link {name}." The context value `name` is the name of the
+   connection.
+2. The person signs in with a method of the identity, for example an email code. If
+   the identity has a second factor, the person must also use it.
+3. The step `link_connection` shows the account (the context value `account`) and
+   the buttons `action` = `link` and `action` = `skip`.
+4. After `link`, the identity gets a credential of the type `connection`, and the
+   sign-in continues. A next step, for example `consent`, gets the message
+   `success.connection_linked`.
+
+The flow keeps the account only for the identity of its email address. A sign-in to
+a different identity does not get the step `link_connection`. The flow removes the
+account at the end of the flow, and when a sign-in link moves the flow to a
+different browser. The `registration` flow does not keep the account.
+
+### In the settings flow
+
+The `settings` flow has the group `connection`:
+
+- The text node and the button `remove_credential` of each linked account.
+- In browser mode, a `redirect` node `link_connection` for each enabled connection
+  with `button` = `true` that the identity does not have. The label is "Link
+  {name}". A native app links a connection on the account page in a browser.
+
+The UI opens the `url` of the node in the same window. A recent sign-in is
+necessary for the link, as for each change of a credential. If the last authentication of the session is
+older than `reauthentication_max_age_seconds`, the flow goes to the step `step_up`.
+After the step-up, the person selects the link again. After the callback, OathID sends
+the browser to `{ui_url}/account?flow={flow_id}`. The step `settings` gets one of these
+messages:
+
+| Key | Cause |
+|---|---|
+| `success.connection_linked` | The identity has the account. |
+| `error.connection_linked_other` | A different identity has the account. One account at a provider links to one identity only. |
+| `error.connection_failed` | The provider gave an error, or a check of the callback was not correct. |
+
+The button `remove_credential` removes the link. Then the account at the provider
+does not sign in to the identity. The next sign-in with that account is an upstream
+sign-in without a link: a new registration, or `error.connection_account_exists` if
+the address belongs to an identity. The flow refuses the removal of the last sign-in
+method with `error.last_method`.
+
+An identity has one account at each connection. The step `link_connection` does not
+occur if the identity has a different account at the connection.
+
+OathID writes the audit event `credential.added` for a link, and
+`credential.removed` for a removal. The details have `credential_type` =
+`connection` and `connection_id`.
 
 ## Private networks
 

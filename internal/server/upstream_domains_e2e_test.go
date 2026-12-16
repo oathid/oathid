@@ -140,8 +140,8 @@ func TestDomainRoutingUniform(t *testing.T) {
 
 // After error.connection_account_exists from the connection of a domain, the routing
 // does not apply in that flow (record 0032, item 30). Thus a person who registered
-// before the domain got a connection can sign in with a method of the identity. A
-// new flow routes the domain again.
+// before the domain got a connection can sign in with a method of the identity, and
+// then link the connection. A new flow routes the domain again.
 func TestDomainRoutingAfterAccountExists(t *testing.T) {
 	s := newUpE2E(t)
 	s.signIn("bob@corp.example")
@@ -164,8 +164,12 @@ func TestDomainRoutingAfterAccountExists(t *testing.T) {
 	if st != http.StatusOK || code.step() != "code" {
 		t.Fatalf("identifier after the message: status %d, flow %+v", st, code)
 	}
-	if done, st := s.send(code, "code", map[string]any{"code": s.latestCode()}); st != http.StatusOK || done.State != "completed" {
-		t.Fatalf("code: status %d, flow %+v", st, done)
+	link, st := s.send(code, "code", map[string]any{"code": s.latestCode()})
+	if st != http.StatusOK || link.step() != "link_connection" {
+		t.Fatalf("code: status %d, flow %+v", st, link)
+	}
+	if done, st := s.send(link, "link_connection", map[string]any{"action": "skip"}); st != http.StatusOK || done.State != "completed" {
+		t.Fatalf("skip: status %d, flow %+v", st, done)
 	}
 	// A new flow routes the domain.
 	s.newBrowser()
