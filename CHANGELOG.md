@@ -9,6 +9,22 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-16
+
+### Added
+
+- Core API 1.3 for modules: a member of a configuration schema with
+  `"x-oathid-host": true` gives an endpoint of a module for a tenant. An example is
+  the URL of a gateway. The methods `TenantHTTPClient` and `Dial` of `module.Context`
+  connect only to the declared hosts of the module and to these endpoints of the
+  tenant.
+- These connections use the rules of the connections to upstream providers:
+  - `https` only (`http` also in the `dev` role).
+  - No loopback, link-local or private address, unless
+    `OATHID_UPSTREAM_ALLOWED_NETWORKS` lets OathID use the network.
+- Outside the `dev` role, the Admin API refuses an `http` URL in a member with
+  `"x-oathid-host": true`.
+
 ## [0.25.0] - 2026-12-16
 
 ### Added
@@ -898,7 +914,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/oathid/oathid/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/oathid/oathid/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/oathid/oathid/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/oathid/oathid/compare/v0.23.0...v0.24.0
