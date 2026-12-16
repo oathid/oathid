@@ -7,7 +7,7 @@ import (
 
 const sampleExpected = `# test module, result, condition, cause
 oidcc-codereuse-30seconds  warning  EnsureHttpStatusCodeIs4xx  OathID does not revoke the tokens of a used code.
-oidcc-server-client-secret-post  failure  CallTokenEndpoint  OathID has no client_secret_post.
+oidcc-example-failure  failure  CallTokenEndpoint  A sample failure of a made-up module.
 oidcc-scope-*  skipped  -  OathID has no address or phone scope.
 oidcc-ensure-registered-redirect-uri  review  -  A person must look at the image of the error page.
 `
@@ -41,11 +41,11 @@ func TestEvaluate(t *testing.T) {
 	passed := module{Test: "oidcc-server", Status: "FINISHED", Result: "PASSED"}
 	reuse := module{Test: "oidcc-codereuse-30seconds", Status: "FINISHED", Result: "WARNING",
 		Findings: []finding{{Result: "warning", Condition: "EnsureHttpStatusCodeIs4xx", Message: "not revoked"}}}
-	post := module{Test: "oidcc-server-client-secret-post", Status: "INTERRUPTED", Result: "FAILED",
+	failed := module{Test: "oidcc-example-failure", Status: "INTERRUPTED", Result: "FAILED",
 		Findings: []finding{{Result: "failure", Condition: "CallTokenEndpoint", Message: "401"}}}
 	scope := module{Test: "oidcc-scope-address", Status: "FINISHED", Result: "SKIPPED", Notes: []string{"not supported"}}
 	review := module{Test: "oidcc-ensure-registered-redirect-uri", Status: "FINISHED", Result: "REVIEW"}
-	all := []module{passed, reuse, post, scope, review}
+	all := []module{passed, reuse, failed, scope, review}
 
 	tests := []struct {
 		name     string

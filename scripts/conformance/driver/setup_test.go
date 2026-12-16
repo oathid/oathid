@@ -63,12 +63,16 @@ func TestSetup(t *testing.T) {
 	if policy["delay_ms"] != float64(0) {
 		t.Errorf("risk policy = %v", policy)
 	}
-	if len(clients) != 2 {
+	if len(clients) != 3 {
 		t.Fatalf("clients = %v", clients)
 	}
-	for _, c := range clients {
+	for i, c := range clients {
+		method := "client_secret_basic"
+		if i == 2 {
+			method = "client_secret_post"
+		}
 		uris, _ := c["redirect_uris"].([]any)
-		if c["first_party"] != true || c["token_endpoint_auth_method"] != "client_secret_basic" || len(uris) != 1 ||
+		if c["first_party"] != true || c["token_endpoint_auth_method"] != method || len(uris) != 1 ||
 			uris[0] != "https://localhost.emobix.co.uk:8443/test/a/oathid/callback" {
 			t.Errorf("client = %v", c)
 		}
@@ -79,6 +83,7 @@ func TestSetup(t *testing.T) {
 		`"discoveryUrl":"https://oathid.test/.well-known/openid-configuration"`,
 		`"client":{"client_id":"cli_conformance_1","client_secret":"cs_cli_conformance_1"}`,
 		`"client2":{"client_id":"cli_conformance_2","client_secret":"cs_cli_conformance_2"}`,
+		`"client_secret_post":{"client_id":"cli_conformance_3","client_secret":"cs_cli_conformance_3"}`,
 		`"match":"https://oathid.test/sign-in*"`,
 		`"match":"https://oathid.test/step-up*"`,
 		`"oidcc-ensure-registered-redirect-uri"`,

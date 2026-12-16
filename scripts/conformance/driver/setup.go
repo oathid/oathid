@@ -142,35 +142,39 @@ func setup(ctx context.Context, a *admin, p setupParams) (map[string]any, error)
 		return nil, fmt.Errorf("change the risk policy: %w", err)
 	}
 	base := strings.TrimRight(p.SuiteURL, "/") + "/test/a/" + p.Alias
+	// The clients 1 and 2 have client_secret_basic. The module
+	// oidcc-server-client-secret-post uses the third client, with client_secret_post.
+	methods := []string{"client_secret_basic", "client_secret_basic", "client_secret_post"}
 	var clients []client
-	for i := 1; i <= 2; i++ {
+	for i, method := range methods {
+		n := i + 1
 		var c struct {
 			ID     string `json:"id"`
 			Secret string `json:"client_secret"`
 		}
 		// Release 0.1 gives codes only to first-party clients (known limit 1).
 		if _, err := a.call(ctx, http.MethodPost, tpath+"/clients", nil, map[string]any{
-			"id": fmt.Sprintf("cli_conformance_%d", i), "name": fmt.Sprintf("Conformance client %d", i),
+			"id": fmt.Sprintf("cli_conformance_%d", n), "name": fmt.Sprintf("Conformance client %d", n),
 			"first_party": true, "redirect_uris": []string{base + "/callback"},
 			"post_logout_redirect_uris":  []string{base + "/post_logout_redirect"},
 			"grant_types":                []string{"authorization_code", "refresh_token"},
 			"scopes":                     []string{"openid", "profile", "email", "offline_access"},
-			"token_endpoint_auth_method": "client_secret_basic",
+			"token_endpoint_auth_method": method,
 		}, &c, http.StatusCreated); err != nil {
-			return nil, fmt.Errorf("make client %d: %w", i, err)
+			return nil, fmt.Errorf("make client %d: %w", n, err)
 		}
 		if c.ID == "" || c.Secret == "" {
-			return nil, fmt.Errorf("client %d has no ID or no secret", i)
+			return nil, fmt.Errorf("client %d has no ID or no secret", n)
 		}
 		clients = append(clients, client{ID: c.ID, Secret: c.Secret})
 	}
-	return planConfig(p, clients[0], clients[1]), nil
+	return planConfig(p, clients[0], clients[1], clients[2]), nil
 }
 
 // planConfig is the configuration of the test plans. The browser of the suite
 // clicks the button of the sign-in page (scripts/conformance/signin) and waits
 // for the callback page of the suite.
-func planConfig(p setupParams, c1, c2 client) map[string]any {
+func planConfig(p setupParams, c1, c2, post client) map[string]any {
 	callback := "*/test/a/" + p.Alias + "/callback*"
 	signIn := map[string]any{
 		"task": "Sign in", "optional": true, "match": p.Issuer + "/sign-in*",
@@ -206,9 +210,8 @@ func planConfig(p setupParams, c1, c2 client) map[string]any {
 		"server":      map[string]any{"discoveryUrl": p.Issuer + "/.well-known/openid-configuration"},
 		"client":      map[string]any{"client_id": c1.ID, "client_secret": c1.Secret},
 		"client2":     map[string]any{"client_id": c2.ID, "client_secret": c2.Secret},
-		// OathID has no client_secret_post (expected.txt gives the cause). The suite
-		// must have a value for this field.
-		"client_secret_post": map[string]any{"client_id": c1.ID, "client_secret": c1.Secret},
+		// The module oidcc-server-client-secret-post uses this client.
+		"client_secret_post": map[string]any{"client_id": post.ID, "client_secret": post.Secret},
 		"browser": []any{map[string]any{
 			"match": p.Issuer + "/oauth2/authorize*",
 			"tasks": []any{signIn, stepUp, complete},
@@ -252,6 +255,6 @@ func setupCommand(ctx context.Context, args []string, stdout io.Writer) error {
 	if err := os.WriteFile(*out, append(b, '\n'), 0o600); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "setup: the tenant of %s, the risk policy and 2 clients are ready; the configuration is in %s\n", *issuer, *out)
+	fmt.Fprintf(stdout, "setup: the tenant of %s, the risk policy and 3 clients are ready; the configuration is in %s\n", *issuer, *out)
 	return nil
 }
