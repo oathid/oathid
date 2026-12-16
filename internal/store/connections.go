@@ -85,6 +85,38 @@ func (q *Q) ListEnabledConnections(ctx context.Context, tenantID string) ([]*Con
 	return collectConnections(rows)
 }
 
+// LockConnectionDomains takes the lock of the email domains of the connections of
+// a tenant until the end of the transaction. A change of the domains takes it
+// before ConnectionDomainOwner. Thus two transactions cannot give the same domain
+// to two connections. The lock is a transaction-level advisory lock: it locks no
+// row.
+func (q *Q) LockConnectionDomains(ctx context.Context, tenantID string) error {
+	_, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('oathid.connection_domains:' || $1, 0))`, tenantID)
+	return err
+}
+
+// ConnectionDomainOwner returns a connection of the tenant other than exceptID that
+// has one of the domains, and that domain. If no connection has one, it returns
+// ErrNotFound. The connection can be disabled.
+func (q *Q) ConnectionDomainOwner(ctx context.Context, tenantID, exceptID string, domains []string) (connectionID, domain string, err error) {
+	if len(domains) == 0 {
+		return "", "", ErrNotFound
+	}
+	err = q.db.QueryRow(ctx, `SELECT c.id, d.value FROM connections c,
+		jsonb_array_elements_text(CASE WHEN jsonb_typeof(c.config->'domains') = 'array' THEN c.config->'domains' ELSE '[]'::jsonb END) d
+		WHERE c.tenant_id = $1 AND c.id <> $2 AND d.value = ANY($3::text[]) ORDER BY d.value, c.id LIMIT 1`,
+		tenantID, exceptID, domains).Scan(&connectionID, &domain)
+	return connectionID, domain, mapErr(err)
+}
+
+// FindDomainConnection returns the enabled connection of the tenant with the email
+// domain, or ErrNotFound. domain is in lowercase and in the IDNA ASCII form. A
+// disabled connection routes no domain (record 0032, item 57).
+func (q *Q) FindDomainConnection(ctx context.Context, tenantID, domain string) (*Connection, error) {
+	return scanConnection(q.db.QueryRow(ctx, `SELECT `+connectionCols+` FROM connections WHERE tenant_id = $1 AND enabled
+		AND config->'domains' ? $2 ORDER BY id LIMIT 1`, tenantID, domain))
+}
+
 func collectConnections(rows pgx.Rows) ([]*Connection, error) {
 	defer rows.Close()
 	var out []*Connection
@@ -165,6 +197,18 @@ func (q *Q) CreateConnectionAccount(ctx context.Context, tenantID, connectionID,
 	_, err := q.db.Exec(ctx, `INSERT INTO connection_accounts (tenant_id, connection_id, subject, credential_id)
 		VALUES ($1, $2, $3, $4)`, tenantID, connectionID, subject, credentialID)
 	return mapErr(err)
+}
+
+// ListIdentityConnections returns the connections of the accounts of the identity
+// at providers, in the sequence of the connection IDs.
+func (q *Q) ListIdentityConnections(ctx context.Context, tenantID, identityID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, `SELECT DISTINCT a.connection_id FROM connection_accounts a JOIN credentials c
+		ON c.tenant_id = a.tenant_id AND c.id = a.credential_id WHERE a.tenant_id = $1 AND c.identity_id = $2
+		ORDER BY a.connection_id`, tenantID, identityID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // HasConnectionAccounts tells if the connection has one or more linked accounts.

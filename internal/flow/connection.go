@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -33,7 +34,8 @@ import (
 // browser mode:
 //
 //   - The identifier step of the sign_in and registration flows has a redirect node
-//     for each enabled connection of the tenant. Its URL is the start URL.
+//     for each enabled connection of the tenant with a button. Its URL is the start
+//     URL.
 //   - The start makes sure that the flow cookie agrees with the flow. It keeps the
 //     hash of the state, the nonce and the PKCE verifier in the flow, and sends the
 //     browser to the provider (303).
@@ -52,7 +54,20 @@ import (
 // holds the state value. The identity provider sends the response with the HTTP-POST
 // binding only: the POST callback examines RelayState and InResponseTo, and keeps
 // the SAMLResponse until the GET callback. The GET callback examines the response
-// (connectors.SAMLSP.Complete).
+// (connectors.SAMLSP.Complete). SAML 2.0 is for browser flows only (item 81): a
+// native flow and the step step_up do not use it.
+//
+// Issue #36 adds these parts:
+//
+//   - Email domains (items 31 and 32, connection_domain.go): an email address with a
+//     domain of a connection goes to the step connection, with the redirect node of
+//     that connection.
+//   - Native mode (item 26, connection_native.go): the start URL has the one-time
+//     value start in place of the flow cookie. The callback sends the browser to the
+//     return_to of the flow with a one-time code, and the app sends the code and the
+//     PKCE verifier of the flow in the step connection_return.
+//   - Step-up (item 75): the step step_up offers the redirect nodes of the
+//     connections of the identity, for a recent sign-in only.
 //
 // No log contains the email address, the subject, a code, a token or a secret.
 
@@ -77,10 +92,37 @@ type upstreamState struct {
 	// its InResponseTo.
 	RequestID string    `json:"request_id,omitempty"`
 	StartedAt time.Time `json:"started_at"`
-	// Used tells that a POST callback used the state.
+	// Used tells that a callback used the state: a POST callback, or the GET
+	// callback of a native flow.
 	Used bool `json:"used,omitempty"`
 	// Kept holds the values of a POST callback until the GET callback.
 	Kept *keptCallback `json:"kept,omitempty"`
+	// From is the step of the redirect node of the start: identifier, connection or
+	// step_up. An empty value is the identifier step.
+	From string `json:"from,omitempty"`
+	// Name is the name of the connection, for the step connection_return.
+	Name string `json:"name,omitempty"`
+	// Account is the account at the provider in native mode, from the callback to
+	// the step connection_return. ReturnHash is the hash of the one-time code of the
+	// return URI, and ReturnExpires the end of that code.
+	Account       *keptAccount `json:"account,omitempty"`
+	ReturnHash    []byte       `json:"return_hash,omitempty"`
+	ReturnExpires *time.Time   `json:"return_expires_at,omitempty"`
+}
+
+// from returns the step of the redirect node of the start.
+func (u *upstreamState) from() string {
+	if u.From == "" {
+		return stepIdentifier
+	}
+	return u.From
+}
+
+// keptAccount is the account at the provider that a native flow keeps until the
+// step connection_return. The claims are personal data: no log contains them.
+type keptAccount struct {
+	Subject string         `json:"subject"`
+	Claims  map[string]any `json:"claims"`
 }
 
 // keptCallback holds the values of a POST callback.
@@ -167,37 +209,75 @@ func msgConnectionTraitsMissing(name string) message {
 		Context: map[string]any{"name": name}}
 }
 
-// viewIdentifier reads the enabled connections of the tenant for the redirect
-// nodes. Only the sign_in and registration flows in browser mode have them.
+// viewIdentifier reads the enabled connections of the tenant with a button, for the
+// redirect nodes. Only the sign_in and registration flows have them, in browser mode
+// and in native mode with return_to (record 0032, items 26, 31 and 54).
 func viewIdentifier(v *viewCtx) error {
-	if v.f.Mode != modeBrowser || (v.f.Type != typeSignIn && v.f.Type != typeRegistration) {
+	v.d.connections = v.d.connections[:0]
+	if !redirectsAllowed(v.f, v.d) || !signInOrRegistration(v.f.Type) {
 		return nil
 	}
 	cs, err := v.e.d.Store.Q().ListEnabledConnections(v.ctx, v.t.ID)
 	if err != nil {
 		return err
 	}
-	base := strings.TrimRight(v.t.Issuer, "/") + "/v1/flows/" + v.f.ID + "/connections/"
-	v.d.connections = v.d.connections[:0]
 	for _, c := range cs {
-		if !connectors.Upstream(c.Type) {
+		if !usable(v.f, c) || !c.Config.HasButton() {
 			continue
 		}
-		provider := c.Type
-		if p := c.PresetName(); p != "" {
-			provider = p
-		}
-		v.d.connections = append(v.d.connections, connectionNode{ID: c.ID, Name: c.Name, Provider: provider, URL: base + c.ID})
+		v.d.connections = append(v.d.connections, nodeOf(v.t, v.f, v.d, c))
 	}
 	return nil
 }
 
-// redirectNodes returns a redirect node for each connection of the view.
-func redirectNodes(d *flowData) []node {
+// usable tells if the flow can use the connection: an enabled connection of a
+// supported type. SAML 2.0 is for browser flows only (record 0032, item 81).
+func usable(f *store.Flow, c *store.Connection) bool {
+	if !c.Enabled || !connectors.Upstream(c.Type) {
+		return false
+	}
+	return c.Type != connectors.TypeSAML || f.Mode == modeBrowser
+}
+
+// redirectsAllowed tells if the flow can have redirect nodes: a browser flow, or a
+// native flow with return_to and the PKCE challenge of its start whose start value is
+// not used (record 0032, items 26, 54 and 55).
+func redirectsAllowed(f *store.Flow, d *flowData) bool {
+	switch f.Mode {
+	case modeBrowser:
+		return true
+	case modeNative:
+		return f.ReturnTo != nil && d.Native != nil && d.NativeStart != ""
+	}
+	return false
+}
+
+// startURL returns the start URL of the connection in the flow. In native mode, it
+// has the start value of the flow.
+func startURL(t *store.Tenant, f *store.Flow, d *flowData, connectionID string) string {
+	u := strings.TrimRight(t.Issuer, "/") + "/v1/flows/" + f.ID + "/connections/" + connectionID
+	if f.Mode == modeNative {
+		u += "?start=" + url.QueryEscape(d.NativeStart)
+	}
+	return u
+}
+
+// nodeOf returns the data of the redirect node of the connection.
+func nodeOf(t *store.Tenant, f *store.Flow, d *flowData, c *store.Connection) connectionNode {
+	provider := c.Type
+	if p := c.PresetName(); p != "" {
+		provider = p
+	}
+	return connectionNode{ID: c.ID, Name: c.Name, Provider: provider, URL: startURL(t, f, d, c.ID)}
+}
+
+// redirectNodes returns a redirect node for each connection of the view, in the
+// group of the node.
+func redirectNodes(d *flowData, group string) []node {
 	out := make([]node, 0, len(d.connections))
 	for _, c := range d.connections {
 		l := label{Key: "button.connection", Text: "Continue with " + c.Name, Context: map[string]any{"name": c.Name}}
-		out = append(out, node{Type: "redirect", Name: "connection", Value: c.ID, URL: c.URL, Provider: c.Provider, Label: &l})
+		out = append(out, node{Type: "redirect", Name: "connection", Group: group, Value: c.ID, URL: c.URL, Provider: c.Provider, Label: &l})
 	}
 	return out
 }
@@ -207,13 +287,62 @@ func callbackURL(t *store.Tenant, connectionID string) string {
 	return strings.TrimRight(t.Issuer, "/") + "/v1/connections/" + connectionID + "/callback"
 }
 
-// uiURL returns the UI path of the flow after a callback.
+// uiURL returns the UI path of the flow after a callback in browser mode.
 func uiURL(t *store.Tenant, f *store.Flow) string {
 	path := "/sign-in"
-	if f.Type == typeRegistration {
+	switch f.Type {
+	case typeRegistration:
 		path = "/registration"
+	case typeSettings:
+		path = "/account"
+	case typeStepUp:
+		path = "/step-up"
 	}
 	return strings.TrimRight(t.UIURL, "/") + path + "?flow=" + url.QueryEscape(f.ID)
+}
+
+// upstreamHome returns the step of the redirect nodes to which the flow returns
+// after an upstream sign-in that did not complete: step_up in a flow whose choice
+// step is step_up (record 0032, item 75), else identifier.
+func upstreamHome(f *store.Flow) string {
+	if flowKinds[f.Type].choiceStep == stepStepUp {
+		return stepStepUp
+	}
+	return stepIdentifier
+}
+
+// toHome returns the flow to the step of its redirect nodes (upstreamHome), without
+// the upstream state and the routed connection. A native flow gets a new start
+// value (record 0032, item 55).
+func (o *op) toHome() error {
+	o.d.Upstream, o.d.Routed, o.dirty = nil, nil, true
+	if o.f.Mode == modeNative && o.f.ReturnTo != nil {
+		o.d.NativeStart = id.Secret(32)
+	}
+	if upstreamHome(o.f) == stepStepUp {
+		return o.toChoice()
+	}
+	next := stepIdentifier
+	o.f.Step = &next
+	if o.f.Type == typeSignIn && o.d.has(methodPasskey) {
+		if err := o.e.beginLogin(o.t, o.d); err != nil {
+			slog.WarnContext(o.ctx, "passkey options not available", "tenant", o.t.ID, "err", err)
+		}
+	}
+	return nil
+}
+
+// atUpstream tells if the flow is at a step of an upstream sign-in: the step of
+// the redirect nodes, the step connection or the step connection_return.
+func atUpstream(f *store.Flow) bool {
+	if f.State != stateActive || f.Step == nil {
+		return false
+	}
+	switch *f.Step {
+	case upstreamHome(f), stepConnection, stepConnectionReturn:
+		return true
+	}
+	return false
 }
 
 // seeOther sends the browser to u with 303.
@@ -307,22 +436,66 @@ func (e *Engine) handleSAMLMetadata(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
-// notice adds the step messages to the flow, and removes its upstream state. The
-// flow shows the messages at the identifier step.
-func (e *Engine) notice(ctx context.Context, t *store.Tenant, flowID string, msgs ...message) error {
+// failedAttempt identifies the upstream sign-in that failed: by the state hash after
+// its callback, or by the step and the time of its start for a failure at the start.
+type failedAttempt struct {
+	stateHash []byte
+	from      string
+	began     time.Time
+}
+
+// afterStart returns the attempt of a start at the step from that began at began.
+func afterStart(from string, began time.Time) failedAttempt {
+	return failedAttempt{from: from, began: began}
+}
+
+// afterCallbackOf returns the attempt of the callback with the upstream state up.
+func afterCallbackOf(up upstreamState) failedAttempt { return failedAttempt{stateHash: up.StateHash} }
+
+// current tells if the flow still has the failed attempt. A different start at the
+// same time can change the flow, for example a second start URL or the action cancel
+// and a new start. Then the failure does not change the flow.
+func (a failedAttempt) current(f *store.Flow, d *flowData) bool {
+	cur := d.Upstream
+	if a.stateHash == nil {
+		// The failed start set no upstream state. A newer upstream state is of a
+		// different start.
+		return *f.Step == a.from && (cur == nil || cur.StartedAt.Before(a.began))
+	}
+	// A browser callback removed the upstream state. A native callback keeps it for
+	// the account of the provider (upstreamKeep).
+	if cur == nil {
+		return f.Mode != modeNative
+	}
+	return bytes.Equal(cur.StateHash, a.stateHash)
+}
+
+// notice returns the flow to the step of its redirect nodes with the step messages,
+// and removes its upstream state. A flow at a different step, or a flow that no
+// longer has the failed attempt, does not change.
+func (e *Engine) notice(ctx context.Context, t *store.Tenant, flowID string, attempt failedAttempt, msgs ...message) error {
 	return e.d.Store.Tx(ctx, func(q *store.Q) error {
 		f, err := q.GetFlowForUpdate(ctx, t.ID, flowID)
 		if err != nil {
 			return err
 		}
-		if f.State != stateActive || f.Step == nil || *f.Step != stepIdentifier {
+		if !atUpstream(f) {
 			return nil
 		}
 		d, err := decodeData(f)
 		if err != nil {
 			return err
 		}
-		d.Upstream, d.Notice = nil, msgs
+		if !attempt.current(f, d) {
+			return nil
+		}
+		o := &op{e: e, ctx: ctx, q: q, t: t, f: f, d: d, now: time.Now().UTC()}
+		if *f.Step == upstreamHome(f) {
+			d.Upstream = nil
+		} else if err := o.toHome(); err != nil {
+			return err
+		}
+		d.Notice = msgs
 		if f.Data, err = json.Marshal(d); err != nil {
 			return err
 		}
@@ -331,28 +504,61 @@ func (e *Engine) notice(ctx context.Context, t *store.Tenant, flowID string, msg
 }
 
 // connectionFailed logs the cause, adds error.connection_failed to the flow and
-// sends the browser to the UI. The cause must not contain personal data.
-func (e *Engine) connectionFailed(w http.ResponseWriter, r *http.Request, t *store.Tenant, f *store.Flow, c *store.Connection, cause error) {
+// sends the browser to the UI, or to the return_to of a native flow. The cause must
+// not contain personal data. attempt is the sign-in that failed (notice).
+func (e *Engine) connectionFailed(w http.ResponseWriter, r *http.Request, t *store.Tenant, f *store.Flow, c *store.Connection, attempt failedAttempt, cause error) {
 	ctx := r.Context()
 	slog.InfoContext(ctx, "upstream sign-in failed", "tenant", t.ID, "flow", f.ID, "connection", c.ID, "err", cause)
-	if err := e.notice(ctx, t, f.ID, msgConnectionFailed(c.Name)); err != nil {
+	if err := e.notice(ctx, t, f.ID, attempt, msgConnectionFailed(c.Name)); err != nil {
 		httpx.WriteProblem(w, r, err)
 		return
 	}
-	seeOther(w, r, uiURL(t, f))
+	e.afterCallback(w, r, t, f, "")
+}
+
+// afterCallback sends the browser back after a callback. In browser mode, the
+// destination is the UI path of the flow. In native mode, it is the return_to of
+// the flow with the one-time code, or with error=connection_failed if code is
+// empty.
+func (e *Engine) afterCallback(w http.ResponseWriter, r *http.Request, t *store.Tenant, f *store.Flow, code string) {
+	if f.Mode != modeNative {
+		seeOther(w, r, uiURL(t, f))
+		return
+	}
+	extra := "error=connection_failed"
+	if code != "" {
+		extra = "code=" + url.QueryEscape(code)
+	}
+	u, ok := nativeReturn(f, extra)
+	if !ok {
+		httpx.WriteProblem(w, r, errNotBound)
+		return
+	}
+	seeOther(w, r, u)
 }
 
 // handleConnectionStart is the start URL of a redirect node: GET
-// /v1/flows/{flow_id}/connections/{connection_id}.
+// /v1/flows/{flow_id}/connections/{connection_id}. In browser mode, the flow cookie
+// (and the session cookie of a session flow) binds the request to the flow. In
+// native mode, the query parameter start does: the system browser has no cookie of
+// the flow (record 0032, items 26 and 55).
 func (e *Engine) handleConnectionStart(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	began := time.Now().UTC()
 	t := tenant.FromContext(ctx)
 	if t == nil {
 		httpx.NotFound(w, r)
 		return
 	}
-	// Without the flow cookie of the flow, the response is forbidden.
-	f, err := e.load(r, t, false)
+	start, native := r.URL.Query()["start"]
+	var f *store.Flow
+	var err error
+	if native {
+		f, err = e.loadNative(r, t, start[0])
+	} else {
+		// Without the flow cookie of the flow, the response is forbidden.
+		f, err = e.load(r, t, false)
+	}
 	if err != nil {
 		httpx.WriteProblem(w, r, err)
 		return
@@ -369,74 +575,100 @@ func (e *Engine) handleConnectionStart(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, httpx.E(httpx.ErrFlowNotActive, ""))
 		return
 	}
-	// The flow has a redirect node only at the identifier step of a browser flow.
-	if f.Mode != modeBrowser || (f.Type != typeSignIn && f.Type != typeRegistration) || *f.Step != stepIdentifier {
-		httpx.WriteProblem(w, r, httpx.E(httpx.ErrNotFound, "the flow has no redirect node for the connection"))
+	d, err := decodeData(f)
+	if err != nil {
+		httpx.WriteProblem(w, r, err)
 		return
 	}
-	c, err := e.d.Store.Q().GetConnection(ctx, t.ID, chi.URLParam(r, "connection_id"))
-	if errors.Is(err, store.ErrNotFound) || (err == nil && (!c.Enabled || !connectors.Upstream(c.Type))) {
-		httpx.WriteProblem(w, r, httpx.E(httpx.ErrNotFound, "the flow has no redirect node for the connection"))
-		return
-	}
+	from := *f.Step
+	c, err := e.offeredConnection(ctx, t, f, d, chi.URLParam(r, "connection_id"))
 	if err != nil {
 		httpx.WriteProblem(w, r, err)
 		return
 	}
 	secret := id.Secret(32)
-	start := &upstreamState{ConnectionID: c.ID, StateHash: id.Hash(secret), StartedAt: time.Now().UTC()}
+	pending := &upstreamState{ConnectionID: c.ID, StateHash: id.Hash(secret), From: from, Name: c.Name}
 	var authURL string
 	if c.Type == connectors.TypeSAML {
 		// RelayState holds the state value: the flow ID and the random part.
 		sp, err := e.samlProvider(ctx, t, c)
 		if err == nil {
-			authURL, start.RequestID, err = sp.AuthnRequest(f.ID + "." + secret)
+			authURL, pending.RequestID, err = sp.AuthnRequest(f.ID + "." + secret)
 		}
 		if err != nil {
-			e.connectionFailed(w, r, t, f, c, err)
+			e.connectionFailed(w, r, t, f, c, afterStart(from, began), err)
 			return
 		}
 	} else {
 		p, sc, err := e.socialConnection(t, c)
 		if err != nil {
-			e.connectionFailed(w, r, t, f, c, err)
+			e.connectionFailed(w, r, t, f, c, afterStart(from, began), err)
 			return
 		}
-		start.Nonce, start.Verifier = id.Secret(32), id.Secret(32)
-		sum := sha256.Sum256([]byte(start.Verifier))
+		pending.Nonce, pending.Verifier = id.Secret(32), id.Secret(32)
+		sum := sha256.Sum256([]byte(pending.Verifier))
 		authURL, err = p.AuthorizationURL(ctx, sc, social.Start{
-			State: f.ID + "." + secret, Nonce: start.Nonce, CodeChallenge: base64.RawURLEncoding.EncodeToString(sum[:]),
+			State: f.ID + "." + secret, Nonce: pending.Nonce, CodeChallenge: base64.RawURLEncoding.EncodeToString(sum[:]),
 			RedirectURI: callbackURL(t, c.ID),
 		})
 		if err != nil {
-			e.connectionFailed(w, r, t, f, c, err)
+			e.connectionFailed(w, r, t, f, c, afterStart(from, began), err)
 			return
 		}
 	}
-	if u, err := url.Parse(authURL); err != nil || u.Host == "" || !(u.Scheme == "https" || (e.d.Dev && u.Scheme == "http")) {
-		e.connectionFailed(w, r, t, f, c, errors.New("the authorization URL of the module is not an https URL"))
+	u, err := url.Parse(authURL)
+	if err != nil || u.Host == "" || !(u.Scheme == "https" || (e.d.Dev && u.Scheme == "http")) {
+		e.connectionFailed(w, r, t, f, c, afterStart(from, began), errors.New("the authorization URL of the module is not an https URL"))
 		return
+	}
+	// A step-up asks the provider for a new sign-in (OpenID Connect Core 1.0,
+	// section 3.1.2.1): a session at the provider does not confirm the person. The
+	// ID token must then have a new auth_time (upstreamStepUp).
+	if from == stepStepUp {
+		q := u.Query()
+		q.Set("max_age", "0")
+		u.RawQuery = q.Encode()
+		authURL = u.String()
 	}
 	err = e.d.Store.Tx(ctx, func(q *store.Q) error {
 		f, err := q.GetFlowForUpdate(ctx, t.ID, f.ID)
 		if err != nil {
 			return err
 		}
-		if err := checkBinding(r, t, f, false); err != nil {
+		d, err := decodeData(f)
+		if err != nil {
 			return err
 		}
-		if err := precheck(f, stepIdentifier, time.Now()); err != nil {
+		// The start value works one time only, also for two starts at the same
+		// time.
+		if native {
+			if f.Mode != modeNative || !startEqual(start[0], d.NativeStart) {
+				return errStartInvalid
+			}
+		} else if err := checkBinding(r, t, f, false); err != nil {
+			return err
+		}
+		if err := precheck(f, from, time.Now()); err != nil {
 			if errors.Is(err, errExpired) {
 				return httpx.E(httpx.ErrFlowExpired, "")
 			}
 			return err
 		}
-		d, err := decodeData(f)
-		if err != nil {
-			return err
+		// The step can have a different node at this time, for example after the
+		// action back and a different domain.
+		if !stepOffers(f, d, c) {
+			return errNoNode
 		}
-		d.Upstream = start
+		pending.StartedAt = time.Now().UTC()
+		d.Upstream = pending
 		d.Notice = nil
+		// In native mode, the app waits for the return URI at the step
+		// connection_return.
+		if f.Mode == modeNative {
+			d.NativeStart = ""
+			next := stepConnectionReturn
+			f.Step = &next
+		}
 		if f.Data, err = json.Marshal(d); err != nil {
 			return err
 		}
@@ -447,6 +679,68 @@ func (e *Engine) handleConnectionStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	seeOther(w, r, authURL)
+}
+
+// errNoNode is the problem of a start URL of a connection that the flow does not
+// offer at its current step.
+var errNoNode = httpx.E(httpx.ErrNotFound, "the flow has no redirect node for the connection")
+
+// offeredConnection returns the connection of the start URL if the current step of
+// the flow has its redirect node:
+//
+//   - The step identifier of the sign_in and registration flows: each enabled
+//     connection with a button.
+//   - The step connection: the connection of the email domain.
+//   - The step step_up: each enabled connection of the identity, if the step offers
+//     the method connection (record 0032, item 75).
+//
+// Else it returns not_found.
+func (e *Engine) offeredConnection(ctx context.Context, t *store.Tenant, f *store.Flow, d *flowData, cid string) (*store.Connection, error) {
+	if !id.HasPrefix(cid, id.Connection) || len(cid) > 64 {
+		return nil, errNoNode
+	}
+	q := e.d.Store.Q()
+	c, err := q.GetConnection(ctx, t.ID, cid)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && !usable(f, c)) {
+		return nil, errNoNode
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !stepOffers(f, d, c) {
+		return nil, errNoNode
+	}
+	if *f.Step == stepStepUp {
+		if !stepUpConnection(c) {
+			return nil, errNoNode
+		}
+		ids, err := q.ListIdentityConnections(ctx, t.ID, d.IdentityID)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(ids, c.ID) {
+			return nil, errNoNode
+		}
+	}
+	return c, nil
+}
+
+// stepOffers tells if the current step of the flow can have the redirect node of
+// the enabled connection c, from the data of the flow. At the step step_up, the
+// caller also makes sure that the identity has an account at the connection.
+func stepOffers(f *store.Flow, d *flowData, c *store.Connection) bool {
+	if !redirectsAllowed(f, d) {
+		return false
+	}
+	switch *f.Step {
+	case stepIdentifier:
+		return signInOrRegistration(f.Type) && c.Config.HasButton()
+	case stepConnection:
+		return d.Routed != nil && d.Routed.ConnectionID == c.ID
+	case stepStepUp:
+		return d.offers(methodConnection)
+	}
+	return false
 }
 
 // connectionOf reads the connection of the path. An unknown connection gives
@@ -527,12 +821,14 @@ func (e *Engine) handleConnectionCallbackPost(w http.ResponseWriter, r *http.Req
 			return err
 		}
 		up := d.Upstream
-		if f.Mode != modeBrowser || up == nil || up.Used || up.ConnectionID != c.ID || !hashEqual(secret, up.StateHash) ||
-			time.Since(up.StartedAt) > upstreamMaxAge {
+		if (f.Mode != modeBrowser && f.Mode != modeNative) || up == nil || up.Used || up.ConnectionID != c.ID ||
+			!hashEqual(secret, up.StateHash) || time.Since(up.StartedAt) > upstreamMaxAge {
 			return errNotBound
 		}
-		// A SAML response must answer the AuthnRequest of the flow.
-		if saml && (up.RequestID == "" || subtle.ConstantTimeCompare([]byte(inResponseTo), []byte(up.RequestID)) != 1) {
+		// A SAML response must answer the AuthnRequest of the flow. A native flow
+		// never starts a SAML connection.
+		if saml && (f.Mode != modeBrowser || up.RequestID == "" ||
+			subtle.ConstantTimeCompare([]byte(inResponseTo), []byte(up.RequestID)) != 1) {
 			return errNotBound
 		}
 		if f.State != stateActive || time.Now().After(f.ExpiresAt) {
@@ -561,7 +857,10 @@ func (e *Engine) handleConnectionCallbackPost(w http.ResponseWriter, r *http.Req
 }
 
 // handleConnectionCallback is the GET callback: the response of the provider in the
-// query, or the resume value of a POST callback.
+// query, or the resume value of a POST callback. In browser mode, the flow cookie
+// must agree with the flow of the state. A native flow has no cookie in the system
+// browser: the state, the used start value and the PKCE verifier of the step
+// connection_return bind the sign-in to the app (record 0032, item 26).
 func (e *Engine) handleConnectionCallback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	t := tenant.FromContext(ctx)
@@ -595,9 +894,17 @@ func (e *Engine) handleConnectionCallback(w http.ResponseWriter, r *http.Request
 		return
 	}
 	// The flow of the state must be the flow of the cookie (login CSRF).
-	if f.Mode != modeBrowser || checkBinding(r, t, f, false) != nil {
+	if (f.Mode != modeBrowser && f.Mode != modeNative) || (f.Mode == modeBrowser && checkBinding(r, t, f, false) != nil) {
 		httpx.WriteProblem(w, r, errNotBound)
 		return
+	}
+	// A browser flow of a session (the step-up) also needs that session. In native
+	// mode, the submit of the step connection_return does this check.
+	if f.Mode == modeBrowser {
+		if err := e.checkSession(r, t, f); err != nil {
+			httpx.WriteProblem(w, r, err)
+			return
+		}
 	}
 	// The risk engine evaluates the callback as a submit of the flow: a block of
 	// the source also stops a sign-in through a connection.
@@ -638,8 +945,14 @@ func (e *Engine) handleConnectionCallback(w http.ResponseWriter, r *http.Request
 			return err
 		}
 		cur := d.Upstream
+		// No cookie binds a native callback to the flow. Thus only the correct
+		// state or resume value can change the flow: else a request with the flow
+		// ID could stop the sign-in of a different person.
+		if f.Mode == modeNative && !cur.secretMatches(c.ID, secret, resume) {
+			return errNotBound
+		}
 		switch {
-		case *f.Step != stepIdentifier || cur == nil || cur.ConnectionID != c.ID:
+		case cur == nil || cur.ConnectionID != c.ID || *f.Step != cur.waitStep(f):
 			cause = errors.New("the flow has no sign-in through the connection")
 		case !resume && c.Type == connectors.TypeSAML:
 			cause = errors.New("a SAML response comes only through the POST callback")
@@ -659,11 +972,26 @@ func (e *Engine) handleConnectionCallback(w http.ResponseWriter, r *http.Request
 			} else {
 				code, upstreamErr = qv.Get("code"), qv.Get("error")
 			}
+			// A native flow keeps the upstream state for the account of the
+			// provider (upstreamKeep). The state and the resume value stay used.
+			if f.Mode == modeNative {
+				cur.Used, cur.Kept = true, nil
+			} else {
+				d.Upstream = nil
+			}
 		}
-		d.Upstream = nil
-		// The identifier step shows the message. A flow at a different step gets no
-		// message.
-		if cause != nil && *f.Step == stepIdentifier {
+		if cause != nil {
+			// The step of the redirect nodes shows the message. A flow at a step
+			// without an upstream sign-in gets no message.
+			if !atUpstream(f) {
+				return nil
+			}
+			o := &op{e: e, ctx: ctx, q: q, t: t, f: f, d: d, now: time.Now().UTC()}
+			if *f.Step == upstreamHome(f) {
+				d.Upstream = nil
+			} else if err := o.toHome(); err != nil {
+				return err
+			}
 			d.Notice = []message{msgConnectionFailed(c.Name)}
 		}
 		if f.Data, err = json.Marshal(d); err != nil {
@@ -679,7 +1007,7 @@ func (e *Engine) handleConnectionCallback(w http.ResponseWriter, r *http.Request
 		if cause != nil {
 			slog.InfoContext(ctx, "upstream sign-in failed", "tenant", t.ID, "flow", f.ID, "connection", c.ID, "err", cause)
 		}
-		seeOther(w, r, uiURL(t, f))
+		e.afterCallback(w, r, t, f, "")
 		return
 	}
 	if c.Type == connectors.TypeSAML {
@@ -688,33 +1016,42 @@ func (e *Engine) handleConnectionCallback(w http.ResponseWriter, r *http.Request
 	}
 	switch {
 	case upstreamErr != "":
-		e.connectionFailed(w, r, t, f, c, errors.New("the provider gave the error "+errorName(upstreamErr)))
+		e.connectionFailed(w, r, t, f, c, afterCallbackOf(up), errors.New("the provider gave the error "+errorName(upstreamErr)))
 		return
 	case code == "" || len(code) > 2048:
-		e.connectionFailed(w, r, t, f, c, errors.New("the callback has no valid code"))
+		e.connectionFailed(w, r, t, f, c, afterCallbackOf(up), errors.New("the callback has no valid code"))
 		return
 	}
 	p, sc, err := e.socialConnection(t, c)
 	if err != nil {
-		e.connectionFailed(w, r, t, f, c, err)
+		e.connectionFailed(w, r, t, f, c, afterCallbackOf(up), err)
 		return
 	}
 	acct, err := p.Complete(ctx, sc, social.Completion{Code: code, CodeVerifier: up.Verifier, Nonce: up.Nonce,
 		RedirectURI: callbackURL(t, c.ID)})
 	if err != nil {
-		e.connectionFailed(w, r, t, f, c, err)
+		e.connectionFailed(w, r, t, f, c, afterCallbackOf(up), err)
 		return
 	}
-	e.upstreamResult(w, r, t, f, c, acct)
+	if f.Mode == modeNative {
+		e.upstreamKeep(w, r, t, f, c, up, acct)
+		return
+	}
+	e.upstreamResult(w, r, t, f, c, up, acct)
 }
 
 // samlCallback examines the SAML response that the POST callback kept, and continues
-// the flow with the account. Each assertion ID works one time only.
+// the flow with the account. Each assertion ID works one time only. Only a browser
+// flow starts a SAML connection.
 func (e *Engine) samlCallback(w http.ResponseWriter, r *http.Request, t *store.Tenant, f *store.Flow, c *store.Connection, up upstreamState, samlResponse string) {
 	ctx := r.Context()
+	if f.Mode != modeBrowser {
+		e.connectionFailed(w, r, t, f, c, afterCallbackOf(up), errors.New("a native flow does not use a SAML connection"))
+		return
+	}
 	sp, err := e.samlProvider(ctx, t, c)
 	if err != nil {
-		e.connectionFailed(w, r, t, f, c, err)
+		e.connectionFailed(w, r, t, f, c, afterCallbackOf(up), err)
 		return
 	}
 	use := func(assertionID string, expires time.Time) (bool, error) {
@@ -732,10 +1069,31 @@ func (e *Engine) samlCallback(w http.ResponseWriter, r *http.Request, t *store.T
 		}
 	}
 	if err != nil {
-		e.connectionFailed(w, r, t, f, c, err)
+		e.connectionFailed(w, r, t, f, c, afterCallbackOf(up), err)
 		return
 	}
-	e.upstreamResult(w, r, t, f, c, acct)
+	e.upstreamResult(w, r, t, f, c, up, acct)
+}
+
+// secretMatches tells if the state or the resume value of a callback is the value
+// of the upstream state for the connection.
+func (u *upstreamState) secretMatches(connectionID, secret string, resume bool) bool {
+	switch {
+	case u == nil || u.ConnectionID != connectionID:
+		return false
+	case resume:
+		return u.Kept != nil && hashEqual(secret, u.Kept.ResumeHash)
+	}
+	return !u.Used && hashEqual(secret, u.StateHash)
+}
+
+// waitStep returns the step of the flow from the start to the callback: the step of
+// the redirect node in browser mode, connection_return in native mode.
+func (u *upstreamState) waitStep(f *store.Flow) string {
+	if f.Mode == modeNative {
+		return stepConnectionReturn
+	}
+	return u.from()
 }
 
 // errorName returns the OAuth error code of a callback for a log line: only
@@ -756,9 +1114,10 @@ func errorName(v string) string {
 // time. The transaction rolls back.
 var errUpstreamRace = errors.New("flow: a different flow linked the account at the same time")
 
-// upstreamResult continues the flow with the account at the provider, and sends the
-// browser to the UI.
-func (e *Engine) upstreamResult(w http.ResponseWriter, r *http.Request, t *store.Tenant, f *store.Flow, c *store.Connection, acct social.Account) {
+// upstreamResult continues a browser flow with the account at the provider, and
+// sends the browser to the UI. up is the upstream state of the callback.
+func (e *Engine) upstreamResult(w http.ResponseWriter, r *http.Request, t *store.Tenant, f *store.Flow, c *store.Connection, up upstreamState, acct social.Account) {
+	from := up.from()
 	ip := httpx.ClientIP(r)
 	ctx := audit.WithActor(r.Context(), audit.Actor{Type: audit.ActorAnonymous, IP: ip})
 	var o *op
@@ -770,7 +1129,7 @@ func (e *Engine) upstreamResult(w http.ResponseWriter, r *http.Request, t *store
 		if err := checkBinding(r, t, f, false); err != nil {
 			return err
 		}
-		if err := precheck(f, stepIdentifier, time.Now()); err != nil {
+		if err := precheck(f, from, time.Now()); err != nil {
 			if errors.Is(err, errExpired) {
 				return httpx.E(httpx.ErrFlowExpired, "")
 			}
@@ -781,11 +1140,11 @@ func (e *Engine) upstreamResult(w http.ResponseWriter, r *http.Request, t *store
 			return err
 		}
 		o = &op{e: e, r: r, ctx: ctx, q: q, t: t, f: f, d: d, now: time.Now().UTC(), ip: ip, status: http.StatusOK}
-		if err := o.upstreamSignIn(c, acct); err != nil {
+		if err := o.upstreamContinue(c, up, acct); err != nil {
 			return err
 		}
-		// The messages of the result show at the identifier step.
-		if o.f.State == stateActive && o.f.Step != nil && *o.f.Step == stepIdentifier && len(o.fb.step) > 0 {
+		// The messages of the result show at the step of the redirect nodes.
+		if o.f.State == stateActive && o.f.Step != nil && *o.f.Step == upstreamHome(o.f) && len(o.fb.step) > 0 {
 			o.d.Notice, o.dirty = o.fb.step, true
 		}
 		if !o.dirty {
@@ -797,7 +1156,7 @@ func (e *Engine) upstreamResult(w http.ResponseWriter, r *http.Request, t *store
 		return q.UpdateFlow(ctx, o.f)
 	})
 	if errors.Is(err, errUpstreamRace) {
-		e.connectionFailed(w, r, t, f, c, err)
+		e.connectionFailed(w, r, t, f, c, afterCallbackOf(up), err)
 		return
 	}
 	var he *httpx.Error
@@ -822,7 +1181,78 @@ func (e *Engine) upstreamResult(w http.ResponseWriter, r *http.Request, t *store
 	seeOther(w, r, uiURL(t, o.f))
 }
 
-// upstreamFailed adds error.connection_failed to the identifier step.
+// upstreamContinue continues the flow with the account at the provider: a sign-in
+// or a registration after the steps identifier and connection, or a factor of the
+// step step_up. up is the upstream state of the sign-in.
+func (o *op) upstreamContinue(c *store.Connection, up upstreamState, acct social.Account) error {
+	o.d.Routed = nil
+	// The start used the start value of a native flow. If the flow returns to the
+	// step of the redirect nodes, the nodes need a new value (record 0032, item 55).
+	if o.f.Mode == modeNative && o.f.ReturnTo != nil {
+		o.d.NativeStart = id.Secret(32)
+	}
+	if up.from() == stepStepUp {
+		return o.upstreamStepUp(c, up, acct)
+	}
+	// The messages of the result show at the identifier step.
+	next := stepIdentifier
+	o.f.Step = &next
+	return o.upstreamSignIn(c, acct)
+}
+
+// upstreamStepUp adds the upstream sign-in as a factor of the step step_up (record
+// 0032, item 75). The account at the provider must belong to the identity of the
+// flow, and the person must have signed in at the provider after the start
+// (freshSignIn). Else the step gets error.connection_failed.
+func (o *op) upstreamStepUp(c *store.Connection, up upstreamState, acct social.Account) error {
+	o.d.Upstream, o.dirty = nil, true
+	if !stepUpConnection(c) {
+		_ = o.upstreamFailed(c, "the connection does not confirm a step-up")
+		return o.toChoice()
+	}
+	if !freshSignIn(acct, up.StartedAt) {
+		_ = o.upstreamFailed(c, "the ID token has no auth_time after the start of the step-up")
+		return o.toChoice()
+	}
+	cred, err := o.q.GetConnectionCredential(o.ctx, o.t.ID, c.ID, acct.Subject)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && cred.IdentityID != o.d.IdentityID) {
+		_ = o.upstreamFailed(c, "the account at the provider does not belong to the identity of the flow")
+		return o.toChoice()
+	}
+	if err != nil {
+		return err
+	}
+	if err := o.q.UpdateCredentialUse(o.ctx, o.t.ID, cred.ID, cred.Data, o.now); err != nil {
+		return err
+	}
+	o.addFactor(methodConnection, upstreamAMR(c, acct), false)
+	return o.factorDone()
+}
+
+// upstreamClockSkew is the permitted difference between the clock of a provider and
+// the clock of OathID for auth_time.
+const upstreamClockSkew = time.Minute
+
+// stepUpConnection tells if the connection can confirm a step-up: an enabled OpenID
+// Connect connection. Its ID token gives auth_time. An OAuth 2.0 provider gives no
+// time of the sign-in, thus a session at that provider cannot be told from a new
+// sign-in.
+func stepUpConnection(c *store.Connection) bool {
+	return c.Enabled && c.Type == "oidc" && connectors.SocialModule(c.Type) != ""
+}
+
+// freshSignIn tells if the claim auth_time of the account (OpenID Connect Core 1.0,
+// section 2) is not before started. The start of a step-up sends max_age=0, thus the
+// provider must give auth_time.
+func freshSignIn(acct social.Account, started time.Time) bool {
+	v, ok := acct.Claims["auth_time"].(float64)
+	if !ok || v <= 0 {
+		return false
+	}
+	return !time.Unix(int64(v), 0).Before(started.Add(-upstreamClockSkew))
+}
+
+// upstreamFailed adds error.connection_failed to the step of the redirect nodes.
 func (o *op) upstreamFailed(c *store.Connection, cause string) error {
 	slog.InfoContext(o.ctx, "upstream sign-in failed", "tenant", o.t.ID, "flow", o.f.ID, "connection", c.ID, "err", cause)
 	o.fb.step = append(o.fb.step, msgConnectionFailed(c.Name))
@@ -931,6 +1361,15 @@ func upstreamProved(c *store.Connection, acct social.Account) string {
 	return norm
 }
 
+// accountExists adds error.connection_account_exists to the step. After this message
+// from the connection of an email domain, the domain routing of the connection does
+// not apply in the flow (record 0032, item 30). Thus the person can sign in with a
+// method of the identity.
+func (o *op) accountExists(c *store.Connection) {
+	o.fb.step = append(o.fb.step, msgConnectionAccountExists)
+	o.d.Unrouted = appendNew(o.d.Unrouted, c.ID)
+}
+
 // upstreamTaken tells if an identifier of an upstream registration belongs to a
 // different identity (record 0032, item 12):
 //
@@ -1020,7 +1459,7 @@ func (o *op) upstreamRegister(c *store.Connection, acct social.Account) error {
 			return err
 		}
 		if taken {
-			o.fb.step = append(o.fb.step, msgConnectionAccountExists)
+			o.accountExists(c)
 			return nil
 		}
 	}
@@ -1199,7 +1638,7 @@ func (o *op) createUpstream(c *store.Connection, schemaID string, raw json.RawMe
 			} else if !errors.Is(err, store.ErrNotFound) {
 				return err
 			}
-			o.fb.step = append(o.fb.step, msgConnectionAccountExists)
+			o.accountExists(c)
 			return nil
 		case errors.As(err, &he):
 			return o.upstreamFailed(c, "the identity does not agree with the identity schema")

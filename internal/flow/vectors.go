@@ -42,7 +42,19 @@ const (
 	sampleCSRFToken  = "c2FtcGxlLWNzcmYtdG9rZW4tMDAx"
 	sampleSessionID  = "ses_01KCQ0Z4G8V6M3T9R2B7N5W1XF"
 	sampleReturnTo   = "http://localhost:3000/account"
+	// sampleNativeReturn is the return URI of a native flow with connections: a
+	// redirect URI of the client with a private-use scheme.
+	sampleNativeReturn = "dev.oathid.sample:/callback"
+	// sampleStart is the start value of the redirect nodes of a native flow.
+	sampleStart = "c2FtcGxlLXN0YXJ0LXZhbHVlLTAwMDAwMDAwMDAwMDA"
 )
+
+// sampleConnections are the connections of the samples: a preset and a SAML 2.0
+// connection.
+var sampleConnections = []*store.Connection{
+	{ID: "con_01KCQ0Z4G8V6M3T9R2B7N5W1XN", Type: "oidc", Preset: func() *string { p := "google"; return &p }(), Name: "Google"},
+	{ID: "con_01KCQ0Z4G8V6M3T9R2B7N5W1XP", Type: "saml", Name: "Example Corp"},
+}
 
 // sampleCreated is the creation time of each sample flow.
 var sampleCreated = time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
@@ -158,8 +170,12 @@ type sampleSpec struct {
 	// start tells that the sample is the response of startFlow: the status 201
 	// and, in native mode, the flow token.
 	start bool
+	// returnTo is the return_to of a native flow, or empty.
+	returnTo string
 	// data changes the flow data before the render.
 	data func(d *flowData)
+	// view sets the data of the view functions, after data.
+	view func(f *store.Flow, d *flowData)
 	// fb holds the messages of the response.
 	fb *feedback
 	// result is the result of a completed flow.
@@ -184,6 +200,10 @@ func (s sampleSpec) render() (ContractSample, error) {
 		csrf, to := sampleCSRFToken, sampleReturnTo
 		f.CSRFToken, f.ReturnTo = &csrf, &to
 	}
+	if s.returnTo != "" {
+		to := s.returnTo
+		f.ReturnTo = &to
+	}
 	if s.result != nil {
 		raw, err := json.Marshal(s.result)
 		if err != nil {
@@ -198,6 +218,9 @@ func (s sampleSpec) render() (ContractSample, error) {
 	}
 	if s.data != nil {
 		s.data(d)
+	}
+	if s.view != nil {
+		s.view(f, d)
 	}
 	resp := render(f, d, s.fb)
 	status := http.StatusOK
@@ -297,6 +320,19 @@ func ContractSamples() ([]ContractSample, error) {
 		d.PasskeyGetOptions, d.LinkChosen = nil, true
 	}
 	codeResult := map[string]any{"type": "authorization_code", "code": "Y29kZS1zYW1wbGUtMDAx", "state": "af0ifjsldkj"}
+	// The redirect nodes of the connections (issue #36).
+	native := func(d *flowData) {
+		signInGet(d)
+		d.Native = &NativeAuth{CodeChallenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", CodeChallengeMethod: "S256", Scope: "openid"}
+		d.NativeStart = sampleStart
+	}
+	connectionNodes := func(cs ...*store.Connection) func(f *store.Flow, d *flowData) {
+		return func(f *store.Flow, d *flowData) {
+			for _, c := range cs {
+				d.connections = append(d.connections, nodeOf(sampleTenant, f, d, c))
+			}
+		}
+	}
 	withSMS := func(d *flowData) {
 		d.Def.Methods = []string{methodPasskey, methodEmailCode, methodSMSCode}
 		d.PasskeyGetOptions = opts.get
@@ -478,6 +514,22 @@ func ContractSamples() ([]ContractSample, error) {
 			typ: typeSignIn, mode: modeBrowser, step: stepIdentifier, start: true, data: withLinks},
 		{id: "sign_in.browser.code.magic_link", desc: "The code step after the button magic_link in browser mode: the email has a sign-in link and the code, and the text node uses info.link_sent. In native mode, the email has the code only, and the text node uses info.code_sent.",
 			typ: typeSignIn, mode: modeBrowser, step: stepCode, data: linkSent},
+
+		// connections
+		{id: "sign_in.browser.identifier.connections", desc: "A browser sign-in with the method password and two connections: the password button, and a redirect node for each connection with its start URL.",
+			typ: typeSignIn, mode: modeBrowser, step: stepIdentifier, start: true, data: withPassword, view: connectionNodes(sampleConnections...)},
+		{id: "sign_in.native.identifier.connections", desc: "A native sign-in with return_to and two connections: the start URL of each redirect node has the query parameter start, with one value for the flow. The app opens the URL in the system browser.",
+			typ: typeSignIn, mode: modeNative, step: stepIdentifier, start: true, returnTo: sampleNativeReturn, data: native,
+			view: connectionNodes(sampleConnections...)},
+		{id: "sign_in.native.connection_return", desc: "The step after the start URL in native mode: the app sends the one-time code of the return URI and the PKCE verifier in the hidden inputs.",
+			typ: typeSignIn, mode: modeNative, step: stepConnectionReturn, returnTo: sampleNativeReturn, data: func(d *flowData) {
+				d.Upstream = &upstreamState{ConnectionID: sampleConnections[0].ID, Name: sampleConnections[0].Name}
+			}},
+		{id: "sign_in.browser.connection", desc: "The domain routing: the email address has a domain of a connection. The UI opens the start URL of the redirect node without a click only in the response of the submit.",
+			typ: typeSignIn, mode: modeBrowser, step: stepConnection, data: func(d *flowData) {
+				d.PasskeyGetOptions = opts.get
+				d.Routed = &routedConnection{ConnectionID: sampleConnections[1].ID, Name: sampleConnections[1].Name}
+			}, view: connectionNodes(sampleConnections[1])},
 	}
 	out := make([]ContractSample, 0, len(specs))
 	for _, s := range specs {

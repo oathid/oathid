@@ -16,6 +16,9 @@ The operation conflicts with the state of the resource, for example a duplicate 
 - The operation does not apply to this resource.
 - A module configuration of the tenant names the tenant secret that the request deletes.
   Remove the name from `settings.module_config` first.
+- An email domain of the connection belongs to a different connection of the tenant.
+  One domain goes to one connection only. The detail gives the domain and the other
+  connection. Remove the domain from the other connection first.
 
 ## What to do
 

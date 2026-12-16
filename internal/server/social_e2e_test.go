@@ -484,7 +484,7 @@ func TestSocialCallbackChecks(t *testing.T) {
 	}
 }
 
-// Native flows have no redirect nodes in this release.
+// A native flow without return_to has no redirect nodes (record 0032, item 54).
 func TestSocialNoNodesInNativeMode(t *testing.T) {
 	s := newSocialE2E(t, true)
 	s.oidcConnection()

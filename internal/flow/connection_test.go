@@ -3,6 +3,7 @@ package flow
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/oathid/oathid/ext/social"
 	"github.com/oathid/oathid/internal/session"
@@ -98,6 +99,66 @@ func TestSplitValue(t *testing.T) {
 	for _, v := range []string{"", "flw_01ABC", "flw_01ABC.", ".secret", "con_01ABC.secret", "flw_01-ABC.secret", "flw_" + string(make([]byte, 300))} {
 		if _, _, ok := splitValue(v); ok {
 			t.Errorf("splitValue(%q) is valid", v)
+		}
+	}
+}
+
+// A failure of an upstream sign-in changes the flow only if the flow still has that
+// sign-in. A different start at the same time keeps its state.
+func TestFailedAttemptCurrent(t *testing.T) {
+	began := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+	flowAt := func(mode, step string) *store.Flow { return &store.Flow{Mode: mode, Step: &step} }
+	upstream := func(hash string, started time.Time) *flowData {
+		return &flowData{Upstream: &upstreamState{StateHash: []byte(hash), StartedAt: started}}
+	}
+	start := afterStart(stepIdentifier, began)
+	callback := afterCallbackOf(upstreamState{StateHash: []byte("a")})
+	for _, tc := range []struct {
+		name    string
+		attempt failedAttempt
+		f       *store.Flow
+		d       *flowData
+		want    bool
+	}{
+		{"start, no upstream state", start, flowAt(modeBrowser, stepIdentifier), &flowData{}, true},
+		{"start, an older upstream state", start, flowAt(modeBrowser, stepIdentifier), upstream("b", began.Add(-time.Minute)), true},
+		{"start, a newer start", start, flowAt(modeBrowser, stepIdentifier), upstream("b", began.Add(time.Second)), false},
+		{"start, a native start at the same time", start, flowAt(modeNative, stepConnectionReturn), upstream("b", began.Add(time.Second)), false},
+		{"start, a different step", start, flowAt(modeBrowser, stepCode), &flowData{}, false},
+		{"browser callback, state removed", callback, flowAt(modeBrowser, stepConnection), &flowData{}, true},
+		{"browser callback, a new start", callback, flowAt(modeBrowser, stepConnection), upstream("b", began), false},
+		{"native callback, same state", callback, flowAt(modeNative, stepConnectionReturn), upstream("a", began), true},
+		{"native callback, cancelled", callback, flowAt(modeNative, stepIdentifier), &flowData{}, false},
+		{"native callback, a new start", callback, flowAt(modeNative, stepConnectionReturn), upstream("b", began), false},
+	} {
+		if got := tc.attempt.current(tc.f, tc.d); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The step-up through a connection needs an auth_time after the start (record 0032,
+// item 75).
+func TestFreshSignIn(t *testing.T) {
+	started := time.Now()
+	for _, tc := range []struct {
+		name string
+		v    any
+		want bool
+	}{
+		{"after the start", float64(started.Add(time.Second).Unix()), true},
+		{"in the clock skew", float64(started.Add(-30 * time.Second).Unix()), true},
+		{"before the start", float64(started.Add(-2 * time.Minute).Unix()), false},
+		{"no value", nil, false},
+		{"a string", "1765876800", false},
+		{"zero", float64(0), false},
+	} {
+		claims := map[string]any{}
+		if tc.v != nil {
+			claims["auth_time"] = tc.v
+		}
+		if got := freshSignIn(social.Account{Claims: claims}, started); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

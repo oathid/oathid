@@ -25,10 +25,11 @@ One or more fields of the request do not obey the schema of the API. The `errors
   implement the interface of its slot. The
   [interface catalog](../reference/interface-catalog.md) gives the codes of the field
   errors.
-- A connection has a value that this release does not support. The field error has
-  the code `not_supported`. These values are not available in this release: the type
-  `saml` (pointer `/type`), `button` = `false` (pointer `/button`) and a list of
-  `domains` (pointer `/domains`).
+- A connection has no button and no email domain: `button` is `false` and `domains`
+  is empty. The field error has the pointer `/button` and the code `invalid`.
+- An item of `domains` of a connection is not a valid domain name (code `invalid`),
+  or it occurs two times in the list (code `duplicate`). A connection has a maximum
+  of 100 domains (code `max_items`).
 - An update of a connection changes a member that does not change. The field error
   has the code `not_permitted`. The type and the preset never change. A connection
   with accounts also keeps its issuer, and the scheme and the host of its token

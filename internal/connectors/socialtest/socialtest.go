@@ -46,7 +46,10 @@ type Account struct {
 // grant is one authorization request of the provider.
 type grant struct {
 	nonce, challenge, redirectURI, scope, responseMode string
-	account                                            Account
+	// maxAge is the parameter max_age of the request. With it, the ID token has
+	// auth_time (OpenID Connect Core 1.0, section 3.1.2.1).
+	maxAge  string
+	account Account
 }
 
 // Provider is the test provider.
@@ -281,7 +284,7 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		code := randomValue()
 		p.mu.Lock()
 		p.grants[code] = grant{nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), redirectURI: redirect,
-			scope: q.Get("scope"), responseMode: q.Get("response_mode"), account: acct}
+			scope: q.Get("scope"), responseMode: q.Get("response_mode"), maxAge: q.Get("max_age"), account: acct}
 		p.mu.Unlock()
 		values["code"] = code
 	}
@@ -394,6 +397,11 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		}
 		if g.nonce != "" {
 			claims["nonce"] = g.nonce
+		}
+		// The provider signs in the person again for max_age. A claim auth_time of
+		// the account replaces the value.
+		if g.maxAge != "" {
+			claims["auth_time"] = now.Unix()
 		}
 		for k, v := range g.account.Claims {
 			claims[k] = v

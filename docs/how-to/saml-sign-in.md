@@ -4,7 +4,10 @@ A connection of the type `saml` signs in a person through the SAML 2.0 identity
 provider of an enterprise. Examples are Microsoft Entra ID, Okta and AD FS. OathID is
 the service provider. The connection gives a button in the `sign_in` and
 `registration` flows of the tenant, in browser mode, as each connection does (see
-[Add social sign-in](social-sign-in.md)).
+[Add social sign-in](social-sign-in.md)). The members `button` and `domains` also
+apply (see [Add an enterprise provider through OpenID Connect](enterprise-sign-in.md)).
+A SAML connection is for browser flows only: a native flow and the step `step_up`
+have no node for it.
 
 ## Make a connection
 

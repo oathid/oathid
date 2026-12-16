@@ -5,8 +5,10 @@ Google. OathID has a generic OpenID Connect connector, a generic OAuth 2.0 conne
 and presets for Google, Apple, Microsoft, Facebook and GitHub.
 
 Each enabled connection gives a button in the `sign_in` and `registration` flows of
-the tenant, in browser mode. The button is a `redirect` node with the label "Continue
-with {name}". Native flows do not have the button in this release.
+the tenant. The button is a `redirect` node with the label "Continue with {name}". A
+native flow has the button only if it has `return_to`. For the native mode, the email
+domains and the step-up, read
+[Add an enterprise provider through OpenID Connect](enterprise-sign-in.md).
 
 ## Make a connection
 

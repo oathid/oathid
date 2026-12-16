@@ -27,6 +27,10 @@ type identityMethods struct {
 	password bool
 	// recoveryLeft is the number of unused recovery codes.
 	recoveryLeft int
+	// connections are the connections of the accounts of the identity that can
+	// confirm a step-up (record 0032, item 75). Only a flow with the choice step
+	// step_up reads them.
+	connections []string
 }
 
 // isWebAuthn tells if the method uses a WebAuthn credential.
@@ -57,6 +61,7 @@ func (o *op) loadMethods() (*identityMethods, error) {
 		return nil, err
 	}
 	m := &identityMethods{ident: ident, email: emailOf(ident) != ""}
+	linked := false
 	for _, c := range creds {
 		switch c.Type {
 		case store.CredentialPasskey, store.CredentialSecurityKey:
@@ -67,9 +72,40 @@ func (o *op) loadMethods() (*identityMethods, error) {
 			m.recoveryLeft += recoveryLeft(c)
 		case store.CredentialPassword:
 			m.password = true
+		case store.CredentialConnection:
+			linked = true
+		}
+	}
+	// Only the step step_up uses the connections of the identity.
+	if linked && flowKinds[o.f.Type].choiceStep == stepStepUp {
+		if m.connections, err = o.stepUpConnections(ident.ID); err != nil {
+			return nil, err
 		}
 	}
 	return m, nil
+}
+
+// stepUpConnections returns the connections of the accounts of the identity that
+// can confirm a step-up (stepUpConnection).
+func (o *op) stepUpConnections(identityID string) ([]string, error) {
+	ids, err := o.q.ListIdentityConnections(o.ctx, o.t.ID, identityID)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, cid := range ids {
+		c, err := o.q.GetConnection(o.ctx, o.t.ID, cid)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if stepUpConnection(c) {
+			out = append(out, c.ID)
+		}
+	}
+	return out, nil
 }
 
 // signInSatisfied is the rule of a sign-in: if the identity has a second factor,
@@ -207,6 +243,9 @@ func (o *op) offerFor(m *identityMethods) ([]string, []*store.Credential, error)
 	if pwOK {
 		offer = append(offer, methodPassword)
 	}
+	if o.connectionStepUp(m) {
+		offer = append(offer, methodConnection)
+	}
 	if m.recoveryLeft > 0 && !o.d.Auth.did(methodRecoveryCode) {
 		offer = append(offer, methodRecoveryCode)
 	}
@@ -230,6 +269,15 @@ func (o *op) passwordStepUp(m *identityMethods) (bool, error) {
 		return o.passwordSignIn()
 	}
 	return o.d.has(methodPassword), nil
+}
+
+// connectionStepUp tells if the step step_up can offer the redirect nodes of the
+// connections of the identity (record 0032, item 75). As for the password, this
+// applies only to a recent sign-in: not to a target ACR value above AAL1. The flow
+// must be able to have redirect nodes (redirectsAllowed).
+func (o *op) connectionStepUp(m *identityMethods) bool {
+	return len(m.connections) > 0 && !o.d.Auth.did(methodConnection) && flowKinds[o.f.Type].choiceStep == stepStepUp &&
+		session.MeetsACR(session.AAL1, o.d.Auth.TargetACR) && redirectsAllowed(o.f, o.d)
 }
 
 func (d *flowData) offers(method string) bool {
@@ -337,6 +385,8 @@ func buildChoice(d *flowData, s *step, intro node, cancel *label) {
 			b := buttonNode("method", methodPassword, lblPasswordButton)
 			b.Group = "password"
 			s.Nodes = append(s.Nodes, b)
+		case methodConnection:
+			s.Nodes = append(s.Nodes, redirectNodes(d, "connection")...)
 		case methodRecoveryCode:
 			b := buttonNode("method", methodRecoveryCode, lblUseRecoveryCode)
 			b.Group = "recovery_code"

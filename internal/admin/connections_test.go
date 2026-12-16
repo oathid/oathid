@@ -8,7 +8,9 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/oathid/oathid/internal/admin"
@@ -302,8 +304,14 @@ func TestConnectionValidation(t *testing.T) {
 		{"duplicate scope", with(map[string]any{"scopes": []string{"openid", "openid"}}), "/scopes/1", "duplicate"},
 		{"trait name", with(map[string]any{"mapping": map[string]string{"a b": "email"}}), "/mapping/a b", "invalid"},
 		{"saml member", with(map[string]any{"saml": map[string]any{"entity_id": "x"}}), "/saml", "not_permitted"},
-		{"no button", with(map[string]any{"button": false}), "/button", "not_supported"},
-		{"domains", with(map[string]any{"domains": []string{"example.com"}}), "/domains", "not_supported"},
+		{"no button and no domain", with(map[string]any{"button": false}), "/button", "invalid"},
+		{"no button and an empty list", with(map[string]any{"button": false, "domains": []string{}}), "/button", "invalid"},
+		{"domain with @", with(map[string]any{"domains": []string{"@example.com"}}), "/domains/0", "invalid"},
+		{"domain with one label", with(map[string]any{"domains": []string{"localhost"}}), "/domains/0", "invalid"},
+		{"domain with a wildcard", with(map[string]any{"domains": []string{"*.example.com"}}), "/domains/0", "invalid"},
+		{"domain with a dot at the end", with(map[string]any{"domains": []string{"example.com."}}), "/domains/0", "invalid"},
+		{"domain with a space", with(map[string]any{"domains": []string{"example .com"}}), "/domains/0", "invalid"},
+		{"duplicate domain", with(map[string]any{"domains": []string{"example.com", "EXAMPLE.com"}}), "/domains/1", "duplicate"},
 		{"apple member", with(map[string]any{"apple": map[string]any{"team_id": "x"}}), "/apple", "not_permitted"},
 		{"oauth2 without endpoints", with(map[string]any{"type": "oauth2", "issuer": nil, "authorization_endpoint": "https://a.example.com/auth",
 			"token_endpoint": "https://a.example.com/token"}), "/userinfo_endpoint", "required"},
@@ -393,4 +401,112 @@ func TestConnectionHTTPInDevRole(t *testing.T) {
 	serve := newHarness(t)
 	body["issuer"] = "http://oathid:8080/t/upstream"
 	expectFieldError(t, serve, serve.do("POST", "/tenants/"+serve.tenant("servecon")+"/connections", serve.owner, body), "/issuer", "invalid_url")
+}
+
+// The members button and domains (record 0032, items 31 and 57): the Admin API stores
+// each domain in lowercase and in the IDNA ASCII form, a connection needs a button or
+// a domain, and one domain belongs to one connection of the tenant only (409).
+func TestConnectionDomains(t *testing.T) {
+	h := newHarness(t)
+	tid := h.tenant("condom")
+	base := "/tenants/" + tid + "/connections"
+	with := func(changes map[string]any) map[string]any {
+		m := oidcConnection()
+		for k, v := range changes {
+			m[k] = v
+		}
+		return m
+	}
+	domains := func(c map[string]any) []string {
+		var out []string
+		for _, d := range c["domains"].([]any) {
+			out = append(out, d.(string))
+		}
+		return out
+	}
+
+	r := h.do("POST", base, h.owner, with(map[string]any{"button": false, "domains": []string{"Example.COM", "Bücher.example"}}))
+	h.expect(r, 201, "")
+	first := r.m(t)
+	firstID := first["id"].(string)
+	if first["button"] != false || !slices.Equal(domains(first), []string{"example.com", "xn--bcher-kva.example"}) {
+		t.Fatalf("connection %v", first)
+	}
+	r = h.do("GET", base+"/"+firstID, h.owner, nil)
+	h.expect(r, 200, "")
+	if c := r.m(t); c["button"] != false || !slices.Equal(domains(c), []string{"example.com", "xn--bcher-kva.example"}) {
+		t.Fatalf("read %v", c)
+	}
+
+	// A domain of a different connection gives 409, in each form of the domain, also
+	// when that connection is disabled.
+	r = h.do("PATCH", base+"/"+firstID, h.owner, map[string]any{"enabled": false}, "If-Match", `"v1"`)
+	h.expect(r, 200, "")
+	for _, d := range []string{"EXAMPLE.com", "xn--bcher-kva.example", "BÜCHER.example"} {
+		r = h.do("POST", base, h.owner, with(map[string]any{"domains": []string{"other.example", d}}))
+		h.expect(r, 409, "conflict")
+	}
+	// A subdomain is a different domain.
+	r = h.do("POST", base, h.owner, with(map[string]any{"domains": []string{"eu.example.com"}}))
+	h.expect(r, 201, "")
+	second := r.m(t)
+	secondID := second["id"].(string)
+	if second["button"] != true {
+		t.Fatalf("the default of button: %v", second)
+	}
+	r = h.do("PATCH", base+"/"+secondID, h.owner, map[string]any{"domains": []string{"eu.example.com", "example.com"}}, "If-Match", `"v1"`)
+	h.expect(r, 409, "conflict")
+	// The connection keeps its own domains in an update.
+	r = h.do("PATCH", base+"/"+secondID, h.owner, map[string]any{"domains": []string{"EU.example.com", "new.example"}}, "If-Match", `"v1"`)
+	h.expect(r, 200, "")
+	if c := r.m(t); !slices.Equal(domains(c), []string{"eu.example.com", "new.example"}) {
+		t.Fatalf("after the update %v", c)
+	}
+	// A merge patch with null gives the defaults: no domain, and a button.
+	r = h.do("PATCH", base+"/"+secondID, h.owner, map[string]any{"domains": nil}, "If-Match", `"v2"`)
+	h.expect(r, 200, "")
+	if c := r.m(t); len(domains(c)) != 0 || c["button"] != true {
+		t.Fatalf("after the patch to null %v", c)
+	}
+	// A connection without a button needs a domain.
+	expectFieldError(t, h, h.do("PATCH", base+"/"+secondID, h.owner, map[string]any{"button": false}, "If-Match", `"v3"`), "/button", "invalid")
+	expectFieldError(t, h, h.do("PATCH", base+"/"+firstID, h.owner, map[string]any{"domains": nil}, "If-Match", `"v2"`), "/button", "invalid")
+	r = h.do("PATCH", base+"/"+firstID, h.owner, map[string]any{"button": nil, "domains": nil}, "If-Match", `"v2"`)
+	h.expect(r, 200, "")
+	if c := r.m(t); len(domains(c)) != 0 || c["button"] != true {
+		t.Fatalf("after the patch of the two members to null %v", c)
+	}
+
+	// The domains of a different tenant do not count.
+	r = h.do("POST", "/tenants/"+h.tenant("condom2")+"/connections", h.owner, with(map[string]any{"domains": []string{"new.example"}}))
+	h.expect(r, 201, "")
+	r = h.do("POST", base, h.owner, with(map[string]any{"domains": []string{"new.example"}}))
+	h.expect(r, 201, "")
+
+	// Two requests at the same time cannot give one domain to two connections.
+	const n = 16
+	statuses := make(chan int, n)
+	var wg sync.WaitGroup
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			statuses <- h.do("POST", base, h.owner, with(map[string]any{"domains": []string{"race.example"}})).status
+		}()
+	}
+	wg.Wait()
+	close(statuses)
+	created := 0
+	for st := range statuses {
+		switch st {
+		case 201:
+			created++
+		case 409:
+		default:
+			t.Fatalf("status %d", st)
+		}
+	}
+	if created != 1 {
+		t.Fatalf("%d connections got the domain race.example", created)
+	}
 }

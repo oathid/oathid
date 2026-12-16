@@ -8835,102 +8835,102 @@
           "Content-Type": "application/json"
         },
         "body": {
-          "client_id": "cli_sample",
-          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
-          "expires_at": "2026-12-14T09:15:00Z",
           "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-          "issued_at": "2026-12-14T09:00:00Z",
-          "locale": "en",
+          "type": "sign_in",
           "mode": "browser",
-          "result": null,
-          "return_to": "http://localhost:3000/account",
           "state": "active",
+          "client_id": "cli_sample",
+          "return_to": "http://localhost:3000/account",
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
           "step": {
-            "messages": [],
             "name": "identifier",
             "nodes": [
               {
-                "attributes": {
-                  "autocomplete": "username webauthn"
-                },
+                "type": "input",
+                "name": "identifier",
                 "input_type": "email",
+                "required": true,
                 "label": {
                   "key": "field.identifier",
                   "text": "Email address"
                 },
-                "messages": [],
-                "name": "identifier",
-                "required": true,
-                "type": "input"
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "messages": []
               },
               {
+                "type": "passkey",
+                "name": "passkey",
                 "ceremony": "get",
+                "mediation": "conditional",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "timeout": 300000,
+                  "rpId": "localhost",
+                  "userVerification": "preferred"
+                },
                 "label": {
                   "key": "button.passkey",
                   "text": "Sign in with a passkey"
                 },
-                "mediation": "conditional",
-                "messages": [],
-                "name": "passkey",
-                "options": {
-                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
-                  "rpId": "localhost",
-                  "timeout": 300000,
-                  "userVerification": "preferred"
-                },
-                "type": "passkey"
+                "messages": []
               },
               {
+                "type": "button",
+                "name": "method",
+                "value": "email_code",
                 "label": {
                   "key": "button.email_code",
                   "text": "Email me a code"
                 },
-                "messages": [],
-                "name": "method",
-                "type": "button",
-                "value": "email_code"
+                "messages": []
               },
               {
+                "type": "button",
+                "name": "method",
+                "value": "password",
                 "label": {
                   "key": "button.password",
                   "text": "Sign in with a password"
                 },
-                "messages": [],
-                "name": "method",
-                "type": "button",
-                "value": "password"
+                "messages": []
               },
               {
+                "type": "redirect",
+                "name": "connection",
+                "value": "con_01KCQ0Z4G8V6M3T9R2B7N5W1XN",
+                "url": "http://localhost:8000/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/connections/con_01KCQ0Z4G8V6M3T9R2B7N5W1XN",
+                "provider": "google",
                 "label": {
+                  "key": "button.connection",
+                  "text": "Continue with Google",
                   "context": {
                     "name": "Google"
-                  },
-                  "key": "button.connection",
-                  "text": "Continue with Google"
-                },
-                "name": "connection",
-                "provider": "google",
-                "type": "redirect",
-                "url": "http://localhost:8000/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/connections/con_01KCQ0Z4G8V6M3T9R2B7N5W1XN",
-                "value": "con_01KCQ0Z4G8V6M3T9R2B7N5W1XN"
+                  }
+                }
               },
               {
+                "type": "redirect",
+                "name": "connection",
+                "value": "con_01KCQ0Z4G8V6M3T9R2B7N5W1XP",
+                "url": "http://localhost:8000/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/connections/con_01KCQ0Z4G8V6M3T9R2B7N5W1XP",
+                "provider": "saml",
                 "label": {
+                  "key": "button.connection",
+                  "text": "Continue with Example Corp",
                   "context": {
                     "name": "Example Corp"
-                  },
-                  "key": "button.connection",
-                  "text": "Continue with Example Corp"
-                },
-                "name": "connection",
-                "provider": "saml",
-                "type": "redirect",
-                "url": "http://localhost:8000/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/connections/con_01KCQ0Z4G8V6M3T9R2B7N5W1XP",
-                "value": "con_01KCQ0Z4G8V6M3T9R2B7N5W1XP"
+                  }
+                }
               }
-            ]
+            ],
+            "messages": []
           },
-          "type": "sign_in"
+          "result": null
         }
       },
       "expect": {
@@ -9000,92 +9000,92 @@
           "Content-Type": "application/json"
         },
         "body": {
+          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
+          "type": "sign_in",
+          "mode": "native",
+          "state": "active",
           "client_id": "cli_sample",
+          "return_to": "dev.oathid.sample:/callback",
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
           "expires_at": "2026-12-14T09:15:00Z",
           "flow_token": "c2FtcGxlLWZsb3ctdG9rZW4tMDAwMDAwMDAwMDAwMDA",
-          "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-          "issued_at": "2026-12-14T09:00:00Z",
-          "locale": "en",
-          "mode": "native",
-          "result": null,
-          "return_to": "dev.oathid.sample:/callback",
-          "state": "active",
           "step": {
-            "messages": [],
             "name": "identifier",
             "nodes": [
               {
-                "attributes": {
-                  "autocomplete": "username webauthn"
-                },
+                "type": "input",
+                "name": "identifier",
                 "input_type": "email",
+                "required": true,
                 "label": {
                   "key": "field.identifier",
                   "text": "Email address"
                 },
-                "messages": [],
-                "name": "identifier",
-                "required": true,
-                "type": "input"
+                "attributes": {
+                  "autocomplete": "username webauthn"
+                },
+                "messages": []
               },
               {
+                "type": "passkey",
+                "name": "passkey",
                 "ceremony": "get",
+                "mediation": "conditional",
+                "options": {
+                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+                  "timeout": 300000,
+                  "rpId": "localhost",
+                  "userVerification": "preferred"
+                },
                 "label": {
                   "key": "button.passkey",
                   "text": "Sign in with a passkey"
                 },
-                "mediation": "conditional",
-                "messages": [],
-                "name": "passkey",
-                "options": {
-                  "challenge": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
-                  "rpId": "localhost",
-                  "timeout": 300000,
-                  "userVerification": "preferred"
-                },
-                "type": "passkey"
+                "messages": []
               },
               {
+                "type": "button",
+                "name": "method",
+                "value": "email_code",
                 "label": {
                   "key": "button.email_code",
                   "text": "Email me a code"
                 },
-                "messages": [],
-                "name": "method",
-                "type": "button",
-                "value": "email_code"
+                "messages": []
               },
               {
+                "type": "redirect",
+                "name": "connection",
+                "value": "con_01KCQ0Z4G8V6M3T9R2B7N5W1XN",
+                "url": "http://localhost:8000/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/connections/con_01KCQ0Z4G8V6M3T9R2B7N5W1XN?start=c2FtcGxlLXN0YXJ0LXZhbHVlLTAwMDAwMDAwMDAwMDA",
+                "provider": "google",
                 "label": {
+                  "key": "button.connection",
+                  "text": "Continue with Google",
                   "context": {
                     "name": "Google"
-                  },
-                  "key": "button.connection",
-                  "text": "Continue with Google"
-                },
-                "name": "connection",
-                "provider": "google",
-                "type": "redirect",
-                "url": "http://localhost:8000/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/connections/con_01KCQ0Z4G8V6M3T9R2B7N5W1XN?start=c2FtcGxlLXN0YXJ0LXZhbHVlLTAwMDAwMDAwMDAwMDA",
-                "value": "con_01KCQ0Z4G8V6M3T9R2B7N5W1XN"
+                  }
+                }
               },
               {
+                "type": "redirect",
+                "name": "connection",
+                "value": "con_01KCQ0Z4G8V6M3T9R2B7N5W1XP",
+                "url": "http://localhost:8000/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/connections/con_01KCQ0Z4G8V6M3T9R2B7N5W1XP?start=c2FtcGxlLXN0YXJ0LXZhbHVlLTAwMDAwMDAwMDAwMDA",
+                "provider": "saml",
                 "label": {
+                  "key": "button.connection",
+                  "text": "Continue with Example Corp",
                   "context": {
                     "name": "Example Corp"
-                  },
-                  "key": "button.connection",
-                  "text": "Continue with Example Corp"
-                },
-                "name": "connection",
-                "provider": "saml",
-                "type": "redirect",
-                "url": "http://localhost:8000/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/connections/con_01KCQ0Z4G8V6M3T9R2B7N5W1XP?start=c2FtcGxlLXN0YXJ0LXZhbHVlLTAwMDAwMDAwMDAwMDA",
-                "value": "con_01KCQ0Z4G8V6M3T9R2B7N5W1XP"
+                  }
+                }
               }
-            ]
+            ],
+            "messages": []
           },
-          "type": "sign_in"
+          "result": null
         }
       },
       "expect": {
@@ -9149,67 +9149,67 @@
           "Content-Type": "application/json"
         },
         "body": {
-          "client_id": "cli_sample",
-          "expires_at": "2026-12-14T09:15:00Z",
           "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-          "issued_at": "2026-12-14T09:00:00Z",
-          "locale": "en",
+          "type": "sign_in",
           "mode": "native",
-          "result": null,
-          "return_to": "dev.oathid.sample:/callback",
           "state": "active",
+          "client_id": "cli_sample",
+          "return_to": "dev.oathid.sample:/callback",
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
           "step": {
-            "messages": [],
             "name": "connection_return",
             "nodes": [
               {
-                "messages": [],
+                "type": "text",
                 "name": "connection_wait",
                 "text": {
-                  "context": {
-                    "name": "Google"
-                  },
                   "key": "info.connection_wait",
                   "text": "Complete the sign-in with {name} in the browser.",
-                  "type": "info"
+                  "type": "info",
+                  "context": {
+                    "name": "Google"
+                  }
                 },
-                "type": "text"
+                "messages": []
               },
               {
+                "type": "input",
+                "name": "code",
                 "input_type": "hidden",
+                "required": true,
                 "label": {
                   "key": "field.code",
                   "text": "Code"
                 },
-                "messages": [],
-                "name": "code",
-                "required": true,
-                "type": "input"
+                "messages": []
               },
               {
+                "type": "input",
+                "name": "code_verifier",
                 "input_type": "hidden",
+                "required": true,
                 "label": {
                   "key": "field.code_verifier",
                   "text": "Code verifier"
                 },
-                "messages": [],
-                "name": "code_verifier",
-                "required": true,
-                "type": "input"
+                "messages": []
               },
               {
+                "type": "button",
+                "name": "action",
+                "value": "cancel",
                 "label": {
                   "key": "button.use_other_method",
                   "text": "Use a different method"
                 },
-                "messages": [],
-                "name": "action",
-                "type": "button",
-                "value": "cancel"
+                "messages": []
               }
-            ]
+            ],
+            "messages": []
           },
-          "type": "sign_in"
+          "result": null
         }
       },
       "expect": {
@@ -9267,60 +9267,60 @@
           "Content-Type": "application/json"
         },
         "body": {
-          "client_id": "cli_sample",
-          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
-          "expires_at": "2026-12-14T09:15:00Z",
           "id": "flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC",
-          "issued_at": "2026-12-14T09:00:00Z",
-          "locale": "en",
+          "type": "sign_in",
           "mode": "browser",
-          "result": null,
-          "return_to": "http://localhost:3000/account",
           "state": "active",
+          "client_id": "cli_sample",
+          "return_to": "http://localhost:3000/account",
+          "locale": "en",
+          "issued_at": "2026-12-14T09:00:00Z",
+          "expires_at": "2026-12-14T09:15:00Z",
+          "csrf_token": "c2FtcGxlLWNzcmYtdG9rZW4tMDAx",
           "step": {
-            "messages": [],
             "name": "connection",
             "nodes": [
               {
-                "messages": [],
+                "type": "text",
                 "name": "connection_domain",
                 "text": {
-                  "context": {
-                    "name": "Example Corp"
-                  },
                   "key": "info.connection_domain",
                   "text": "Your organization uses {name} for the sign-in.",
-                  "type": "info"
-                },
-                "type": "text"
-              },
-              {
-                "label": {
+                  "type": "info",
                   "context": {
                     "name": "Example Corp"
-                  },
-                  "key": "button.connection",
-                  "text": "Continue with Example Corp"
+                  }
                 },
-                "name": "connection",
-                "provider": "saml",
-                "type": "redirect",
-                "url": "http://localhost:8000/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/connections/con_01KCQ0Z4G8V6M3T9R2B7N5W1XP",
-                "value": "con_01KCQ0Z4G8V6M3T9R2B7N5W1XP"
+                "messages": []
               },
               {
+                "type": "redirect",
+                "name": "connection",
+                "value": "con_01KCQ0Z4G8V6M3T9R2B7N5W1XP",
+                "url": "http://localhost:8000/v1/flows/flw_01KCQ0Z4G8V6M3T9R2B7N5W1XC/connections/con_01KCQ0Z4G8V6M3T9R2B7N5W1XP",
+                "provider": "saml",
+                "label": {
+                  "key": "button.connection",
+                  "text": "Continue with Example Corp",
+                  "context": {
+                    "name": "Example Corp"
+                  }
+                }
+              },
+              {
+                "type": "button",
+                "name": "action",
+                "value": "back",
                 "label": {
                   "key": "button.change_identifier",
                   "text": "Use a different email address"
                 },
-                "messages": [],
-                "name": "action",
-                "type": "button",
-                "value": "back"
+                "messages": []
               }
-            ]
+            ],
+            "messages": []
           },
-          "type": "sign_in"
+          "result": null
         }
       },
       "expect": {

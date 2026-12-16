@@ -153,34 +153,6 @@ func step(name string, nodes ...any) map[string]any {
 }
 
 var contractCases = []contractCase{
-	{id: "sign_in.browser.identifier.connections", desc: "A browser sign-in with the method password and two connections: the password button, and a redirect node for each connection with its start URL.",
-		base: "sign_in.browser.identifier", ops: []patch{
-			{"add", "/step/nodes/3", button("method", "password", "button.password", "Sign in with a password")},
-			{"add", "/step/nodes/4", redirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XN", "google", "Google")},
-			{"add", "/step/nodes/5", redirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XP", "saml", "Example Corp")},
-		}},
-	{id: "sign_in.native.identifier.connections", desc: "A native sign-in with return_to and two connections: the start URL of each redirect node has the query parameter start, with one value for the flow. The app opens the URL in the system browser.",
-		base: "sign_in.native.identifier", ops: []patch{
-			{"replace", "/return_to", contractReturnTo},
-			{"add", "/step/nodes/3", nativeRedirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XN", "google", "Google")},
-			{"add", "/step/nodes/4", nativeRedirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XP", "saml", "Example Corp")},
-		}},
-	{id: "sign_in.native.connection_return", desc: "The step after the start URL in native mode: the app sends the one-time code of the return URI and the PKCE verifier in the hidden inputs.",
-		base: "sign_in.native.code", ops: []patch{
-			{"replace", "/return_to", contractReturnTo},
-			{"replace", "/step", step("connection_return",
-				textNode("connection_wait", "info.connection_wait", "Complete the sign-in with {name} in the browser.", map[string]any{"name": "Google"}),
-				input("code", "hidden", true, "field.code", "Code"),
-				input("code_verifier", "hidden", true, "field.code_verifier", "Code verifier"),
-				button("action", "cancel", "button.use_other_method", "Use a different method"),
-			)},
-		}},
-	{id: "sign_in.browser.connection", desc: "The domain routing: the email address has a domain of a connection. The UI opens the start URL of the redirect node without a click only in the response of the submit.",
-		base: "sign_in.browser.identifier", status: 200, ops: []patch{{"replace", "/step", step("connection",
-			textNode("connection_domain", "info.connection_domain", "Your organization uses {name} for the sign-in.", map[string]any{"name": "Example Corp"}),
-			redirectNode("con_01KCQ0Z4G8V6M3T9R2B7N5W1XP", "saml", "Example Corp"),
-			button("action", "back", "button.change_identifier", "Use a different email address"),
-		)}}},
 	{id: "sign_in.browser.link_connection", desc: "The link of a connection after a sign-in with a method of the identity: the text with the provider account, and the buttons link and skip.",
 		base: "sign_in.browser.identifier", status: 200, ops: []patch{{"replace", "/step", step("link_connection",
 			textNode("link_connection", "info.connection_link", "Link the {name} account {account} to your account? Then you can sign in with {name}.",

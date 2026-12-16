@@ -110,7 +110,8 @@ func (e *Engine) stepUpOp(ctx context.Context, t *store.Tenant, f *store.Flow, d
 // that target. The authorize endpoint uses it to select the first requested value
 // that the person can get. It changes nothing.
 func (e *Engine) CanStepUp(ctx context.Context, t *store.Tenant, s *store.Session, acr string) (bool, error) {
-	f := &store.Flow{TenantID: t.ID, Type: typeStepUp}
+	// The authorize endpoint starts a browser flow.
+	f := &store.Flow{TenantID: t.ID, Type: typeStepUp, Mode: modeBrowser}
 	d := &flowData{SessionID: s.ID, IdentityID: s.IdentityID}
 	d.setACRValues([]string{acr})
 	o, m, err := e.stepUpOp(ctx, t, f, d)
