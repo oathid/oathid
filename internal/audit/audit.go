@@ -56,6 +56,10 @@ type Entry struct {
 	Details    map[string]any
 	// Actor replaces the actor of the context if its Type is set.
 	Actor Actor
+	// OmitIPAndTrace writes the event without the IP address and the trace ID of the
+	// request. A copy of an event of the install in a tenant uses it: these values of
+	// an operator of the install are not data of the tenant.
+	OmitIPAndTrace bool
 }
 
 func ptr(s string) *string {
@@ -91,8 +95,9 @@ func Write(ctx context.Context, q *store.Q, tenantID string, e Entry) error {
 		TargetID:   ptr(e.TargetID),
 		CauseCodes: e.CauseCodes,
 		Details:    details,
-		IPAddress:  ptr(actor.IP),
-		TraceID:    ptr(httpx.TraceID(ctx)),
+	}
+	if !e.OmitIPAndTrace {
+		ev.IPAddress, ev.TraceID = ptr(actor.IP), ptr(httpx.TraceID(ctx))
 	}
 	return q.InsertAuditEvent(ctx, ev)
 }

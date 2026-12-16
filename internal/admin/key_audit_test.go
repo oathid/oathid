@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/oathid/oathid/internal/admin"
+	"github.com/oathid/oathid/internal/id"
 	"github.com/oathid/oathid/internal/store"
 )
 
@@ -301,43 +303,119 @@ func TestKeyEventsFiltersAndCursor(t *testing.T) {
 	}
 }
 
-// TestKeyCopiesInTenantLogHaveNoIPAddress examines the IP address and the trace ID of
-// the key events in the audit log of a tenant (issue #242). A key with the list [A]
-// writes a copy of each key event in A. In the log of A and in the install list with
-// tenant_id=A, each key event has no IP address and no trace ID. That applies to the
-// copies and to the events of a key with all tenants. The install list and the
-// copies in the store keep the values. A different event of A keeps its IP address
-// and its trace ID.
-func TestKeyCopiesInTenantLogHaveNoIPAddress(t *testing.T) {
-	h := newHarness(t)
-	ctx := context.Background()
-	// The IP address of each request of the harness.
+// requestIP gives the IP address of each request of the harness.
+func requestIP(t *testing.T) string {
+	t.Helper()
 	ip, _, err := net.SplitHostPort(httptest.NewRequest("GET", "/", nil).RemoteAddr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// traceparent gives a request with the trace ID n.
-	traceID := func(n int) string { return fmt.Sprintf("%032x", 0x4b1d0000+n) }
-	traceparent := func(n int) string { return "00-" + traceID(n) + "-00f067aa0ba902b7-01" }
+	return ip
+}
 
-	ta := h.tenant("kc-a")
+// testTraceID gives the trace ID n. testTraceparent gives the traceparent header of
+// a request with the trace ID n.
+func testTraceID(n int) string { return fmt.Sprintf("%032x", 0x4b1d0000+n) }
+
+func testTraceparent(n int) string { return "00-" + testTraceID(n) + "-00f067aa0ba902b7-01" }
+
+// TestKeyCopiesAreStoredWithoutIPAddress examines the rows of the key events of a
+// key with the list [A] (issue #242). The record of the install has the IP address
+// and the trace ID of the request. The copy in A has no IP address and no trace ID.
+// A different event of A keeps its IP address and its trace ID.
+func TestKeyCopiesAreStoredWithoutIPAddress(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	ip := requestIP(t)
+	ta := h.tenant("ks-a")
 	r := h.do("POST", "/tenants/"+ta+"/identities", h.owner, map[string]any{
-		"traits": map[string]any{"email": "kc@example.com"}}, "traceparent", traceparent(1))
+		"traits": map[string]any{"email": "ks@example.com"}}, "traceparent", testTraceparent(1))
 	h.expect(r, 201, "")
 	identity := r.m(t)["id"].(string)
 	r = h.do("POST", "/api-keys", h.owner, map[string]any{"name": "list", "role": admin.RoleTenantAdmin,
-		"tenant_ids": []string{ta}}, "traceparent", traceparent(2))
+		"tenant_ids": []string{ta}}, "traceparent", testTraceparent(2))
+	h.expect(r, 201, "")
+	key := r.m(t)["id"].(string)
+	h.expect(h.do("DELETE", "/api-keys/"+key, h.owner, nil, "traceparent", testTraceparent(3)), 204, "")
+
+	// The rows of each event of the key and the identity: the tenant and the action
+	// give the expected IP address and trace ID. "-" is NULL.
+	want := map[string]string{
+		" api_key.created":       ip + " " + testTraceID(2),
+		" api_key.revoked":       ip + " " + testTraceID(3),
+		ta + " api_key.created":  "- -",
+		ta + " api_key.revoked":  "- -",
+		ta + " identity.created": ip + " " + testTraceID(1),
+	}
+	rows, err := h.s.Pool().Query(ctx, `SELECT tenant_id || ' ' || action, coalesce(ip_address, '-') || ' ' ||
+		coalesce(trace_id, '-') FROM audit_events WHERE target_id = ANY ($1)`, []string{key, identity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var event, values string
+		if err := rows.Scan(&event, &values); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := got[event]; ok {
+			t.Fatalf("two rows of the event %q", event)
+		}
+		got[event] = values
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("the rows have the IP addresses and the trace IDs %v, want %v", got, want)
+	}
+}
+
+// TestKeyCopiesInTenantLogHaveNoIPAddress examines the IP address and the trace ID of
+// the key events in the audit log of a tenant (issue #242). In the log of A and in
+// the install list with tenant_id=A, each key event has no IP address and no trace
+// ID. That applies to the copies of a key with the list [A] and to the events of a
+// key with all tenants. It also applies to a copy with these values in its row.
+// The install list keeps the values. A different event of A keeps its IP address
+// and its trace ID.
+func TestKeyCopiesInTenantLogHaveNoIPAddress(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	ip := requestIP(t)
+
+	ta := h.tenant("kc-a")
+	r := h.do("POST", "/tenants/"+ta+"/identities", h.owner, map[string]any{
+		"traits": map[string]any{"email": "kc@example.com"}}, "traceparent", testTraceparent(1))
+	h.expect(r, 201, "")
+	identity := r.m(t)["id"].(string)
+	r = h.do("POST", "/api-keys", h.owner, map[string]any{"name": "list", "role": admin.RoleTenantAdmin,
+		"tenant_ids": []string{ta}}, "traceparent", testTraceparent(2))
 	h.expect(r, 201, "")
 	listA := r.m(t)["id"].(string)
-	h.expect(h.do("DELETE", "/api-keys/"+listA, h.owner, nil, "traceparent", traceparent(3)), 204, "")
+	h.expect(h.do("DELETE", "/api-keys/"+listA, h.owner, nil, "traceparent", testTraceparent(3)), 204, "")
 	r = h.do("POST", "/api-keys", h.owner, map[string]any{"name": "star", "role": admin.RoleAuditor,
-		"tenant_ids": []string{"*"}}, "traceparent", traceparent(4))
+		"tenant_ids": []string{"*"}}, "traceparent", testTraceparent(4))
 	h.expect(r, 201, "")
 	star := r.m(t)["id"].(string)
 
+	// A copy from before the copies had no IP address and no trace ID: its row has
+	// the values. Thus the list of A must remove them, and the check can find a fault.
+	_, oldKey := h.key(admin.RoleTenantAdmin, []string{ta})
+	oldTrace := testTraceID(5)
+	details, err := json.Marshal(map[string]any{"role": admin.RoleTenantAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := &store.AuditEvent{TenantID: ta, ID: id.New(id.Audit), Action: "api_key.created", ActorType: "api_key",
+		ActorID: &h.ownerID, TargetType: "api_key", TargetID: &oldKey, Details: details, IPAddress: &ip, TraceID: &oldTrace}
+	if err := h.s.Q().InsertAuditEvent(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+
 	// hasValues tells if the event has the IP address of the request and the trace ID n.
 	hasValues := func(e fullAuditItem, n int) bool {
-		return str(e.IPAddress) == ip && str(e.TraceID) == traceID(n)
+		return str(e.IPAddress) == ip && str(e.TraceID) == testTraceID(n)
 	}
 
 	// The install list keeps the IP address and the trace ID of each key event.
@@ -350,7 +428,7 @@ func TestKeyCopiesInTenantLogHaveNoIPAddress(t *testing.T) {
 		}
 		if !hasValues(e, n) {
 			t.Fatalf("install list: the event %s %s has the IP address %q and the trace ID %q, want %q and %q",
-				e.Action, str(e.Target.ID), str(e.IPAddress), str(e.TraceID), ip, traceID(n))
+				e.Action, str(e.Target.ID), str(e.IPAddress), str(e.TraceID), ip, testTraceID(n))
 		}
 		delete(wantInstall, str(e.Target.ID)+" "+e.Action)
 	}
@@ -358,22 +436,14 @@ func TestKeyCopiesInTenantLogHaveNoIPAddress(t *testing.T) {
 		t.Fatalf("install list: no events %v", wantInstall)
 	}
 
-	// The copies in the store keep the IP address and the trace ID. Thus the list of A
-	// must remove them, and the check can find a fault.
-	var copies int
-	if err := h.s.Pool().QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE tenant_id = $1 AND target_id = $2
-		AND ip_address = $3 AND trace_id IN ($4, $5)`, ta, listA, ip, traceID(2), traceID(3)).Scan(&copies); err != nil {
-		t.Fatal(err)
-	}
-	if copies != 2 {
-		t.Fatalf("the store has %d copies of the key events of %s with the IP address and the trace ID, want 2", copies, listA)
-	}
-
 	for _, path := range []string{"/tenants/" + ta + "/audit-events?", "/audit-events?tenant_id=" + ta} {
 		p, query, _ := strings.Cut(path, "?")
 		log := h.auditPages(p, query, 200)
 		if got := eventsOf(log, listA); !slices.Equal(got, []string{"api_key.revoked", "api_key.created"}) {
 			t.Fatalf("%s: events of the key of A %v", path, got)
+		}
+		if got := eventsOf(log, oldKey); !slices.Equal(got, []string{"api_key.created"}) {
+			t.Fatalf("%s: events of the key with the copy from before %v", path, got)
 		}
 		if got := eventsOf(log, star); !slices.Equal(got, []string{"api_key.created"}) {
 			t.Fatalf("%s: events of the key with all tenants %v", path, got)
@@ -391,7 +461,7 @@ func TestKeyCopiesInTenantLogHaveNoIPAddress(t *testing.T) {
 				identityEvents++
 				if !hasValues(e, 1) {
 					t.Fatalf("%s: the event %s has the IP address %q and the trace ID %q, want %q and %q",
-						path, e.Action, str(e.IPAddress), str(e.TraceID), ip, traceID(1))
+						path, e.Action, str(e.IPAddress), str(e.TraceID), ip, testTraceID(1))
 				}
 			}
 		}

@@ -59,10 +59,10 @@ var keyEvent = `target_type = 'api_key' AND action IN ('` + strings.Join(keyEven
 // auditOwnEvents are the events with the tenant ID $1. In the list of a tenant, a
 // key event has no IP address and no trace ID, as an event of auditKeyEvents has.
 // The key events of a tenant are the copies of the key events of a key with a list
-// of tenants (writeKeyEvent in the package admin). The read changes no row. Thus
-// the copies from before this rule also have no IP address and no trace ID in the
-// list of a tenant. The list of the install (the tenant ID "") gives the values of
-// each row. The CASE expressions do not change the plan.
+// of tenants (writeKeyEvent in the package admin). writeKeyEvent writes a new copy
+// without these values. The read changes no row: it removes the values of the
+// copies from before that change. The list of the install (the tenant ID "") gives
+// the values of each row. The CASE expressions do not change the plan.
 var auditOwnEvents = `SELECT tenant_id, id, time, action, actor_type, actor_id, target_type, target_id, cause_codes,
 	details, CASE WHEN $1::text <> '' AND ` + keyEvent + ` THEN NULL ELSE ip_address END AS ip_address,
 	CASE WHEN $1::text <> '' AND ` + keyEvent + ` THEN NULL ELSE trace_id END AS trace_id

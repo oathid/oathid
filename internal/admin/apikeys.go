@@ -313,7 +313,9 @@ func (a *API) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
 // without a tenant goes to the record of the install. Each tenant in tenants gets a
 // copy of the event, thus the staff of the tenant can find the keys that can use
 // the tenant. tenants must contain only tenants of the key that exist. A copy does
-// not show the other tenants of the key.
+// not show the other tenants of the key. A copy has no IP address and no trace ID:
+// these values of an operator of the install are not data of the tenant. The record
+// of the install keeps them.
 func writeKeyEvent(ctx context.Context, q *store.Q, k *store.APIKey, action string, tenants []string) error {
 	e := audit.Entry{Action: action, TargetType: "api_key", TargetID: k.ID,
 		Details: map[string]any{"role": k.Role, "tenant_ids": tenantIDsView(k)}}
@@ -321,6 +323,7 @@ func writeKeyEvent(ctx context.Context, q *store.Q, k *store.APIKey, action stri
 		return err
 	}
 	e.Details = map[string]any{"role": k.Role}
+	e.OmitIPAndTrace = true
 	seen := map[string]bool{installTenant: true}
 	for _, tid := range tenants {
 		if seen[tid] {
