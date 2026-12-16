@@ -241,52 +241,149 @@ func (q *Q) InsertOutbox(ctx context.Context, e *OutboxEntry) error {
 		Scan(&e.NextAttemptAt, &e.CreatedAt))
 }
 
-// ClaimOutbox locks up to limit pending entries of a tenant for delivery. The caller
-// must run it in a transaction and finish each entry in the same transaction.
-func (q *Q) ClaimOutbox(ctx context.Context, tenantID string, now time.Time, limit int) ([]*OutboxEntry, error) {
-	rows, err := q.db.Query(ctx, `SELECT tenant_id, id, kind, webhook_id, payload, attempts, next_attempt_at, created_at
-		FROM outbox WHERE tenant_id = $1 AND delivered_at IS NULL AND failed_at IS NULL AND next_attempt_at <= $2
-		ORDER BY next_attempt_at LIMIT $3 FOR UPDATE SKIP LOCKED`, tenantID, now, limit)
+// ClaimOutbox claims up to limit due entries of a tenant for delivery, and returns
+// them in the order of their due time, without their payloads. The entries of the
+// kinds skip stay in the outbox. The claim is one statement: it holds the locks of
+// the entries only for the time of the statement. Run it on the pool (Store.Q), not
+// in a transaction: then the claim commits immediately. The caller delivers the
+// entries outside a transaction.
+//
+// The claim gives each entry a lease: it sets next_attempt_at to the time of the
+// database clock (clock_timestamp) plus lease. The lease must be 1 ms or more. Until
+// the lease ends, no claim gets the entry. When the lease ends, the entry is due
+// again. Thus an entry stays in the outbox until the worker records the result of a
+// delivery (at-least-once delivery). The due times and the leases of the outbox use
+// only the clock of the database, thus the clocks of the workers have no effect.
+//
+// The lease end and the attempts of a returned entry identify the claim. Each
+// subsequent claim of the entry sets a lease end that is after the previous lease
+// end. StartOutboxDelivery, MarkOutboxDelivered, MarkOutboxRetry and ReleaseOutbox
+// change the entry only while the claim is current.
+func (q *Q) ClaimOutbox(ctx context.Context, tenantID string, lease time.Duration, limit int, skip ...string) ([]*OutboxEntry, error) {
+	if lease < time.Millisecond {
+		return nil, errors.New("store: the lease must be 1 ms or more")
+	}
+	rows, err := q.db.Query(ctx, `WITH due AS MATERIALIZED (SELECT tenant_id, id, next_attempt_at FROM outbox
+		WHERE tenant_id = $1 AND delivered_at IS NULL AND failed_at IS NULL AND next_attempt_at <= now()
+		AND kind <> ALL($4::text[]) ORDER BY next_attempt_at, id LIMIT $3 FOR UPDATE SKIP LOCKED)
+		UPDATE outbox o SET next_attempt_at = clock_timestamp() + $2::bigint * interval '1 microsecond' FROM due
+		WHERE o.tenant_id = due.tenant_id AND o.id = due.id
+		RETURNING o.tenant_id, o.id, o.kind, o.webhook_id, o.attempts, o.next_attempt_at, o.created_at, due.next_attempt_at`,
+		tenantID, lease.Microseconds(), limit, nonNil(skip))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []*OutboxEntry
+	due := map[*OutboxEntry]time.Time{}
 	for rows.Next() {
 		var e OutboxEntry
-		if err := rows.Scan(&e.TenantID, &e.ID, &e.Kind, &e.WebhookID, &e.Payload, &e.Attempts, &e.NextAttemptAt, &e.CreatedAt); err != nil {
+		var at time.Time
+		if err := rows.Scan(&e.TenantID, &e.ID, &e.Kind, &e.WebhookID, &e.Attempts, &e.NextAttemptAt, &e.CreatedAt, &at); err != nil {
 			return nil, err
 		}
 		out = append(out, &e)
+		due[&e] = at
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// The order of RETURNING is not specified.
+	slices.SortFunc(out, func(a, b *OutboxEntry) int {
+		if c := due[a].Compare(due[b]); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return out, nil
+}
+
+// outboxClaimed is the condition of a statement on the claimed entry $1, $2. The
+// entry must wait for delivery, and its lease end ($3) and its attempts ($4) must be
+// those of the claim.
+const outboxClaimed = `tenant_id = $1 AND id = $2 AND next_attempt_at = $3 AND attempts = $4
+	AND delivered_at IS NULL AND failed_at IS NULL`
+
+// StartOutboxDelivery starts the delivery of the claimed entry e. It extends the lease
+// to the time of the database clock (clock_timestamp) plus lease. If the statement
+// waits for the lock of the entry, the lease starts after the wait. It returns the
+// entry as it is in the
+// outbox, with the new lease end. The statement never makes the lease shorter. If
+// the entry is not in the outbox or the claim of e is not current, it returns
+// ErrNotFound. Then the caller does not deliver the entry. Thus the worker does not
+// start the delivery of an entry that an erasure removed.
+func (q *Q) StartOutboxDelivery(ctx context.Context, e *OutboxEntry, lease time.Duration) (*OutboxEntry, error) {
+	got := *e
+	// The statement locks the entry first. Thus it reads the clock after a wait for
+	// the lock.
+	err := q.db.QueryRow(ctx, `WITH locked AS MATERIALIZED (SELECT tenant_id, id FROM outbox WHERE `+outboxClaimed+` FOR UPDATE)
+		UPDATE outbox o SET next_attempt_at = GREATEST(o.next_attempt_at, clock_timestamp() + $5::bigint * interval '1 microsecond')
+		FROM locked WHERE o.tenant_id = locked.tenant_id AND o.id = locked.id
+		RETURNING o.kind, o.webhook_id, o.payload, o.next_attempt_at`,
+		e.TenantID, e.ID, e.NextAttemptAt, e.Attempts, lease.Microseconds()).
+		Scan(&got.Kind, &got.WebhookID, &got.Payload, &got.NextAttemptAt)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &got, nil
+}
+
+// ReleaseOutbox ends the claim of the entry e without a result: the entry is due
+// immediately, and its attempts do not change. If the entry is not in the outbox or
+// the claim of e is not current, it changes nothing and returns ErrNotFound.
+func (q *Q) ReleaseOutbox(ctx context.Context, e *OutboxEntry) error {
+	return one(q.db.Exec(ctx, `UPDATE outbox SET next_attempt_at = now() WHERE `+outboxClaimed,
+		e.TenantID, e.ID, e.NextAttemptAt, e.Attempts))
+}
+
+// HoldOutboxEmails moves up to limit due emails of a tenant out of the due range. It
+// sets next_attempt_at to the time of the database plus wait. Their attempts do not
+// change. During the wait, the claims and TenantsWithPendingOutbox do not read them.
+// The worker uses it for the emails that it keeps in the outbox. HoldOutboxEmails
+// does not wait for locked entries, and it returns the number of entries that it
+// moved.
+func (q *Q) HoldOutboxEmails(ctx context.Context, tenantID string, wait time.Duration, limit int) (int64, error) {
+	tag, err := q.db.Exec(ctx, `WITH due AS MATERIALIZED (SELECT tenant_id, id FROM outbox
+		WHERE tenant_id = $1 AND delivered_at IS NULL AND failed_at IS NULL AND next_attempt_at <= now() AND kind = 'email'
+		ORDER BY next_attempt_at, id LIMIT $3 FOR UPDATE SKIP LOCKED)
+		UPDATE outbox o SET next_attempt_at = now() + $2::bigint * interval '1 microsecond' FROM due
+		WHERE o.tenant_id = due.tenant_id AND o.id = due.id`, tenantID, wait.Microseconds(), limit)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 // TenantsWithPendingOutbox lists the IDs of tenants that have outbox entries to
-// deliver.
-func (q *Q) TenantsWithPendingOutbox(ctx context.Context, now time.Time) ([]string, error) {
+// deliver at the time of the database, in the order of the IDs.
+func (q *Q) TenantsWithPendingOutbox(ctx context.Context) ([]string, error) {
 	rows, err := q.db.Query(ctx, `SELECT t.id FROM tenants t WHERE EXISTS (SELECT 1 FROM outbox o WHERE o.tenant_id = t.id
-		AND o.delivered_at IS NULL AND o.failed_at IS NULL AND o.next_attempt_at <= $1)`, now)
+		AND o.delivered_at IS NULL AND o.failed_at IS NULL AND o.next_attempt_at <= now()) ORDER BY t.id`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// MarkOutboxDelivered marks an entry as delivered. It removes the members remove from
-// the payload, in the same statement.
-func (q *Q) MarkOutboxDelivered(ctx context.Context, tenantID, id string, at time.Time, remove ...string) error {
-	return one(q.db.Exec(ctx, `UPDATE outbox SET delivered_at = $3, attempts = attempts + 1, payload = payload - $4::text[]
-		WHERE tenant_id = $1 AND id = $2`, tenantID, id, at, nonNil(remove)))
+// MarkOutboxDelivered marks the claimed entry e as delivered. It removes the members
+// remove from the payload, in the same statement. If the entry is not in the outbox,
+// or if the claim of e is not current, it changes nothing and returns ErrNotFound.
+// Thus the result of a delivery never adds an entry that an erasure removed.
+func (q *Q) MarkOutboxDelivered(ctx context.Context, e *OutboxEntry, at time.Time, remove ...string) error {
+	return one(q.db.Exec(ctx, `UPDATE outbox SET delivered_at = $5, attempts = attempts + 1, payload = payload - $6::text[]
+		WHERE `+outboxClaimed, e.TenantID, e.ID, e.NextAttemptAt, e.Attempts, at, nonNil(remove)))
 }
 
-// MarkOutboxRetry records a failed attempt and the time of the next attempt. If
-// failed is true, the entry gets no more attempts, and the statement also removes the
-// members remove from the payload.
-func (q *Q) MarkOutboxRetry(ctx context.Context, tenantID, id, lastError string, next time.Time, failed bool, remove ...string) error {
-	return one(q.db.Exec(ctx, `UPDATE outbox SET attempts = attempts + 1, last_error = $3, next_attempt_at = $4,
-		failed_at = CASE WHEN $5 THEN now() ELSE NULL END, payload = CASE WHEN $5 THEN payload - $6::text[] ELSE payload END
-		WHERE tenant_id = $1 AND id = $2`, tenantID, id, lastError, next, failed, nonNil(remove)))
+// MarkOutboxRetry records a failed attempt of the claimed entry e. The next attempt
+// is due after the wait backoff, from the time of the database. If failed is true,
+// the entry gets no more attempts, and the statement also removes the members
+// remove from the payload. If the entry is not in the outbox, or if the claim of e is
+// not current, it changes nothing and returns ErrNotFound.
+func (q *Q) MarkOutboxRetry(ctx context.Context, e *OutboxEntry, lastError string, backoff time.Duration, failed bool, remove ...string) error {
+	return one(q.db.Exec(ctx, `UPDATE outbox SET attempts = attempts + 1, last_error = $5,
+		next_attempt_at = now() + $6::bigint * interval '1 microsecond',
+		failed_at = CASE WHEN $7 THEN now() ELSE NULL END, payload = CASE WHEN $7 THEN payload - $8::text[] ELSE payload END
+		WHERE `+outboxClaimed, e.TenantID, e.ID, e.NextAttemptAt, e.Attempts, lastError, backoff.Microseconds(), failed, nonNil(remove)))
 }
 
 // nonNil returns v, or an empty slice for nil. A nil slice is NULL in SQL.

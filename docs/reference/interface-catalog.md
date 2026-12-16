@@ -115,11 +115,17 @@ An email sender sends the emails of a tenant, for example the one-time codes.
   the email. One binary can send the emails of each tenant through a different module.
 - If `Send` returns an error, the worker sends the email again after a time, a maximum
   of 8 times.
+- The context of `Send` ends after 30 seconds. Then the worker records a failed
+  attempt. Make sure that `Send` stops when its context ends. If `Send` does not
+  stop, it blocks the outbox worker. The lease of the entry ends 65 seconds after the
+  start of the delivery. Then a different worker can claim the entry and send it
+  again.
 - The built-in module `email.smtp` sends through the SMTP server of `OATHID_SMTP_URL`.
   In the dev role without `OATHID_SMTP_URL`, it writes each email to the standard
   output. In a different role without `OATHID_SMTP_URL`, the emails of the tenants with
   `email.smtp` stay in the outbox. Then the worker writes a warning to its log when it
-  starts. `email.smtp` has no module configuration.
+  starts, and it examines each kept email again after 10 minutes. `email.smtp` has no
+  module configuration.
 
 ### sms.Sender/v1
 
@@ -138,6 +144,11 @@ number in the E.164 format), `Text` and `Kind`.
   (see [Sign in with SMS codes](../how-to/sms-codes.md)). If `Send` returns an error,
   the worker tries again after a wait. Outside the dev role, the worker cannot send
   the SMS of a tenant without a module.
+- The context of `Send` ends after 30 seconds. Then the worker records a failed
+  attempt. Make sure that `Send` stops when its context ends. If `Send` does not
+  stop, it blocks the outbox worker. The lease of the entry ends 65 seconds after the
+  start of the delivery. Then a different worker can claim the entry and send it
+  again.
 - The core has three connectors of this interface for all roles. A tenant selects one
   in `settings.modules`. [Select an SMS connector](../how-to/sms-codes.md#1-select-an-sms-connector)
   gives their configurations.

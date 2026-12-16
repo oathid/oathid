@@ -9,8 +9,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -42,6 +45,11 @@ type WorkerConfig struct {
 	Dev bool
 	// Interval is the time between two polls. The default is 250 ms.
 	Interval time.Duration
+	// DeliveryTimeout is the maximum time of one delivery. The default is
+	// DefaultDeliveryTimeout. The lease of an entry is two times this time plus the
+	// maximum time of the result write. The claim sets the lease, and the start of
+	// the delivery sets it again.
+	DeliveryTimeout time.Duration
 	// HTTPClient sends the webhooks. The default is the outbound client of the
 	// hooks (hooks.OutboundClient) with Outbound, with a timeout of 10 s.
 	HTTPClient *http.Client
@@ -57,6 +65,22 @@ type WorkerConfig struct {
 // Worker delivers the outbox entries. It delivers each email through the email
 // module of the tenant of the entry (the slot email.sender), and each SMS through
 // the SMS module of the tenant (the slot sms.provider).
+//
+// The worker holds no transaction and no lock during a delivery. For each tenant,
+// it claims the due entries in one statement (store.ClaimOutbox). The claim gives
+// each entry a lease. Then the worker delivers each entry outside a transaction, and
+// records the result of each delivery in one statement. Thus an erasure
+// (store.EraseIdentity) does not wait for a delivery, and the worker holds no
+// connection of the pool during a delivery.
+//
+// The worker delivers each entry one or more times (at-least-once delivery). If Run
+// stops, the worker ends the claims of the entries that it did not deliver: they are
+// due immediately. If the process stops before the worker records a result, the
+// entry is due again when its lease ends.
+//
+// Without SMTP and without the console, the worker keeps the emails of a tenant with
+// the module email.smtp in the outbox. It moves them out of the due range for
+// keptEmailWait, thus the polls do not read them.
 type Worker struct {
 	cfg        WorkerConfig
 	connectors *connectors.Set
@@ -65,10 +89,50 @@ type Worker struct {
 // MaxAttempts is the number of delivery attempts before an entry fails.
 const MaxAttempts = 8
 
+// DefaultDeliveryTimeout is the default maximum time of one delivery
+// (WorkerConfig.DeliveryTimeout). The built-in modules stop a delivery after 15 s
+// or less.
+const DefaultDeliveryTimeout = 30 * time.Second
+
+// claimLimit is the maximum number of entries of one claim.
+const claimLimit = 20
+
+// resultTimeout is the maximum time of the statements that record the result of a
+// delivery.
+const resultTimeout = 5 * time.Second
+
+// releaseTimeout is the maximum time of the statements that end the claims of the
+// entries without a result when the worker stops.
+const releaseTimeout = 5 * time.Second
+
+// StopTime is the maximum time from the stop of Run until Run returns. It is the time
+// of the result write plus the time of the release of the claims. Each module must stop its
+// delivery when its context ends.
+const StopTime = resultTimeout + releaseTimeout
+
+// maxErrorText is the maximum length in bytes of the error text of a failed attempt.
+const maxErrorText = 500
+
+// errorTextNotRecorded is the error text of a failed attempt if the store refuses the
+// error text of the delivery. Thus the attempt counts.
+const errorTextNotRecorded = "the delivery failed, and the store did not accept its error text"
+
+// keptEmailWait is the time until the worker examines a kept email again. A kept
+// email is an email of a tenant with the module email.smtp, without SMTP and without
+// the console.
+const keptEmailWait = 10 * time.Minute
+
+// holdLimit is the maximum number of kept emails of a tenant that the worker moves
+// out of the due range in one poll.
+const holdLimit = 1000
+
 // NewWorker makes a worker.
 func NewWorker(cfg WorkerConfig) *Worker {
 	if cfg.Interval <= 0 {
 		cfg.Interval = 250 * time.Millisecond
+	}
+	if cfg.DeliveryTimeout <= 0 {
+		cfg.DeliveryTimeout = DefaultDeliveryTimeout
 	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = hooks.OutboundClient(cfg.Outbound, 10*time.Second)
@@ -102,45 +166,102 @@ func (w *Worker) Run(ctx context.Context) error {
 
 // RunOnce delivers the entries that are due and returns the number of attempts.
 func (w *Worker) RunOnce(ctx context.Context) (int, error) {
-	now := time.Now().UTC()
-	tenants, err := w.cfg.Store.Q().TenantsWithPendingOutbox(ctx, now)
+	tenants, err := w.cfg.Store.Q().TenantsWithPendingOutbox(ctx)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, tid := range tenants {
-		done := 0
-		err := w.cfg.Store.Tx(ctx, func(q *store.Q) error {
-			entries, err := q.ClaimOutbox(ctx, tid, now, 20)
-			if err != nil {
-				return err
-			}
-			// The module settings of the tenant, read for the first email or SMS.
-			var mods *moduleSettings
-			for _, e := range entries {
-				if (e.Kind == store.OutboxEmail || e.Kind == store.OutboxSMS) && mods == nil {
-					ms, err := q.GetTenantModuleSettings(ctx, tid)
-					if errors.Is(err, store.ErrNotFound) {
-						err = nil
-					}
-					mods = &moduleSettings{ModuleSettings: ms, err: err}
-				}
-				if w.skip(e, mods) {
-					continue
-				}
-				done++
-				if err := w.attempt(ctx, q, e, mods); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
+		done, err := w.runTenant(ctx, tid)
+		n += done
 		if err != nil {
 			return n, err
 		}
-		n += done
 	}
 	return n, nil
+}
+
+// lease is the time that a claim, and the start of a delivery, reserve an entry
+// for the worker. It is longer than the delivery and the result write together.
+func (w *Worker) lease() time.Duration { return 2*w.cfg.DeliveryTimeout + resultTimeout }
+
+// runTenant claims the due entries of a tenant and delivers them. It returns the
+// number of attempts. If it stops with an error, it ends the claims of the entries
+// that it did not start to deliver.
+func (w *Worker) runTenant(ctx context.Context, tenantID string) (int, error) {
+	// The module settings of the tenant, read for the first email or SMS.
+	var mods *moduleSettings
+	var skip []string
+	if !w.connectors.Config().EmailReady() {
+		// Without SMTP and without the console, the emails of a tenant with the
+		// module email.smtp stay in the outbox. The worker moves them out of the due
+		// range, and the claim does not get them.
+		mods = w.moduleSettings(ctx, tenantID)
+		if mods.err == nil && emailModule(mods) == connectors.EmailSMTP {
+			if _, err := w.cfg.Store.Q().HoldOutboxEmails(ctx, tenantID, keptEmailWait, holdLimit); err != nil {
+				return 0, err
+			}
+			skip = []string{store.OutboxEmail}
+		}
+	}
+	entries, err := w.cfg.Store.Q().ClaimOutbox(ctx, tenantID, w.lease(), claimLimit, skip...)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for i, e := range entries {
+		if err := ctx.Err(); err != nil {
+			w.release(ctx, entries[i:])
+			return n, err
+		}
+		if (e.Kind == store.OutboxEmail || e.Kind == store.OutboxSMS) && mods == nil {
+			mods = w.moduleSettings(ctx, tenantID)
+		}
+		started, unrecorded, err := w.attempt(ctx, e, mods)
+		if started {
+			n++
+		}
+		if err != nil {
+			rest := entries[i:]
+			if started {
+				rest = entries[i+1:]
+			}
+			if unrecorded != nil {
+				rest = append([]*store.OutboxEntry{unrecorded}, rest...)
+			}
+			w.release(ctx, rest)
+			return n, err
+		}
+	}
+	return n, nil
+}
+
+// release ends the claims of entries without a result. Then the entries are due
+// immediately, not at the end of their leases. If the release of an entry is not
+// successful, the entry is due when its lease ends.
+func (w *Worker) release(ctx context.Context, entries []*store.OutboxEntry) {
+	if len(entries) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+	defer cancel()
+	for _, e := range entries {
+		err := w.cfg.Store.Q().ReleaseOutbox(ctx, e)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			slog.WarnContext(ctx, "release the claim of an outbox entry", "tenant", e.TenantID, "entry", e.ID, "err", err)
+			return
+		}
+	}
+}
+
+// moduleSettings reads the module settings of a tenant from the pool, outside a
+// transaction.
+func (w *Worker) moduleSettings(ctx context.Context, tenantID string) *moduleSettings {
+	ms, err := w.cfg.Store.Q().GetTenantModuleSettings(ctx, tenantID)
+	if errors.Is(err, store.ErrNotFound) {
+		err = nil
+	}
+	return &moduleSettings{ModuleSettings: ms, err: err}
 }
 
 const tracerName = "github.com/oathid/oathid/internal/events"
@@ -154,11 +275,30 @@ type moduleSettings struct {
 	err error
 }
 
-// attempt delivers one entry in an outbox.deliver span and records the result. It
-// returns an error only if the store cannot record the result. mods are the module
+// attempt starts the delivery of one claimed entry, delivers it in an
+// outbox.deliver span and records the result. The argument mods has the module
 // settings of the tenant of an email or an SMS. An SMS entry that gets no more
 // attempts loses its personal data (store.OutboxSMSPersonal).
-func (w *Worker) attempt(ctx context.Context, q *store.Q, e *store.OutboxEntry, mods *moduleSettings) error {
+//
+// The delivery does not start if the entry is not in the outbox or the claim of the
+// worker is not current. This occurs if an erasure removed the entry, or if a
+// different worker claimed it after the end of the lease. The result started tells
+// if the delivery started. If the entry is not in the claim of the worker after the
+// delivery, the result write changes nothing. If the store does not record the
+// result, attempt writes the error to the log, and the entry is due again when its
+// lease ends.
+//
+// The function returns an error only if ctx ends, or if the store cannot start the
+// delivery. If ctx ends during the delivery and the delivery has no result, the
+// result unrecorded is the entry with its current claim.
+func (w *Worker) attempt(ctx context.Context, claimed *store.OutboxEntry, mods *moduleSettings) (started bool, unrecorded *store.OutboxEntry, err error) {
+	e, err := w.cfg.Store.Q().StartOutboxDelivery(ctx, claimed, w.lease())
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil, nil
+	}
+	if err != nil {
+		return false, nil, err
+	}
 	ctx, span := otel.Tracer(tracerName).Start(ctx, "outbox.deliver",
 		trace.WithSpanKind(trace.SpanKindConsumer),
 		trace.WithAttributes(
@@ -167,22 +307,78 @@ func (w *Worker) attempt(ctx context.Context, q *store.Q, e *store.OutboxEntry, 
 			attribute.String("oathid.outbox.entry_id", e.ID),
 		))
 	defer span.End()
-	derr := w.deliver(ctx, q, e, mods)
+	dctx, cancel := context.WithTimeout(ctx, w.cfg.DeliveryTimeout)
+	derr := w.deliver(dctx, e, mods)
+	cancel()
+	if derr != nil && ctx.Err() != nil {
+		// The worker stops. The caller ends the claim: the entry is due immediately,
+		// without a failed attempt.
+		span.SetStatus(codes.Error, "the worker stopped")
+		return true, e, ctx.Err()
+	}
+	// The result write continues when ctx ends. Thus a stop of the worker after a
+	// delivery does not cause a second delivery.
+	rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), resultTimeout)
+	defer rcancel()
+	q := w.cfg.Store.Q()
 	if derr == nil {
-		if err := q.MarkOutboxDelivered(ctx, e.TenantID, e.ID, time.Now().UTC(), personal(e)...); err != nil {
+		err := q.MarkOutboxDelivered(rctx, e, time.Now().UTC(), personal(e)...)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			notClaimed(ctx, e)
+		case err != nil:
 			span.SetStatus(codes.Error, "record the delivery")
-			return err
+			notRecorded(ctx, e, err)
+			return true, nil, nil
 		}
 		telemetry.OutboxDelivered(e.Kind)
-		return nil
+		return true, nil, nil
 	}
 	telemetry.OutboxFailed(e.Kind)
 	span.SetStatus(codes.Error, "delivery failed")
 	attempts := e.Attempts + 1
 	failed := attempts >= MaxAttempts
-	next := time.Now().UTC().Add(backoff(attempts))
-	slog.WarnContext(ctx, "outbox delivery failed", "tenant", e.TenantID, "entry", e.ID, "kind", e.Kind, "attempt", attempts, "err", derr)
-	return q.MarkOutboxRetry(ctx, e.TenantID, e.ID, truncate(derr.Error(), 500), next, failed, personal(e)...)
+	text := errorText(derr.Error(), maxErrorText)
+	slog.WarnContext(ctx, "outbox delivery failed", "tenant", e.TenantID, "entry", e.ID, "kind", e.Kind, "attempt", attempts, "err", text)
+	err = q.MarkOutboxRetry(rctx, e, text, backoff(attempts), failed, personal(e)...)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		// The attempt counts also if the store refuses the error text.
+		notRecorded(ctx, e, err)
+		err = q.MarkOutboxRetry(rctx, e, errorTextNotRecorded, backoff(attempts), failed, personal(e)...)
+	}
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		notClaimed(ctx, e)
+	case err != nil:
+		notRecorded(ctx, e, err)
+	}
+	return true, nil, nil
+}
+
+// notRecorded logs that the store did not record the result of a delivery.
+func notRecorded(ctx context.Context, e *store.OutboxEntry, err error) {
+	slog.WarnContext(ctx, "record the result of an outbox delivery", "tenant", e.TenantID, "entry", e.ID, "kind", e.Kind, "err", err)
+}
+
+// errorText returns the error text of a failed attempt for the store: valid UTF-8
+// without NUL bytes, with n bytes or less. It cuts the text only between two whole
+// characters.
+func errorText(s string, n int) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\x00", "")
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// notClaimed logs that the result of a delivery is not recorded: an erasure removed
+// the entry during the delivery, or a different worker claimed it.
+func notClaimed(ctx context.Context, e *store.OutboxEntry) {
+	slog.InfoContext(ctx, "the outbox entry is not in the claim of the worker after the delivery: the result is not recorded",
+		"tenant", e.TenantID, "entry", e.ID, "kind", e.Kind)
 }
 
 // personal returns the members of the payload that the worker removes when the entry
@@ -205,13 +401,6 @@ func emailModule(mods *moduleSettings) string {
 	return module.Selected(m, module.SlotEmailSender)
 }
 
-// skip tells if the worker keeps the entry in the outbox: an email of a tenant with
-// the module email.smtp, without SMTP and without the console.
-func (w *Worker) skip(e *store.OutboxEntry, mods *moduleSettings) bool {
-	return e.Kind == store.OutboxEmail && (mods == nil || mods.err == nil) &&
-		emailModule(mods) == connectors.EmailSMTP && !w.connectors.Config().EmailReady()
-}
-
 func backoff(attempt int) time.Duration {
 	d := 5 * time.Second
 	for i := 1; i < attempt; i++ {
@@ -223,17 +412,10 @@ func backoff(attempt int) time.Duration {
 	return d
 }
 
-func truncate(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
-	}
-	return s
-}
-
-func (w *Worker) deliver(ctx context.Context, q *store.Q, e *store.OutboxEntry, mods *moduleSettings) error {
+func (w *Worker) deliver(ctx context.Context, e *store.OutboxEntry, mods *moduleSettings) error {
 	switch e.Kind {
 	case store.OutboxWebhook:
-		return w.deliverWebhook(ctx, q, e)
+		return w.deliverWebhook(ctx, e)
 	case store.OutboxEmail:
 		return w.deliverEmail(ctx, e, mods)
 	case store.OutboxSMS:
@@ -302,11 +484,11 @@ func (w *Worker) deliverSMS(ctx context.Context, e *store.OutboxEntry, mods *mod
 	})
 }
 
-func (w *Worker) deliverWebhook(ctx context.Context, q *store.Q, e *store.OutboxEntry) error {
+func (w *Worker) deliverWebhook(ctx context.Context, e *store.OutboxEntry) error {
 	if e.WebhookID == nil {
 		return errors.New("the entry has no webhook")
 	}
-	hook, err := q.GetWebhook(ctx, e.TenantID, *e.WebhookID)
+	hook, err := w.cfg.Store.Q().GetWebhook(ctx, e.TenantID, *e.WebhookID)
 	if errors.Is(err, store.ErrNotFound) {
 		// The webhook was deleted: there is nothing to deliver.
 		return nil
@@ -335,7 +517,7 @@ func (w *Worker) deliverWebhook(ctx context.Context, q *store.Q, e *store.Outbox
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, hook.URL, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return withoutURL(err)
 	}
 	req.Header.Set("Content-Type", "application/cloudevents+json")
 	req.Header.Set("User-Agent", "OathID-Webhooks/0.1")
@@ -344,7 +526,7 @@ func (w *Worker) deliverWebhook(ctx context.Context, q *store.Q, e *store.Outbox
 	req.Header.Set("webhook-signature", sig)
 	resp, err := w.cfg.HTTPClient.Do(req)
 	if err != nil {
-		return err
+		return withoutURL(err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
@@ -352,4 +534,15 @@ func (w *Worker) deliverWebhook(ctx context.Context, q *store.Q, e *store.Outbox
 		return fmt.Errorf("the endpoint returned status %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// withoutURL removes the URL of the endpoint from the error of a webhook request. The
+// URL can contain a secret of the tenant, and the worker writes the error to the
+// outbox and to its log.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("the webhook request failed: %w", ue.Err)
+	}
+	return err
 }
