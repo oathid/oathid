@@ -15,12 +15,19 @@ import (
 
 // HostError tells that the domain or the issuer of a tenant does not obey the host
 // rules (checkTenantHosts). Field is "domain" or "issuer". Code is "taken",
-// "invalid" or "invalid_url".
+// "invalid" or "invalid_url". For the code "taken", Holder is the ID of the tenant that
+// holds the host. The caller shows it only to a key with the role owner.
 type HostError struct {
 	Field, Code, Detail string
+	Holder              string
 }
 
-func (e *HostError) Error() string { return "store: " + e.Field + ": " + e.Detail }
+func (e *HostError) Error() string {
+	if e.Holder != "" {
+		return "store: " + e.Field + ": " + e.Detail + " (holder " + e.Holder + ")"
+	}
+	return "store: " + e.Field + ": " + e.Detail
+}
 
 // tenantHostLock is the prefix of the advisory lock of a canonical host. The unique
 // column tenants.domain_host gives each canonical host to one tenant with a domain.
@@ -184,6 +191,7 @@ func (q *Q) checkTenantHosts(ctx context.Context, selfID string, h hostsOfTenant
 			return fmt.Errorf("store: the stored hosts of the tenant %s are not correct", id)
 		}
 		if e := conflict(h, oh); e != nil {
+			e.Holder = id
 			return e
 		}
 	}

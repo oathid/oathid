@@ -1,6 +1,7 @@
 package admin_test
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -229,5 +230,110 @@ func TestTenantLongIDNDomain(t *testing.T) {
 	// The case mapping of Unicode is the same as in a browser.
 	if st, _, out := k.patch(id, h.owner, map[string]any{"domain": "İ.example"}); st != 200 || out["domain"] != "xn--i-9bb.example" {
 		t.Fatalf("PATCH with the domain İ.example: %d %v", st, out)
+	}
+}
+
+// detailOf returns the detail of the field error with the pointer from a problem body.
+func detailOf(t *testing.T, body []byte, pointer string) string {
+	t.Helper()
+	var out struct {
+		Errors []struct{ Pointer, Code, Detail string } `json:"errors"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("decode %s: %v", body, err)
+	}
+	for _, f := range out.Errors {
+		if f.Pointer == pointer {
+			return f.Detail
+		}
+	}
+	t.Fatalf("no field error %s in %s", pointer, body)
+	return ""
+}
+
+// TestTenantHostTakenNamesHolder: the field error taken names the tenant that holds
+// the host, but only to a key with the role owner. A tenant_admin cannot change a
+// host (not_permitted, without a tenant ID), and a write of a tenant_admin that does
+// not change the hosts never shows the ID of a different tenant, also when the
+// stored hosts conflict.
+func TestTenantHostTakenNamesHolder(t *testing.T) {
+	h := newHarness(t)
+	k := &hostKit{t: t, h: h, version: map[string]int{}}
+	holder := k.create(map[string]any{"slug": "holder", "name": "Holder", "domain": "holder.example.com"})
+	other := k.create(map[string]any{"slug": "other", "name": "Other", "domain": "other.example.com"})
+	oKey, _ := h.key(admin.RoleTenantAdmin, []string{other})
+
+	// The owner gets the ID of the holder, for the domain and for the issuer.
+	for pointer, body := range map[string]map[string]any{
+		"/domain": {"domain": "holder.example.com:8443", "issuer": "https://other.example.com"},
+		"/issuer": {"issuer": "https://holder.example.com/t/other"},
+	} {
+		r := h.do("PATCH", "/tenants/"+other, h.owner, body, "If-Match", `"v1"`)
+		if r.status != 400 {
+			t.Fatalf("owner, %s: status %d %s", pointer, r.status, r.body)
+		}
+		if d := detailOf(t, r.body, pointer); !strings.Contains(d, holder) || strings.Contains(d, other) {
+			t.Fatalf("owner, %s: detail %q must name %s only", pointer, d, holder)
+		}
+	}
+	r := h.do("POST", "/tenants", h.owner, map[string]any{"slug": "third", "name": "Third", "domain": "holder.example.com"})
+	if r.status != 400 || !strings.Contains(detailOf(t, r.body, "/domain"), holder) {
+		t.Fatalf("owner create: %d %s", r.status, r.body)
+	}
+
+	// The tenant_admin cannot change a host: not_permitted, and no tenant ID.
+	st, fields, out := k.patch(other, oKey, map[string]any{"domain": "holder.example.com"})
+	k.wantField("tenant_admin changes the domain to a taken host", st, fields, "/domain not_permitted")
+	st, fields, out2 := k.patch(other, oKey, map[string]any{"issuer": "https://holder.example.com/t/other"})
+	k.wantField("tenant_admin changes the issuer to a taken host", st, fields, "/issuer not_permitted")
+	for _, o := range []map[string]any{out, out2} {
+		b, _ := json.Marshal(o)
+		if strings.Contains(string(b), holder) || strings.Contains(string(b), `"taken"`) {
+			t.Fatalf("tenant_admin response names a tenant or a host check: %s", b)
+		}
+	}
+
+	// A stored state with a host conflict (made in the database). A write of the
+	// tenant_admin that does not change the hosts gets the host error, but not the
+	// ID of the other tenant. The owner gets the ID.
+	a := k.create(map[string]any{"slug": "legacy-a", "name": "A", "issuer": "https://legacy.example.com/t/legacy-a"})
+	b := k.create(map[string]any{"slug": "legacy-b", "name": "B", "issuer": "https://legacy.example.com/t/legacy-b"})
+	if _, err := h.s.Pool().Exec(context.Background(),
+		`UPDATE tenants SET domain = 'legacy.example.com', domain_host = 'legacy.example.com' WHERE id = $1`, b); err != nil {
+		t.Fatal(err)
+	}
+	aKey, _ := h.key(admin.RoleTenantAdmin, []string{a})
+	st, _, out = k.patch(a, aKey, map[string]any{"name": "A renamed"})
+	raw, _ := json.Marshal(out)
+	if st != 400 || strings.Contains(string(raw), b) || !strings.Contains(string(raw), `"taken"`) {
+		t.Fatalf("tenant_admin write without a host change: %d %s", st, raw)
+	}
+	// A tenant_admin key that can use all tenants gets no ID either, for the write
+	// without a host change and for a change of a host.
+	wKey, _ := h.key(admin.RoleTenantAdmin, allTenants)
+	st, _, out = k.patch(a, wKey, map[string]any{"name": "A renamed again"})
+	raw, _ = json.Marshal(out)
+	if st != 400 || strings.Contains(string(raw), b) || !strings.Contains(string(raw), `"taken"`) {
+		t.Fatalf("all-tenants tenant_admin write without a host change: %d %s", st, raw)
+	}
+	st, fields, out = k.patch(other, wKey, map[string]any{"domain": "holder.example.com"})
+	k.wantField("all-tenants tenant_admin changes the domain to a taken host", st, fields, "/domain not_permitted")
+	if raw, _ = json.Marshal(out); strings.Contains(string(raw), holder) {
+		t.Fatalf("all-tenants tenant_admin response names a tenant: %s", raw)
+	}
+	// The owner gets no tenant ID for an error that is not taken.
+	for pointer, body := range map[string]map[string]any{
+		"/domain": {"domain": "xn--zz-invalid--.example"},
+		"/issuer": {"issuer": "https://OTHER.example.com"},
+	} {
+		r := h.do("PATCH", "/tenants/"+other, h.owner, body, "If-Match", `"v1"`)
+		if r.status != 400 || strings.Contains(string(r.body), "The ID of that tenant is") {
+			t.Fatalf("owner, %s: %d %s", pointer, r.status, r.body)
+		}
+		detailOf(t, r.body, pointer)
+	}
+	r = h.do("PATCH", "/tenants/"+a, h.owner, map[string]any{"name": "A renamed"}, "If-Match", `"v1"`)
+	if r.status != 400 || !strings.Contains(detailOf(t, r.body, "/issuer"), b) {
+		t.Fatalf("owner write without a host change: %d %s", r.status, r.body)
 	}
 }

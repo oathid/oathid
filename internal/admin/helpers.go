@@ -42,7 +42,22 @@ func mapErr(err error) error {
 }
 
 func fail(w http.ResponseWriter, r *http.Request, err error) {
-	httpx.WriteProblem(w, r, mapErr(err))
+	httpx.WriteProblem(w, r, mapErrFor(r.Context(), err))
+}
+
+// mapErrFor does mapErr. For a host error with the code taken, the detail names the
+// tenant that holds the host, but only to a key with the role owner. Only the owner
+// can change a domain or an issuer. Each other key gets no tenant ID, also a
+// tenant_admin key that can use all tenants.
+func mapErrFor(ctx context.Context, err error) error {
+	var he *store.HostError
+	if errors.As(err, &he) && he.Holder != "" {
+		if k := apiKeyFrom(ctx); k != nil && k.Role == RoleOwner {
+			return httpx.Invalid(httpx.FieldError{Pointer: "/" + he.Field, Code: he.Code,
+				Detail: he.Detail + ". The ID of that tenant is " + he.Holder})
+		}
+	}
+	return mapErr(err)
 }
 
 // fieldErrs collects the field errors of a validation.
