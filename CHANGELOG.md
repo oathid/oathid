@@ -9,6 +9,18 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-16
+
+### Fixed
+
+- The email codes and the notices of an identity go only to an address that the
+  person proved. An address from an operator or from an import also gets them. For
+  an identity without such an email address, the steps `second_factor` and `step_up`
+  do not show the method `email_code`.
+- An unverified phone number from a hook, a connection or the step `profile` is not a
+  sign-in method in the flow `settings`. Thus the flow does not remove the last
+  passkey or password of an identity that has no other sign-in method.
+
 ## [0.24.0] - 2026-12-16
 
 ### Added
@@ -854,7 +866,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.24.1...HEAD
+[0.24.1]: https://github.com/oathid/oathid/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/oathid/oathid/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/oathid/oathid/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/oathid/oathid/compare/v0.21.0...v0.22.0
