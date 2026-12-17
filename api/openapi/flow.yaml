@@ -1084,12 +1084,43 @@ paths:
       tags: [operations]
       operationId: getReady
       summary: Readiness
+      description: |
+        The process examines a constant number of items. The number of tenants and the
+        data of a tenant do not change the result:
+
+        - `database`: PostgreSQL answers.
+        - `migrations`: the database has the last migration of the release.
+        - `keys`: each key driver that a tenant of the database selects started, and
+          no start of such a driver runs for longer than 10 seconds. At the start,
+          the process starts these drivers, for a maximum of 10 seconds. A start that
+          runs at the end of this time counts immediately. Every 10 seconds, the
+          process starts again each failed driver of a tenant whose last start ended
+          10 seconds or more before. It reads the drivers of the tenants again at most
+          every 5 minutes. After a failed start of a driver that no tenant selects, it
+          reads them at most one time in a minute. After a read that gives an error,
+          it reads them again after one minute. An error of a key driver for the key of
+          one tenant does not count.
+
+        Each check has the value `ok`, `unavailable`, `pending` or `unknown`. A check
+        that the process did not examine is `unknown`.
+
+        A result stays valid for 2 seconds from the start of its check. The requests of
+        the two listeners in this time get the same result. One check runs at a time,
+        with a time limit of 1.5 seconds. A request waits for a maximum of 2 seconds.
+        Then it gets the status 503, with each check `unknown`. A check that does not
+        end 100 ms after its time limit gives the status 503 at that time, with its
+        current item `unavailable`.
+
+        At the start, the process opens a canary in the database with its master key.
+        If the canary does not open, the process does not start. Only a new database
+        gets a canary. A database with tenants or idempotent responses, but no canary,
+        also stops the start.
       security: []
       responses:
         '4XX':
           $ref: '#/components/responses/ProblemDefault'
         '200':
-          description: The process has a connection to PostgreSQL and has its keys.
+          description: Each check is `ok`.
           content:
             application/json:
               schema:

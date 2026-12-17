@@ -308,3 +308,14 @@ CREATE TABLE idempotency_keys (
     created_at    timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (scope, key)
 );
+
+-- The canary of the master key: 32 random bytes, sealed with the master key. The
+-- first start on a new database stores it. At each start, OathID opens it. A canary
+-- that does not open tells that the master key of the process is not the master key
+-- of the database. The canary is not the key of a tenant. The table has one row at
+-- most.
+CREATE TABLE master_key_canary (
+    id          boolean PRIMARY KEY DEFAULT true CHECK (id),
+    sealed      bytea NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now()
+);

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
@@ -98,17 +99,46 @@ type Manager struct {
 	cache map[string]*tenantKeys
 
 	// dmu protects drivers: the instance of each key driver, by module ID. It also
-	// protects core.
-	dmu     sync.Mutex
-	drivers map[string]*driverSlot
+	// protects core and selectionRead: the time of the last read of the drivers
+	// that the tenants select.
+	dmu           sync.Mutex
+	drivers       map[string]*driverSlot
+	selectionRead time.Time
+	// earlyRead tells that a driver that does not count failed to start: the next
+	// pass of RetryDrivers can read the selection early (earlyReadEvery).
+	earlyRead atomic.Bool
 	// core gives each key driver the accesses that it declared.
 	core module.Core
+	// The tests change these fields:
+	//
+	//   - tenantsWithoutKeys: the list of the tenants for EnsureAll.
+	//   - now: the clock of the starts of the drivers and of the warnings.
+	//   - retryEvery: the interval of RetryDrivers.
+	//   - startWait: the time after which StartDrivers returns.
+	//   - selectionTimeout: the time limit of a read of the selection.
+	//   - warnMax: the maximum size of warned.
+	tenantsWithoutKeys func(ctx context.Context) ([]string, error)
+	now                func() time.Time
+	retryEvery         time.Duration
+	startWait          time.Duration
+	selectionTimeout   time.Duration
+	warnMax            int
+	// wmu protects warned: the time of the last warning of each driver and tenant
+	// (signerFailed).
+	wmu    sync.Mutex
+	warned map[string]time.Time
 }
 
 // NewManager makes a key manager.
 func NewManager(s *store.Store, mk *MasterKey) *Manager {
-	return &Manager{store: s, mk: mk, ttl: 30 * time.Second, cache: map[string]*tenantKeys{},
-		drivers: map[string]*driverSlot{}}
+	m := &Manager{store: s, mk: mk, ttl: 30 * time.Second, cache: map[string]*tenantKeys{},
+		drivers: map[string]*driverSlot{}, now: time.Now, retryEvery: driverRetry,
+		startWait: driverStartLimit, selectionTimeout: selectionTimeout, warnMax: signerWarnMax,
+		warned: map[string]time.Time{}}
+	m.tenantsWithoutKeys = func(ctx context.Context) ([]string, error) {
+		return s.Q().ListTenantsWithoutKeys(ctx, AlgorithmNames())
+	}
+	return m
 }
 
 // MasterKey returns the master key, for secrets of other modules.
@@ -243,14 +273,27 @@ func (m *Manager) ensure(ctx context.Context, q *store.Q, tenantID string) (bool
 // ES256 keys. Each process calls it at the start, and the worker calls it at an
 // interval. It returns the number of tenants that got changed keys.
 func (m *Manager) EnsureAll(ctx context.Context) (int, error) {
-	ids, err := m.store.Q().ListTenantsWithoutKeys(ctx, AlgorithmNames())
+	ids, err := m.tenantsWithoutKeys(ctx)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, tid := range ids {
+		// A tenant can be deleted after the list: the manager skips it. EnsureAll
+		// also skips a tenant whose driver did not start, or whose start runs.
+		mods, err := m.store.Q().GetTenantModules(ctx, tid)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return n, fmt.Errorf("keys: read the modules of tenant %s: %w", tid, err)
+		}
+		if id := driverOf(mods); m.driverBusy(id) {
+			slog.WarnContext(ctx, "keys: the key driver of a tenant is not available", "tenant", tid, "driver", id)
+			continue
+		}
 		changed := false
-		err := m.store.Tx(ctx, func(q *store.Q) error {
+		err = m.store.Tx(ctx, func(q *store.Q) error {
 			var err error
 			changed, err = m.ensure(ctx, q, tid)
 			return err
@@ -374,17 +417,20 @@ func (m *Manager) signer(ctx context.Context, tenantID string, tk *tenantKeys, k
 	if s != nil {
 		return s, nil
 	}
-	d, err := m.driver(ctx, m.store.Q(), tenantID)
+	driverID, d, err := m.tenantDriver(ctx, m.store.Q(), tenantID)
 	if err != nil {
 		return nil, err
 	}
 	s, err = d.Signer(ctx, extkeys.Key{TenantID: tenantID, ID: k.KID, Algorithm: extkeys.Algorithm(k.Alg)}, k.handle)
 	if err != nil {
+		m.signerFailed(ctx, driverID, tenantID, err)
 		return nil, fmt.Errorf("%w: open key %s: %w", ErrDriver, k.KID, err)
 	}
 	// The signer must have the key of the JWKS. Else the clients refuse the tokens.
 	if isNil(s) || !samePublic(s, k.Public.Key) {
-		return nil, fmt.Errorf("%w: the driver gave a signer that does not match key %s", ErrDriver, k.KID)
+		err := fmt.Errorf("%w: the driver gave a signer that does not match key %s", ErrDriver, k.KID)
+		m.signerFailed(ctx, driverID, tenantID, err)
+		return nil, err
 	}
 	m.mu.Lock()
 	tk.signers[k.KID] = s
