@@ -1,6 +1,11 @@
 # Development stack of OathID. This stack is for a local computer only. It
 # uses public development secrets. Do not use it in production.
 #
+# This stack is for contributors: CONTRIBUTING.md (section "Development
+# stack") gives the steps. The quickstart (docs/how-to/quickstart.md) uses the
+# release asset compose.yaml, made from deploy/quickstart/compose.yaml. A
+# clone and a build are not necessary for it.
+#
 # The stack builds the server from this repository. It builds the two UI
 # images (account-ui and admin-ui) and the sample app from the repository
 # oathid/sdk-node (record 0016). Clone the two

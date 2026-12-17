@@ -23,8 +23,11 @@ key, no secret and no code.
 Do the steps of the [quickstart](quickstart.md) up to step 2, but use this command:
 
 ```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 docker compose -f deploy/compose.yaml --profile observability up --build
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 docker compose --profile observability up
 ```
+
+For the development stack of the contributors, add `-f deploy/compose.yaml` and
+`--build` to the command.
 
 | Service | Function | URL |
 |---|---|---|
@@ -68,7 +71,7 @@ requests to the Flow API, to the OAuth endpoints and to the userinfo endpoint.
 - **Logs.** Show the request lines of oathid:
 
   ```bash
-  docker compose -f deploy/compose.yaml logs oathid
+  docker compose logs oathid
   ```
 
   Copy a `trace_id` from a log line, and search for it in Jaeger.

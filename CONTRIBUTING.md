@@ -52,8 +52,8 @@ in their unit tests. [`api/vectors/README.md`](api/vectors/README.md) gives the 
 
 3. Optional: install [gitleaks](https://github.com/gitleaks/gitleaks). The pre-commit
    hook then scans the staged changes for secrets.
-4. Start the development stack. The [quickstart](docs/how-to/quickstart.md) gives the
-   steps.
+4. Start the development stack. The section [Development stack](#development-stack)
+   gives the steps.
 
 | Check | Command |
 |---|---|
@@ -62,6 +62,51 @@ in their unit tests. [`api/vectors/README.md`](api/vectors/README.md) gives the 
 | OpenAPI lint | `scripts/hooks/openapi-lint.sh` |
 | Contract test vectors | `go run ./scripts/vectors -check` |
 | License scan | `scripts/hooks/license-scan.sh` |
+
+## Development stack
+
+The [quickstart](docs/how-to/quickstart.md) uses the published images of a release. A
+clone and a build are not necessary for it. To try a change of the server, use the development stack
+`deploy/compose.yaml`. It builds the server from this repository. It builds the two UI
+images and the sample app from a clone of `oathid/sdk-node`.
+
+1. Clone the two repositories side by side, in the same folder:
+
+   ```bash
+   git clone https://github.com/oathid/oathid.git
+   ```
+
+   ```bash
+   git clone https://github.com/oathid/sdk-node.git
+   ```
+
+   If `sdk-node` is in a different folder, set `OATHID_SDK_NODE_DIR` to its path before
+   step 2.
+
+2. In the folder `oathid`, start the stack:
+
+   ```bash
+   docker compose -f deploy/compose.yaml up --build
+   ```
+
+   The stack has the services, the URLs and the development data of the quickstart.
+   Steps 3 to 6 of the quickstart apply. Add `-f deploy/compose.yaml` to each
+   `docker compose` command of the quickstart.
+
+`deploy/quickstart/compose.yaml` is the template of the release asset `compose.yaml`.
+The release workflow makes the asset with `scripts/release/compose.sh`. To start the
+template with a local build of the server, build the image `oathid:dev` first:
+
+```bash
+docker compose -f deploy/compose.yaml build oathid
+```
+
+```bash
+OATHID_SERVER_IMAGE=oathid:dev docker compose -f deploy/quickstart/compose.yaml up
+```
+
+The two stacks use the same project name, the same ports and the same volumes. Do not
+start them at the same time.
 
 ## Git hooks
 

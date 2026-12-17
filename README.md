@@ -29,8 +29,11 @@ Docker Hub has the same UI images, `docker.io/oathid/account-ui` and
 
 ## Start
 
-Follow the [quickstart](docs/how-to/quickstart.md). It starts the server, the UIs and a
-sample app with one command, and signs in with an email code and with a passkey.
+Follow the [quickstart](docs/how-to/quickstart.md). It downloads the file `compose.yaml`
+of a release. Then one command starts the server, the UIs and a sample app. The sample
+app signs in with an email code and with a passkey. A clone and a build are not
+necessary. To build the server from the source, read the section "Development stack"
+in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 To monitor the server, see the [observability guide](docs/how-to/observability.md).
 To set the rate limits, see the [rate limit guide](docs/how-to/rate-limits.md).

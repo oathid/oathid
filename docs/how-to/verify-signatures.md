@@ -20,7 +20,9 @@ Each signed release has these signatures:
 | The image `ghcr.io/oathid/oathid:<version>` | The tag `sha256-<digest>.sig` | In the signature | The registry, in the same repository as the image |
 | The copy of the image on Docker Hub, `docker.io/oathid/oathid:<version>` | The tag `sha256-<digest>.sig` | In the signature | Docker Hub, in the repository `oathid/oathid` |
 
-`checksums.txt` has the SHA-256 checksum of each archive and of each SBOM file.
+`checksums.txt` has the SHA-256 checksum of each archive, of each SBOM file and of
+`compose.yaml`, the stack of the [quickstart](quickstart.md). The earlier releases have
+no `compose.yaml`.
 
 The image on Docker Hub has the same digest as the image on `ghcr.io`. The first
 releases are only on `ghcr.io`. To use the Docker Hub image in this guide, use
@@ -78,8 +80,8 @@ Do this step on the connected computer.
    gh release download "v$VERSION" --repo oathid/oathid --dir "oathid-$VERSION"
    ```
 
-   The folder has the archives, the SBOM files, `checksums.txt`, the `.sig` files, the
-   `.bundle` files and `cosign.pub`.
+   The folder has the archives, the SBOM files, `compose.yaml`, `checksums.txt`, the
+   `.sig` files, the `.bundle` files and `cosign.pub`.
 
 2. Get the public key `deploy/cosign.pub` from the repository, at the tag of the
    release:
@@ -138,7 +140,7 @@ cd "oathid-$VERSION"
    key of the project, and the log entry with the public key of Rekor. If the command
    shows a different result, stop. Do not use this release.
 
-2. Compare the archives with `checksums.txt`, as in step 5.
+2. Compare the archives and `compose.yaml` with `checksums.txt`, as in step 5.
 
 3. Optional: examine the signature of one archive:
 
