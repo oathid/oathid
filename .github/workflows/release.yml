@@ -44,6 +44,9 @@
 #      (docker.io/oathid/oathid), with the same digest and tags, and signs it.
 #      Only if the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN exist. Read
 #      the comment of that job.
+#   8. The job "dispatch" sends a repository_dispatch of the type
+#      oathid-release to the repositories that copy the release: oathid/docs,
+#      oathid/sdk-swift and oathid/sdk-kotlin. Read the comment of that job.
 
 name: Release
 
@@ -654,3 +657,69 @@ jobs:
               "docker.io/oathid/$ref" > /dev/null
             echo "Signed and verified docker.io/oathid/$ref"
           done
+
+  # Starts the workflows that copy a server release into other repositories.
+  # It sends a repository_dispatch of the type oathid-release to oathid/docs
+  # (the docs sync) and to oathid/sdk-swift and oathid/sdk-kotlin (the
+  # contract syncs). Each of these workflows also runs on a daily schedule.
+  # Thus a missed dispatch delays the copy, but does not stop it. The
+  # receivers find the newest release themselves and do not read the payload.
+  # The token comes from the GitHub App of the project. It is for these three
+  # repositories only, with the permission contents: write only (the
+  # permission of the dispatch API). The app must have an installation on the
+  # three repositories: if one is missing, the token request fails, and no
+  # repository gets a dispatch. The variable OATHID_APP_CLIENT_ID and the
+  # secret OATHID_APP_PRIVATE_KEY of the environment "release" give the app.
+  # Without the two, the job ends with a notice. With only one of them, or if
+  # a dispatch fails, the job fails. The release stays published: a re-run of
+  # this job sends the dispatch again.
+  dispatch:
+    name: Start the syncs of the dependent repositories
+    needs: release
+    if: needs.release.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    # It holds the variable and the secret of the app.
+    environment: release
+    permissions: {}
+    steps:
+      - name: GitHub App of the project
+        id: configured
+        env:
+          CLIENT_ID: ${{ vars.OATHID_APP_CLIENT_ID }}
+          HAS_KEY: ${{ secrets.OATHID_APP_PRIVATE_KEY != '' }}
+        run: |
+          if [ -z "$CLIENT_ID" ] && [ "$HAS_KEY" != true ]; then
+            echo "::notice::The environment release has no OATHID_APP_CLIENT_ID and no OATHID_APP_PRIVATE_KEY. No dispatch. The daily schedules of the receivers copy the release."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$CLIENT_ID" ] || [ "$HAS_KEY" != true ]; then
+            echo "::error::The job sees only one of OATHID_APP_CLIENT_ID and OATHID_APP_PRIVATE_KEY (environment release, repository or organization). Set the two in the environment release, or remove the two."
+            exit 1
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        if: steps.configured.outputs.ready == 'true'
+        with:
+          client-id: ${{ vars.OATHID_APP_CLIENT_ID }}
+          private-key: ${{ secrets.OATHID_APP_PRIVATE_KEY }}
+          owner: oathid
+          repositories: docs,sdk-swift,sdk-kotlin
+          permission-contents: write
+      - name: Send the dispatch to each repository
+        if: steps.configured.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          failed=0
+          for repo in docs sdk-swift sdk-kotlin; do
+            if gh api --method POST "repos/oathid/$repo/dispatches" \
+              -f event_type=oathid-release -f "client_payload[version]=$VERSION" > /dev/null; then
+              echo "Sent oathid-release ($VERSION) to oathid/$repo."
+            else
+              echo "::error::The dispatch to oathid/$repo failed. Its daily schedule copies the release."
+              failed=1
+            fi
+          done
+          exit "$failed"
