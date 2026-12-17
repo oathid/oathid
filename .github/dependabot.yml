@@ -39,7 +39,8 @@ updates:
   # (deploy/quickstart/compose.yaml). Each release attaches that stack as
   # compose.yaml, thus the pin gives the sdk-node release of each server
   # release. For a new sdk-node release, Dependabot opens one pull request
-  # that changes the tags and the digests of account-ui and admin-ui together.
+  # that changes the tags and the digests of account-ui, admin-ui and
+  # sample-web together.
   # The CI job "quickstart" runs the quickstart gate on that pull request, with
   # the server image of the newest release. The other images of the stack get
   # their digests from the release (scripts/release/compose.sh).
@@ -53,6 +54,7 @@ updates:
     allow:
       - dependency-name: oathid/account-ui
       - dependency-name: oathid/admin-ui
+      - dependency-name: oathid/sample-web
     groups:
       sdk-node:
-        patterns: ["oathid/account-ui", "oathid/admin-ui"]
+        patterns: ["oathid/account-ui", "oathid/admin-ui", "oathid/sample-web"]

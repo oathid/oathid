@@ -24,8 +24,9 @@
 #   Then render runs check on the result.
 # check stops with an error if the file has a variable in an image, an image
 # without a tag and a digest, a build, a config with "file", or a bind mount.
-# It also stops if the images account-ui and admin-ui do not have the same
-# tag: the two images must come from one release of oathid/sdk-node.
+# It also stops if the images account-ui, admin-ui and sample-web do not have
+# the same tag: the three images must come from one release of
+# oathid/sdk-node.
 # sdk-node-version runs check, and then writes that tag, for example 0.29.1.
 #
 # The script runs in the root of the repository. OATHID_COMPOSE_TEMPLATE gives
@@ -98,17 +99,19 @@ $errors"
   unpinned=$(printf '%s\n' "$values" | grep -Ev "$pinned_re" || true)
   [ -z "$unpinned" ] || die "$file has images without a tag and a digest:
 $unpinned"
-  account=$(printf '%s\n' "$values" | grep '^ghcr\.io/oathid/account-ui:' || true)
-  admin=$(printf '%s\n' "$values" | grep '^ghcr\.io/oathid/admin-ui:' || true)
-  [ -n "$account" ] && [ "$(printf '%s\n' "$account" | wc -l)" -eq 1 ] ||
-    die "$file must have the image ghcr.io/oathid/account-ui one time"
-  [ -n "$admin" ] && [ "$(printf '%s\n' "$admin" | wc -l)" -eq 1 ] ||
-    die "$file must have the image ghcr.io/oathid/admin-ui one time"
-  account_tag=$(tag_of "$account")
-  admin_tag=$(tag_of "$admin")
-  [ "$account_tag" = "$admin_tag" ] ||
-    die "account-ui has the tag $account_tag and admin-ui has the tag $admin_tag: use one release of oathid/sdk-node"
-  sdk_node_version=$account_tag
+  # The images of oathid/sdk-node: each one time, all with the same tag.
+  sdk_node_version=
+  for name in account-ui admin-ui sample-web; do
+    ref=$(printf '%s\n' "$values" | grep "^ghcr\.io/oathid/$name:" || true)
+    [ -n "$ref" ] && [ "$(printf '%s\n' "$ref" | wc -l)" -eq 1 ] ||
+      die "$file must have the image ghcr.io/oathid/$name one time"
+    tag=$(tag_of "$ref")
+    if [ -z "$sdk_node_version" ]; then
+      sdk_node_version=$tag
+    elif [ "$tag" != "$sdk_node_version" ]; then
+      die "account-ui has the tag $sdk_node_version and $name has the tag $tag: use one release of oathid/sdk-node"
+    fi
+  done
 }
 
 render() {

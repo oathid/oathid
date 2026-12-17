@@ -386,8 +386,7 @@ jobs:
   # image of the newest release and the pinned images of oathid/sdk-node,
   # starts it, and runs the quickstart gate of oathid/sdk-node at the tag of
   # those images. The gate signs in to the sample app with an email code and
-  # with a passkey (Chromium). If the stack has no service "sample", the job
-  # adds one, built from that tag of oathid/sdk-node.
+  # with a passkey (Chromium).
   # A pull request runs the job only if it changes the stack, its script or
   # the workflows. A push to main always runs it. The job is not a need of the
   # release: its result also depends on the releases of oathid/sdk-node, and a
@@ -448,39 +447,12 @@ jobs:
           ref: ${{ steps.stack.outputs.sdk_node }}
           path: sdk-node
           persist-credentials: false
-      # COMPOSE_FILE gives the files to each later "docker compose" command.
+      # COMPOSE_FILE gives the file to each later "docker compose" command.
       - name: Start the user stack
         if: steps.paths.outputs.run == 'true'
-        env:
-          SDK_NODE_DIR: ${{ github.workspace }}/sdk-node
         run: |
-          files="$RUNNER_TEMP/compose.yaml"
-          if ! docker compose -f "$files" config --services | grep -qx sample; then
-            cat > "$RUNNER_TEMP/sample.yaml" <<EOF
-          services:
-            sample:
-              build:
-                context: $SDK_NODE_DIR
-                dockerfile: examples/sample-web/Dockerfile
-              environment:
-                OATHID_ISSUER: http://localhost:8000
-                OATHID_CLIENT_ID: cli_sample
-              ports:
-                - "127.0.0.1:3001:3001"
-              depends_on:
-                account-ui:
-                  condition: service_healthy
-              healthcheck:
-                test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3001/config.json"]
-                interval: 5s
-                timeout: 3s
-                retries: 20
-          EOF
-            files="$files:$RUNNER_TEMP/sample.yaml"
-            echo "The stack has no service sample: the job builds it from oathid/sdk-node."
-          fi
-          echo "COMPOSE_FILE=$files" >> "$GITHUB_ENV"
-          COMPOSE_FILE=$files docker compose up --build --detach --wait --wait-timeout 300
+          echo "COMPOSE_FILE=$RUNNER_TEMP/compose.yaml" >> "$GITHUB_ENV"
+          docker compose -f "$RUNNER_TEMP/compose.yaml" up --detach --wait --wait-timeout 300
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.paths.outputs.run == 'true'
         with:

@@ -1,6 +1,7 @@
 # OathID on a local computer: the server, the account app, the admin app,
-# PostgreSQL and Mailpit. The stack uses only published images. It uses
-# public development secrets and plain HTTP. Do not use it in production.
+# a sample web app, PostgreSQL and Mailpit. The stack uses only published
+# images. It uses public development secrets and plain HTTP. Do not use it
+# in production.
 #
 # Each release of oathid/oathid attaches this stack to the GitHub release as
 # the file compose.yaml. The release workflow makes that file from the
@@ -9,9 +10,9 @@
 #   - The server image gets the version tag and the digest of the release.
 #   - Each other image also gets the digest of its tag.
 #   - Each config with "file" gets the text of the file as "content".
-# The images account-ui and admin-ui come from one release of
-# oathid/sdk-node. Dependabot moves their two lines together, and CI runs the
-# quickstart gate on that pull request (.github/dependabot.yml).
+# The images account-ui, admin-ui and sample-web come from one release of
+# oathid/sdk-node. Dependabot moves their three lines together, and CI runs
+# the quickstart gate on that pull request (.github/dependabot.yml).
 #
 # Start:  docker compose up
 # Stop:   docker compose down
@@ -25,6 +26,7 @@
 # URLs:
 #   http://localhost:8000  account-ui: Flow API, OAuth and OIDC, account app
 #   http://localhost:8001  admin-ui: admin app and Admin API
+#   http://localhost:3001  sample app
 #   http://localhost:8025  Mailpit, the mailbox for email codes
 
 name: oathid
@@ -118,8 +120,9 @@ services:
     restart: unless-stopped
 
   # The account app and the API paths, as on the public edge. The tag is a
-  # release of oathid/sdk-node. Keep the tags of account-ui and admin-ui the
-  # same: scripts/release/compose.sh stops if they are different.
+  # release of oathid/sdk-node. Keep the tags of account-ui, admin-ui and
+  # sample-web the same: scripts/release/compose.sh stops if they are
+  # different.
   account-ui:
     image: ghcr.io/oathid/account-ui:0.29.1@sha256:1f6d96cdbee73433fd63d912f7eea9d5cf74c9b58aa054d9b49eef54288d967b
     environment:
@@ -148,6 +151,26 @@ services:
     depends_on:
       oathid:
         condition: service_started
+    restart: unless-stopped
+
+  # The sample web app. It signs in with OpenID Connect (authorization code
+  # with PKCE) as the client cli_sample of the dev seed. It is for development
+  # only.
+  sample:
+    image: ghcr.io/oathid/sample-web:SDKVER@SAMPLEDIGEST
+    environment:
+      OATHID_ISSUER: http://localhost:8000
+      OATHID_CLIENT_ID: cli_sample
+    ports:
+      - "127.0.0.1:3001:3001"
+    depends_on:
+      account-ui:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3001/config.json"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
     restart: unless-stopped
 
   # Observability profile (record 0020). All three tools use Apache-2.0.

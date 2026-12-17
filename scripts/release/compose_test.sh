@@ -18,12 +18,13 @@ trap 'rm -rf "$tmp"' EXIT
 
 digest_a=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 digest_b=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+digest_c=sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 digest_s=sha256:5555555555555555555555555555555555555555555555555555555555555555
 server="ghcr.io/oathid/oathid:0.38.0@$digest_s"
 
 # The fake digest command: digest_a for the account-ui tag, digest_b for the
-# admin-ui tag, and a digest from the name of each other image. FAKE_FAIL
-# names an image that has no digest.
+# admin-ui tag, digest_c for the sample-web tag, and a digest from the name of
+# each other image. FAKE_FAIL names an image that has no digest.
 cat >"$tmp/digest" <<'EOF'
 #!/bin/sh
 if [ -n "${FAKE_FAIL:-}" ] && [ "$1" = "$FAKE_FAIL" ]; then
@@ -33,6 +34,7 @@ fi
 case "$1" in
   ghcr.io/oathid/account-ui:*) echo sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
   ghcr.io/oathid/admin-ui:*) echo sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ;;
+  ghcr.io/oathid/sample-web:*) echo sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc ;;
   *) printf 'sha256:%s\n' "$(printf '%s' "$1" | cksum | awk '{ printf "%064d", $1 }')" ;;
 esac
 EOF
@@ -41,7 +43,8 @@ export OATHID_DIGEST_COMMAND="$tmp/digest"
 
 # setup: a new folder with a template in stack/compose.yaml and a config file
 # in config/app.yaml. The template uses the variables of the case:
-# ACCOUNT, ADMIN (the UI images) and EXTRA (more lines of the services).
+# ACCOUNT, ADMIN, SAMPLE (the images of oathid/sdk-node) and EXTRA (more lines
+# of the services).
 setup() {
   dir=$(mktemp -d "$tmp/case.XXXXXX")
   cd "$dir"
@@ -66,6 +69,8 @@ services:
     configs:
       - source: app
         target: /etc/app.yaml
+  sample:
+    image: ${SAMPLE:-ghcr.io/oathid/sample-web:0.29.1@$digest_c}
 ${EXTRA:-}
 configs:
   app:
@@ -112,7 +117,7 @@ check_case() {
   result "$1" "$status" "$3"
 }
 
-ACCOUNT='' ADMIN='' EXTRA=''
+ACCOUNT='' ADMIN='' SAMPLE='' EXTRA=''
 setup
 render_case "render makes the stack" 0
 has "the server image gets the release image" "  image: $server"
@@ -157,6 +162,11 @@ ADMIN="ghcr.io/oathid/admin-ui:0.30.0@$digest_b"
 setup
 render_case "UI images of two sdk-node releases stop render" 1
 ADMIN=''
+
+SAMPLE="ghcr.io/oathid/sample-web:0.30.0@$digest_c"
+setup
+render_case "a sample-web image of a different sdk-node release stops render" 1
+SAMPLE=''
 
 ACCOUNT="ghcr.io/oathid/account-ui:0.29.1@$digest_b"
 setup
@@ -205,16 +215,21 @@ printf '  indented: true\nkey: value\n' >config/app.yaml
 render_case "a config file whose first line starts with a space stops render" 1
 
 setup
-cat >bad.yaml <<EOF
+cat >good.yaml <<EOF
 services:
   a:
     image: ghcr.io/oathid/account-ui:0.29.1@$digest_a
   b:
     image: ghcr.io/oathid/admin-ui:0.29.1@$digest_b
-  c:
-    image: postgres:17
+  s:
+    image: ghcr.io/oathid/sample-web:0.29.1@$digest_c
 EOF
+check_case "check accepts the three images of one sdk-node release" good.yaml 0
+cat good.yaml >bad.yaml
+printf '  c:\n    image: postgres:17\n' >>bad.yaml
 check_case "check refuses an image without a digest" bad.yaml 1
+grep -v sample-web good.yaml | grep -v '^  s:' >bad.yaml
+check_case "check refuses a stack without sample-web" bad.yaml 1
 cat >bad.yaml <<EOF
 services:
   a:
