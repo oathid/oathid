@@ -1,0 +1,211 @@
+# OathID on a local computer: the server, the account app, the admin app,
+# PostgreSQL and Mailpit. The stack uses only published images. It uses
+# public development secrets and plain HTTP. Do not use it in production.
+#
+# Each release of oathid/oathid attaches this stack to the GitHub release as
+# the file compose.yaml. The release workflow makes that file from the
+# template deploy/quickstart/compose.yaml with
+# scripts/release/compose.sh render:
+#   - The server image gets the version tag and the digest of the release.
+#   - Each other image also gets the digest of its tag.
+#   - Each config with "file" gets the text of the file as "content".
+# The images account-ui and admin-ui come from one release of
+# oathid/sdk-node. Dependabot moves their two lines together, and CI runs the
+# quickstart gate on that pull request (.github/dependabot.yml).
+#
+# Start:  docker compose up
+# Stop:   docker compose down
+#
+# Observability (record 0020): the profile "observability" adds the
+# OpenTelemetry Collector, Prometheus and Jaeger. Set the OTLP endpoint for
+# oathid too. Read docs/how-to/observability.md:
+#   OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 \
+#     docker compose --profile observability up
+#
+# URLs:
+#   http://localhost:8000  account-ui: Flow API, OAuth and OIDC, account app
+#   http://localhost:8001  admin-ui: admin app and Admin API
+#   http://localhost:8025  Mailpit, the mailbox for email codes
+
+name: oathid
+
+# The server image. In the template, the variable OATHID_SERVER_IMAGE gives
+# it, for example a local build (oathid:dev). The release puts the image of
+# the release in place of the variable.
+x-oathid-image: &oathid-image
+  image: ${OATHID_SERVER_IMAGE:?set OATHID_SERVER_IMAGE, or use compose.yaml of a release}
+
+x-oathid-env: &oathid-env
+  OATHID_DATABASE_URL: postgres://oathid:oathid-dev-only@postgres:5432/oathid?sslmode=disable
+  OATHID_SMTP_URL: smtp://mailpit:1025
+  OATHID_MASTER_KEY_FILE: /run/oathid/keys/master.key
+  OATHID_PUBLIC_ADDR: ":8080"
+  OATHID_ADMIN_ADDR: ":8081"
+  OATHID_DEV_ADMIN_KEY: ${OATHID_DEV_ADMIN_KEY:-oak_dev_local_only_0000000000000000}
+  # Empty: oathid exports no spans. The observability profile uses
+  # http://otel-collector:4318.
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OTEL_SERVICE_NAME: oathid
+  # Only the two UI proxies can set X-Forwarded-For (docs/how-to/trusted-proxies.md).
+  # The network "default" below sets their addresses.
+  OATHID_TRUSTED_PROXIES: 172.30.58.10/32,172.30.58.11/32
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: oathid
+      POSTGRES_PASSWORD: oathid-dev-only
+      POSTGRES_DB: oathid
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U oathid -d oathid"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit:v1.35
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+      MP_MAX_MESSAGES: "5000"
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
+
+  # Makes the master key one time, and keeps it in a volume. The key
+  # encrypts the signing keys in PostgreSQL. If you remove the volume, also
+  # remove the database volume.
+  keygen:
+    image: busybox:1.37
+    command:
+      - sh
+      - -c
+      - >-
+        test -s /keys/master.key ||
+        (head -c 32 /dev/urandom | base64 > /keys/master.key &&
+        chown 65532:65532 /keys/master.key && chmod 0400 /keys/master.key)
+    volumes:
+      - oathid-keys:/keys
+    restart: "no"
+
+  migrate:
+    <<: *oathid-image
+    command: ["migrate", "up"]
+    environment: *oathid-env
+    volumes:
+      - oathid-keys:/run/oathid/keys:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keygen:
+        condition: service_completed_successfully
+    restart: "no"
+
+  oathid:
+    <<: *oathid-image
+    command: ["serve", "--role=all", "--seed-dev"]
+    environment: *oathid-env
+    volumes:
+      - oathid-keys:/run/oathid/keys:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+    restart: unless-stopped
+
+  # The account app and the API paths, as on the public edge. The tag is a
+  # release of oathid/sdk-node. Keep the tags of account-ui and admin-ui the
+  # same: scripts/release/compose.sh stops if they are different.
+  account-ui:
+    image: ghcr.io/oathid/account-ui:0.29.1@sha256:1f6d96cdbee73433fd63d912f7eea9d5cf74c9b58aa054d9b49eef54288d967b
+    environment:
+      OATHID_PUBLIC_UPSTREAM: oathid:8080
+    networks:
+      default:
+        ipv4_address: 172.30.58.10
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      oathid:
+        condition: service_started
+    restart: unless-stopped
+
+  # The admin app and the Admin API. In production, run this image only on
+  # the private network.
+  admin-ui:
+    image: ghcr.io/oathid/admin-ui:0.29.1@sha256:043374c6fbd254245a974ed32b44ac0454bce1d47dab646d5ae2498da87d5d49
+    environment:
+      OATHID_ADMIN_UPSTREAM: oathid:8081
+    networks:
+      default:
+        ipv4_address: 172.30.58.11
+    ports:
+      - "127.0.0.1:8001:8001"
+    depends_on:
+      oathid:
+        condition: service_started
+    restart: unless-stopped
+
+  # Observability profile (record 0020). All three tools use Apache-2.0.
+  otel-collector:
+    profiles: [observability]
+    image: otel/opentelemetry-collector:0.167.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    configs:
+      - source: otel-collector
+        target: /etc/otelcol/config.yaml
+    depends_on:
+      - jaeger
+
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+    configs:
+      - source: prometheus
+        target: /etc/prometheus/prometheus.yml
+      - source: prometheus-alerts
+        target: /etc/prometheus/alerts.yml
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  jaeger:
+    profiles: [observability]
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "127.0.0.1:16686:16686"
+
+# The configuration files of the observability profile. In the template, each
+# config reads its file from deploy/observability/. In compose.yaml of a
+# release, each config has the text of its file inline ("content", Compose
+# 2.23.1 or a newer version), thus the stack uses no file of the repository.
+configs:
+  otel-collector:
+    file: ../observability/otel-collector.yaml
+  prometheus:
+    file: ../observability/prometheus.yml
+  prometheus-alerts:
+    file: ../observability/alerts.yml
+
+# The subnet of the stack. It gives set addresses to the UI proxies, thus
+# OATHID_TRUSTED_PROXIES trusts only these two containers. If the subnet collides
+# with a network on your computer, change it here, at the two proxies and in
+# OATHID_TRUSTED_PROXIES.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.58.0/24
+          # Docker gives the other containers addresses from this range only, thus
+          # no other container gets the address of a UI proxy.
+          ip_range: 172.30.58.128/25
+
+volumes:
+  postgres-data:
+  oathid-keys:

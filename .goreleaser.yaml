@@ -167,6 +167,8 @@ release:
     {{- if eq (envOrDefault "OATHID_DOCKERHUB" "false") "true" }} Docker Hub has a copy
     with the same digest, `docker.io/oathid/oathid:{{ .Version }}`.
     {{- end }} The SBOM files and `checksums.txt` are attached to this release.
+    The asset `compose.yaml` starts this release on a local computer with the UIs
+    and Mailpit: run `docker compose up` in its folder. Read `docs/how-to/quickstart.md`.
     {{- if eq (envOrDefault "OATHID_RELEASE_SIGNED" "false") "true" }}
 
     Cosign signed the image, each archive and `checksums.txt`, and wrote each

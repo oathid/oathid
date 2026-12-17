@@ -12,8 +12,9 @@
 #
 # The script examines:
 #   1. checksums.txt with checksums.txt.sig.
-#   2. Each file of checksums.txt (the archives and the SBOM files): the file
-#      must be in the folder, with the same SHA-256 checksum.
+#   2. Each file of checksums.txt (the archives, the SBOM files and the user
+#      stack compose.yaml): the file must be in the folder, with the same
+#      SHA-256 checksum.
 #   3. Each archive (*.tar.gz) with its .sig file. The folder must have no
 #      archive that is not in checksums.txt.
 #   4. Each image in artifacts.json (type "Docker Image"), by its digest.

@@ -68,6 +68,8 @@ jobs:
         run: scripts/release/next-version_test.sh
       - name: Tests of the release summary script
         run: scripts/release/summary_test.sh
+      - name: Tests of the user stack script (scripts/release/compose.sh)
+        run: scripts/release/compose_test.sh
       # A Release-As footer above the last tag that is not the next minor
       # version stops next-version.sh with an error. A footer that is not above
       # the last tag gives only a warning. The checkout of a pull request is its

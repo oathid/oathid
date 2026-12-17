@@ -36,11 +36,17 @@
 #   5. Marks each 0.x release as a prerelease.
 #   6. Attaches deploy/cosign.pub to a signed release as cosign.pub.
 #      GoReleaser attached the Rekor bundle of each blob signature
-#      (<file>.bundle). Then the workflow downloads the published files. It
-#      examines their signatures and the signature of the published image
-#      with that public key and with the transparency log. Read
-#      docs/how-to/release-signing-setup.md.
-#   7. The job "docker-hub" copies the image to Docker Hub
+#      (<file>.bundle).
+#   7. Attaches the user stack compose.yaml (docs/how-to/quickstart.md).
+#      scripts/release/compose.sh makes it from deploy/quickstart/compose.yaml
+#      with the image digest of this release. The workflow adds the checksum
+#      of compose.yaml to checksums.txt, and signs checksums.txt again. Before
+#      the tag, the step "The user stack renders" makes sure that the template
+#      and the registries of its images are correct.
+#   8. Downloads the published files. Examines their signatures and the
+#      signature of the published image with the public key of step 6 and with
+#      the transparency log. Read docs/how-to/release-signing-setup.md.
+#   9. The job "docker-hub" copies the image to Docker Hub
 #      (docker.io/oathid/oathid), with the same digest and tags, and signs it.
 #      Only if the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN exist. Read
 #      the comment of that job.
@@ -242,6 +248,20 @@ jobs:
               exit 1
             fi
           done
+      # Before the tag. The step "Attach the user stack" runs after the tag. It
+      # gets the digest of each image of deploy/quickstart/compose.yaml from its
+      # registry. This check does the same render with a test digest for the
+      # server image, thus an incorrect template or a registry that is not
+      # available stops the job before the tag.
+      - name: The user stack renders
+        if: steps.version.outputs.version != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          scripts/release/compose.sh render \
+            "ghcr.io/oathid/oathid:${VERSION#v}@sha256:0000000000000000000000000000000000000000000000000000000000000000" \
+            "${VERSION#v}" "$RUNNER_TEMP/compose-check.yaml"
+          docker compose -f "$RUNNER_TEMP/compose-check.yaml" config --quiet
       # Before the tag. Only a run on the branch main can push to main. No
       # fallback to GITHUB_TOKEN: without the deploy key, the push to the
       # branch main cannot bypass the ruleset.
@@ -430,45 +450,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: gh release edit "$VERSION" --prerelease --repo "$GITHUB_REPOSITORY"
-      - name: Attach the public key to the release
-        id: attach
-        if: steps.push.outputs.release == 'true' && steps.sign.outputs.signed == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          if [ -f deploy/cosign.pub ]; then
-            gh release upload "$VERSION" deploy/cosign.pub --repo "$GITHUB_REPOSITORY"
-          else
-            echo "No deploy/cosign.pub in the repository. The release has no public key file."
-          fi
-      # The release proves its signatures and their Rekor entries. The step
-      # downloads the published files and examines them with the published
-      # public key and with the transparency log, as
-      # docs/how-to/verify-signatures.md tells. It examines the image by the
-      # digest that GoReleaser pushed (dist/artifacts.json).
-      - name: Examine the signatures of the published release
-        id: examine
-        if: steps.push.outputs.release == 'true' && steps.sign.outputs.signed == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.version.outputs.version }}
-          DERIVED_KEY: ${{ steps.key.outputs.path }}
-        run: |
-          release="$RUNNER_TEMP/release"
-          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$release" \
-            --pattern 'checksums.txt*' --pattern '*.tar.gz' --pattern '*.tar.gz.sig' \
-            --pattern '*.tar.gz.bundle' --pattern '*.sbom.json' --pattern cosign.pub
-          cp dist/artifacts.json "$release/"
-          key="$DERIVED_KEY"
-          if [ -f deploy/cosign.pub ]; then
-            key="$release/cosign.pub"
-          fi
-          scripts/release/verify-signatures.sh "$key" "$release"
-      # For the job "docker-hub": the digest and the tags of the image that
-      # GoReleaser pushed (dist/artifacts.json). An unexpected file gives a
-      # warning and no outputs, not a failure: only the job "docker-hub" uses
-      # them, and it fails without them.
+      # For the step "Attach the user stack" and the job "docker-hub": the
+      # digest and the tags of the image that GoReleaser pushed
+      # (dist/artifacts.json). An unexpected file gives a warning and no
+      # outputs, not a failure here: the users of the outputs fail without
+      # them.
       - name: Digest and tags of the image
         id: image
         if: steps.push.outputs.release == 'true'
@@ -487,6 +473,83 @@ jobs:
           echo "images=oathid@$digests" >> "$GITHUB_OUTPUT"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
           echo "Image: ghcr.io/oathid/oathid@$digests, tags: $tags"
+      - name: Attach the public key to the release
+        id: attach
+        if: steps.push.outputs.release == 'true' && steps.sign.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ -f deploy/cosign.pub ]; then
+            gh release upload "$VERSION" deploy/cosign.pub --repo "$GITHUB_REPOSITORY"
+          else
+            echo "No deploy/cosign.pub in the repository. The release has no public key file."
+          fi
+      # The user stack of this release (docs/how-to/quickstart.md): the server
+      # image by the digest that GoReleaser pushed, and the other images by the
+      # digests of their tags. checksums.txt gets the checksum of compose.yaml.
+      # GoReleaser signed checksums.txt before the image push gave the digest,
+      # thus the step signs checksums.txt again with the same arguments as
+      # .goreleaser.yaml, and replaces checksums.txt, its .sig file and its
+      # .bundle file on the release. The next step examines the result.
+      - name: Attach the user stack compose.yaml
+        id: compose
+        if: steps.push.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          SIGNED: ${{ steps.sign.outputs.signed }}
+          IMAGES: ${{ steps.image.outputs.images }}
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          number=${VERSION#v}
+          digest=${IMAGES#oathid@}
+          if [ "oathid@$digest" != "$IMAGES" ] || ! printf '%s\n' "$digest" | grep -Eqx 'sha256:[0-9a-f]{64}'; then
+            echo "::error::The step \"Digest and tags of the image\" gave no image digest (\"$IMAGES\"). The release has no compose.yaml."
+            exit 1
+          fi
+          scripts/release/compose.sh render "ghcr.io/oathid/oathid:$number@$digest" "$number" dist/compose.yaml
+          docker compose -f dist/compose.yaml config --quiet
+          if grep -q ' compose\.yaml$' dist/checksums.txt; then
+            echo "::error::dist/checksums.txt has a line for compose.yaml before this step."
+            exit 1
+          fi
+          (cd dist && sha256sum compose.yaml >> checksums.txt)
+          files="dist/compose.yaml dist/checksums.txt"
+          if [ "$SIGNED" = true ]; then
+            cosign sign-blob --key=env://COSIGN_PRIVATE_KEY \
+              --output-signature=dist/checksums.txt.sig \
+              --bundle=dist/checksums.txt.bundle dist/checksums.txt --yes
+            files="$files dist/checksums.txt.sig dist/checksums.txt.bundle"
+          fi
+          # shellcheck disable=SC2086 # $files is a list of paths without spaces.
+          gh release upload "$VERSION" $files --clobber --repo "$GITHUB_REPOSITORY"
+          echo "Attached compose.yaml: ghcr.io/oathid/oathid:$number@$digest, oathid/sdk-node $(scripts/release/compose.sh sdk-node-version dist/compose.yaml)"
+      # The release proves its signatures and their Rekor entries. The step
+      # downloads the published files and examines them with the published
+      # public key and with the transparency log, as
+      # docs/how-to/verify-signatures.md tells. It examines the image by the
+      # digest that GoReleaser pushed (dist/artifacts.json).
+      - name: Examine the signatures of the published release
+        id: examine
+        if: steps.push.outputs.release == 'true' && steps.sign.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          DERIVED_KEY: ${{ steps.key.outputs.path }}
+        run: |
+          release="$RUNNER_TEMP/release"
+          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$release" \
+            --pattern 'checksums.txt*' --pattern '*.tar.gz' --pattern '*.tar.gz.sig' \
+            --pattern '*.tar.gz.bundle' --pattern '*.sbom.json' --pattern cosign.pub \
+            --pattern compose.yaml
+          cp dist/artifacts.json "$release/"
+          key="$DERIVED_KEY"
+          if [ -f deploy/cosign.pub ]; then
+            key="$release/cosign.pub"
+          fi
+          scripts/release/verify-signatures.sh "$key" "$release"
       # A release that does not pass all its steps must not stay public. After
       # the push, a failure or a cancellation of the job makes the release a
       # draft. If GoReleaser stopped before it made the release, there is no
