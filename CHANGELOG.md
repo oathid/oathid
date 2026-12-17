@@ -9,6 +9,50 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-17
+
+### Changed
+
+- `GET /health/ready` has the checks `database`, `migrations` and `keys`:
+  - `migrations`: the database has the last migration of the release.
+  - `keys`: each key driver that a tenant of the database selects started, and no
+    start of such a driver runs for longer than 10 seconds.
+  - At the start, the process starts these drivers, for a maximum of 10 seconds. A
+    start that runs at the end of this time makes the process unavailable until the
+    start ends.
+  - Every 10 seconds, the process starts again each failed driver of a tenant whose
+    last start ended 10 seconds or more before. It reads the drivers of the tenants
+    again at most every 5 minutes. After a failed start of a driver that no tenant
+    selects, it reads them at most one time in a minute. After a read that gives an
+    error, it reads them again after one minute. A driver that no tenant selects does
+    not count.
+  - A panic in the start of a driver is a failed start.
+  - An error of a key driver for the key of one tenant does not make the process
+    unavailable.
+- Each check has the value `ok`, `unavailable`, `pending` or `unknown`. A request
+  waits for a maximum of 2 seconds for a check, and then gets the status 503.
+- The first migration file has the new table `master_key_canary`. OathID refuses each
+  database of an earlier release. Make a new database for this release.
+
+### Security
+
+- The readiness endpoint `GET /health/ready` has a constant cost:
+  - Concurrent requests on the two listeners make one check. A result stays valid
+    for 2 seconds.
+  - A check makes one database query. The number of tenants does not change it.
+  - The data of one tenant does not change the result.
+  - A check has a time limit of 1.5 seconds. A check that does not end 100 ms after
+    the limit gives the status 503 at that time. The metric
+    `oathid_ready_check_timeouts_total` counts these checks.
+- The first start on a new database stores a canary that the master key seals. At
+  each start, OathID opens the canary with the master key. The process does not
+  start in these cases:
+  - The canary does not open.
+  - The database has tenants or idempotent responses, but no canary.
+- The metric `oathid_key_signer_errors_total` counts the errors of a key driver with
+  the signing key of a tenant. The log has a maximum of one warning in a minute for
+  each driver and tenant.
+
 ## [0.37.2] - 2026-12-16
 
 ### Fixed
@@ -1470,7 +1514,8 @@ versions obey [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). 
 - A Compose stack with an observability profile, and the quickstart.
 - Binaries for Linux and macOS, the image `ghcr.io/oathid/oathid` and SBOMs.
 
-[Unreleased]: https://github.com/oathid/oathid/compare/v0.37.2...HEAD
+[Unreleased]: https://github.com/oathid/oathid/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/oathid/oathid/compare/v0.37.2...v0.38.0
 [0.37.2]: https://github.com/oathid/oathid/compare/v0.37.1...v0.37.2
 [0.37.1]: https://github.com/oathid/oathid/compare/v0.37.0...v0.37.1
 [0.37.0]: https://github.com/oathid/oathid/compare/v0.36.0...v0.37.0
