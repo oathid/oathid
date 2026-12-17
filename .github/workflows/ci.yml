@@ -381,6 +381,137 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
+  # The user stack of the quickstart (deploy/quickstart/compose.yaml), as the
+  # release asset compose.yaml: the job renders the template with the server
+  # image of the newest release and the pinned images of oathid/sdk-node,
+  # starts it, and runs the quickstart gate of oathid/sdk-node at the tag of
+  # those images. The gate signs in to the sample app with an email code and
+  # with a passkey (Chromium). If the stack has no service "sample", the job
+  # adds one, built from that tag of oathid/sdk-node.
+  # A pull request runs the job only if it changes the stack, its script or
+  # the workflows. A push to main always runs it. The job is not a need of the
+  # release: its result also depends on the releases of oathid/sdk-node, and a
+  # security release must not wait for them. A red result tells that the
+  # template or the pin of oathid/sdk-node must change. The job runs a
+  # checkout of oathid/sdk-node with Node.js. This repository adds no Node.js
+  # file.
+  quickstart:
+    name: User stack of the newest release passes the quickstart gate
+    needs: commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OATHID_E2E_RUN_ID: ci${{ github.run_id }}x${{ github.run_attempt }}
+      OATHID_BROWSERS: chromium
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Changed paths
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          run=true
+          if [ "$EVENT" = pull_request ]; then
+            pattern='^(deploy/quickstart/|deploy/observability/|scripts/release/compose\.sh$|\.github/workflows/(ci|release)\.yml$|\.github/dependabot\.yml$)'
+            if ! git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -Eq "$pattern"; then
+              run=false
+              echo "The pull request does not change the user stack. The gate does not run."
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      # The newest published release (drafts excluded) and the digest of its
+      # server image. The result is the file compose.yaml of that release,
+      # made from the template of this commit.
+      - name: Render the user stack with the newest release
+        id: stack
+        if: steps.paths.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
+          number=${tag#v}
+          digest=$(docker buildx imagetools inspect "ghcr.io/oathid/oathid:$number" --format '{{.Manifest.Digest}}')
+          scripts/release/compose.sh render "ghcr.io/oathid/oathid:$number@$digest" "$number" "$RUNNER_TEMP/compose.yaml"
+          docker compose -f "$RUNNER_TEMP/compose.yaml" config --quiet
+          sdk=$(scripts/release/compose.sh sdk-node-version "$RUNNER_TEMP/compose.yaml")
+          echo "sdk_node=v$sdk" >> "$GITHUB_OUTPUT"
+          echo "User stack: server $number ($digest), oathid/sdk-node $sdk" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.paths.outputs.run == 'true'
+        with:
+          repository: oathid/sdk-node
+          ref: ${{ steps.stack.outputs.sdk_node }}
+          path: sdk-node
+          persist-credentials: false
+      # COMPOSE_FILE gives the files to each later "docker compose" command.
+      - name: Start the user stack
+        if: steps.paths.outputs.run == 'true'
+        env:
+          SDK_NODE_DIR: ${{ github.workspace }}/sdk-node
+        run: |
+          files="$RUNNER_TEMP/compose.yaml"
+          if ! docker compose -f "$files" config --services | grep -qx sample; then
+            cat > "$RUNNER_TEMP/sample.yaml" <<EOF
+          services:
+            sample:
+              build:
+                context: $SDK_NODE_DIR
+                dockerfile: examples/sample-web/Dockerfile
+              environment:
+                OATHID_ISSUER: http://localhost:8000
+                OATHID_CLIENT_ID: cli_sample
+              ports:
+                - "127.0.0.1:3001:3001"
+              depends_on:
+                account-ui:
+                  condition: service_healthy
+              healthcheck:
+                test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3001/config.json"]
+                interval: 5s
+                timeout: 3s
+                retries: 20
+          EOF
+            files="$files:$RUNNER_TEMP/sample.yaml"
+            echo "The stack has no service sample: the job builds it from oathid/sdk-node."
+          fi
+          echo "COMPOSE_FILE=$files" >> "$GITHUB_ENV"
+          COMPOSE_FILE=$files docker compose up --build --detach --wait --wait-timeout 300
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.paths.outputs.run == 'true'
+        with:
+          node-version-file: sdk-node/.nvmrc
+      - name: Install the gate and Chromium
+        if: steps.paths.outputs.run == 'true'
+        working-directory: sdk-node
+        run: |
+          .github/scripts/hooks/yarn.sh install --immutable
+          .github/scripts/apt-sources.sh
+          .github/scripts/hooks/yarn.sh playwright install --with-deps chromium
+      - name: "Gate: quickstart (the sample app signs in with an email code and a passkey)"
+        if: steps.paths.outputs.run == 'true'
+        working-directory: sdk-node
+        run: .github/scripts/hooks/yarn.sh workspace @oathid/e2e e2e:quickstart
+      - name: Logs of the stack
+        if: failure() && steps.paths.outputs.run == 'true'
+        run: docker compose logs --no-color > "$RUNNER_TEMP/stack.log" 2>&1 || true
+      - name: Upload the report of the gate and the logs
+        if: failure() && steps.paths.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quickstart-results
+          path: |
+            sdk-node/test/e2e/playwright-report/
+            sdk-node/test/e2e/test-results/
+            ${{ runner.temp }}/stack.log
+            ${{ runner.temp }}/compose.yaml
+          retention-days: 14
+          if-no-files-found: warn
+
   release:
     name: Release the next version
     needs: [commits, workflows, go, openapi, licenses, image, conformance]
