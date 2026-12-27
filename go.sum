@@ -230,8 +230,8 @@ github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e h1:JVG44RsyaB9T2KIHavM
 github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e/go.mod h1:RbqR21r5mrJuqunuUZ/Dhy/avygyECGrLceyNeo4LiM=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=
 github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT040gmv5BQTMR2HP4=
-github.com/zitadel/oidc/v3 v3.55.1 h1:wN6FiZbQOCWbbpbjpVWn8Cj6vFSJc341aIII2x9GgnY=
-github.com/zitadel/oidc/v3 v3.55.1/go.mod h1:689MuYsEUwLI8SWNTyfM/4aKOUNRROtZd9OW8YWfO8c=
+github.com/zitadel/oidc/v3 v3.56.0 h1:oR3WEBdwY6J7y5VTwNOSBnKMrs+mfoq8F1KeBG9VhDY=
+github.com/zitadel/oidc/v3 v3.56.0/go.mod h1:cxOopd/UyQtoUb5rqbBGMr9uPPO9LdsNj8KCc0tTMLQ=
 github.com/zitadel/schema v1.3.2 h1:gfJvt7dOMfTmxzhscZ9KkapKo3Nei3B6cAxjav+lyjI=
 github.com/zitadel/schema v1.3.2/go.mod h1:IZmdfF9Wu62Zu6tJJTH3UsArevs3Y4smfJIj3L8fzxw=
 go.opentelemetry.io/auto/sdk v1.2.2 h1:ErNn7NW2t1F9CFBLb9iyPMyLRbcEd07l5m/StCe9AEE=
